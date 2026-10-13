@@ -1,0 +1,211 @@
+{
+  "expected_schema_valid_true": 643,
+  "expected_schema_valid_false": 23,
+  "coverage_counts": {
+    "op_ids": 19,
+    "test_ids": 44,
+    "check_ids": 12,
+    "alert_ids": 10
+  },
+  "file_hashes": {
+    "relationship-cases.json": "179b3e3a806dc23a82d26c612412a18deca3f09d016bdd6dd51ab4a9dae23ce4",
+    "linked-recovery.json": "965f67fad84c182d2951a55600f8c399bf1b727e6924812c95ba1db37df9f92c",
+    "manifest.json": "20d32b59d253a3fbfcb1e4ca17caa55acc46dc6ab47db685e258ba1e0804b028"
+  },
+  "status": "pass",
+  "tools": {
+    "PyYAML": "6.0.3",
+    "jsonschema": "4.19.2"
+  },
+  "schemas": 88,
+  "local_refs": 448,
+  "schema_diff": [
+    "/properties/cases/minItems",
+    "/properties/cases/maxItems",
+    "/properties/schema_version/const",
+    "/$defs/Case/properties/id/pattern"
+  ],
+  "json_files": 26,
+  "manifest_entries": 666,
+  "manifest_schema_matches": 666,
+  "manifest_hash_mismatches": [],
+  "relationship_cases": [
+    {
+      "id": "W02-RC001",
+      "schema_valid": true,
+      "actual_violations": [],
+      "match": true
+    },
+    {
+      "id": "W02-RC002",
+      "schema_valid": true,
+      "actual_violations": [
+        "W02-V001"
+      ],
+      "match": true
+    },
+    {
+      "id": "W02-RC003",
+      "schema_valid": true,
+      "actual_violations": [
+        "W02-V002"
+      ],
+      "match": true
+    },
+    {
+      "id": "W02-RC004",
+      "schema_valid": true,
+      "actual_violations": [
+        "W02-V003"
+      ],
+      "match": true
+    },
+    {
+      "id": "W02-RC005",
+      "schema_valid": true,
+      "actual_violations": [
+        "W02-V004"
+      ],
+      "match": true
+    },
+    {
+      "id": "W02-RC006",
+      "schema_valid": true,
+      "actual_violations": [
+        "W02-V005"
+      ],
+      "match": true
+    },
+    {
+      "id": "W02-RC007",
+      "schema_valid": true,
+      "actual_violations": [
+        "W02-V006"
+      ],
+      "match": true
+    },
+    {
+      "id": "W02-RC008",
+      "schema_valid": true,
+      "actual_violations": [
+        "W02-V007"
+      ],
+      "match": true
+    },
+    {
+      "id": "W02-RC009",
+      "schema_valid": true,
+      "actual_violations": [
+        "W02-V008"
+      ],
+      "match": true
+    },
+    {
+      "id": "W02-RC010",
+      "schema_valid": true,
+      "actual_violations": [
+        "W02-V009"
+      ],
+      "match": true
+    },
+    {
+      "id": "W02-RC011",
+      "schema_valid": true,
+      "actual_violations": [
+        "W02-V010"
+      ],
+      "match": true
+    },
+    {
+      "id": "W02-RC012",
+      "schema_valid": true,
+      "actual_violations": [
+        "W02-V011"
+      ],
+      "match": true
+    },
+    {
+      "id": "W02-RC013",
+      "schema_valid": true,
+      "actual_violations": [
+        "W02-V012"
+      ],
+      "match": true
+    },
+    {
+      "id": "W02-RC014",
+      "schema_valid": true,
+      "actual_violations": [
+        "W02-V013"
+      ],
+      "match": true
+    },
+    {
+      "id": "W02-RC015",
+      "schema_valid": true,
+      "actual_violations": [
+        "W02-V014"
+      ],
+      "match": true
+    },
+    {
+      "id": "W02-RC016",
+      "schema_valid": true,
+      "actual_violations": [
+        "W02-V015"
+      ],
+      "match": true
+    },
+    {
+      "id": "W02-RC017",
+      "schema_valid": true,
+      "actual_violations": [
+        "W02-V016"
+      ],
+      "match": true
+    },
+    {
+      "id": "W02-RC018",
+      "schema_valid": true,
+      "actual_violations": [
+        "W02-V016"
+      ],
+      "match": true
+    },
+    {
+      "id": "W02-RC019",
+      "schema_valid": true,
+      "actual_violations": [
+        "W02-V016"
+      ],
+      "match": true
+    },
+    {
+      "id": "W02-RC020",
+      "schema_valid": true,
+      "actual_violations": [
+        "W02-V016"
+      ],
+      "match": true
+    }
+  ],
+  "rules": 16,
+  "clauses": 170,
+  "source_and_old16_preserved": true,
+  "synthetic": true,
+  "evidence_kind": "offline_contract_fixture_validation",
+  "author": "primary_agent",
+  "runtime_execution": "not_executed",
+  "scope": "W02-P103 round3 candidates, not Q acceptance or M0 sign-off",
+  "executed_after_manifest_refresh": true,
+  "worker_jobs": [
+    "cededfb7a527",
+    "fa0a2a3df2bc"
+  ],
+  "cross_version_compatibility": {
+    "v1_against_v1": true,
+    "v2_against_v2": true,
+    "v1_against_v2": false,
+    "v2_against_v1": false
+  }
+}

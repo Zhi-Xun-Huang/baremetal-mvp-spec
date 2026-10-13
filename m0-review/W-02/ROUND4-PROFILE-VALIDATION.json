@@ -1,0 +1,167 @@
+{
+  "envelope_errors": [],
+  "schemas": 91,
+  "rules": 13,
+  "clauses": 105,
+  "cases": [
+    {
+      "id": "W02-PC001",
+      "schema_errors": [],
+      "actual_violations": [],
+      "expected_violations": [],
+      "match": true
+    },
+    {
+      "id": "W02-PC002",
+      "schema_errors": [],
+      "actual_violations": [
+        "W02-PV002"
+      ],
+      "expected_violations": [
+        "W02-PV002"
+      ],
+      "match": true
+    },
+    {
+      "id": "W02-PC003",
+      "schema_errors": [],
+      "actual_violations": [
+        "W02-PV003"
+      ],
+      "expected_violations": [
+        "W02-PV003"
+      ],
+      "match": true
+    },
+    {
+      "id": "W02-PC004",
+      "schema_errors": [],
+      "actual_violations": [
+        "W02-PV001"
+      ],
+      "expected_violations": [
+        "W02-PV001"
+      ],
+      "match": true
+    },
+    {
+      "id": "W02-PC005",
+      "schema_errors": [],
+      "actual_violations": [
+        "W02-PV004"
+      ],
+      "expected_violations": [
+        "W02-PV004"
+      ],
+      "match": true
+    },
+    {
+      "id": "W02-PC006",
+      "schema_errors": [],
+      "actual_violations": [
+        "W02-PV005"
+      ],
+      "expected_violations": [
+        "W02-PV005"
+      ],
+      "match": true
+    },
+    {
+      "id": "W02-PC007",
+      "schema_errors": [],
+      "actual_violations": [
+        "W02-PV006"
+      ],
+      "expected_violations": [
+        "W02-PV006"
+      ],
+      "match": true
+    },
+    {
+      "id": "W02-PC008",
+      "schema_errors": [],
+      "actual_violations": [
+        "W02-PV007"
+      ],
+      "expected_violations": [
+        "W02-PV007"
+      ],
+      "match": true
+    },
+    {
+      "id": "W02-PC009",
+      "schema_errors": [],
+      "actual_violations": [
+        "W02-PV008"
+      ],
+      "expected_violations": [
+        "W02-PV008"
+      ],
+      "match": true
+    },
+    {
+      "id": "W02-PC010",
+      "schema_errors": [],
+      "actual_violations": [
+        "W02-PV009"
+      ],
+      "expected_violations": [
+        "W02-PV009"
+      ],
+      "match": true
+    },
+    {
+      "id": "W02-PC011",
+      "schema_errors": [],
+      "actual_violations": [
+        "W02-PV010"
+      ],
+      "expected_violations": [
+        "W02-PV010"
+      ],
+      "match": true
+    },
+    {
+      "id": "W02-PC012",
+      "schema_errors": [],
+      "actual_violations": [
+        "W02-PV011"
+      ],
+      "expected_violations": [
+        "W02-PV011"
+      ],
+      "match": true
+    }
+  ],
+  "old_json_preserved": [
+    "alert-cases.json",
+    "approval-valid.json",
+    "ax-cases.json",
+    "ax-checks-result-pass.json",
+    "ax-records.json",
+    "canonical-subset.json",
+    "error-409-domain-busy.json",
+    "error-412-inventory-stale.json",
+    "error-responses.json",
+    "error-schema-invalid.json",
+    "events.json",
+    "fence-active.json",
+    "http-accepted.json",
+    "idempotency-cases.json",
+    "job-accepted-202.json",
+    "job-submission-valid.json",
+    "linked-recovery.json",
+    "negative-payloads.json",
+    "op-cases.json",
+    "plan-frozen-native-erase.json",
+    "records.json",
+    "relationship-cases.json",
+    "steptimer-active.json",
+    "test-cases.json",
+    "timer-cases.json"
+  ],
+  "new_only_schemas": true,
+  "synthetic": true,
+  "executed_by": "primary_agent",
+  "runtime_execution": "not_executed"
+}

@@ -1,0 +1,3314 @@
+{
+  "schema_version": "0.4.0-candidate",
+  "synthetic": true,
+  "cases": [
+    {
+      "id": "OP-01-allowed-shape",
+      "synthetic": true,
+      "baseline_sources": [
+        "OPERATIONS-AND-STATES.md §3/4",
+        "COWORK-HANDOFF.md §4 ",
+        "RUNTIME-CONTRACTS.md §1/2/3",
+        "ARCHITECTURE.md §3/4"
+      ],
+      "op_ids": [
+        "OP-01"
+      ],
+      "test_ids": [],
+      "check_ids": [],
+      "alert_ids": [],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": null,
+          "operation_id": "asset_register",
+          "template_refs": [],
+          "snapshot_refs": [],
+          "timeout_profile_ref": null,
+          "acceptance_profile_ref": null,
+          "asset_id": "10000000-0000-4000-8000-000000000001"
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "asset.candidate_identity_unique",
+            "value": true
+          },
+          {
+            "field": "binding.required_before_registration",
+            "value": false
+          },
+          {
+            "field": "image.required_for_metadata",
+            "value": false
+          },
+          {
+            "field": "scope.authorized",
+            "value": true
+          },
+          {
+            "field": "capability.actual_enablement",
+            "value": false
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "allowed_shape",
+        "job_state": null,
+        "reason_code": null,
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "none",
+        "original_result_preserved": true,
+        "note": "Unbound candidate asset metadata shape, W02-P101 proposed. No Ironic node binding/image/IPA prerequisite or external dispatch; actual registration remains disabled until contract review."
+      }
+    },
+    {
+      "id": "OP-01-blocked-shape",
+      "synthetic": true,
+      "baseline_sources": [
+        "OPERATIONS-AND-STATES.md §3/4",
+        "COWORK-HANDOFF.md §4 ",
+        "RUNTIME-CONTRACTS.md §1/2/3",
+        "ARCHITECTURE.md §3/4"
+      ],
+      "op_ids": [
+        "OP-01"
+      ],
+      "test_ids": [],
+      "check_ids": [],
+      "alert_ids": [],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": null,
+          "operation_id": "asset_register",
+          "template_refs": [],
+          "snapshot_refs": [],
+          "timeout_profile_ref": null,
+          "acceptance_profile_ref": null,
+          "asset_id": "10000000-0000-4000-8000-000000000001"
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "asset.candidate_identity_unique",
+            "value": false
+          },
+          {
+            "field": "binding.required_before_registration",
+            "value": false
+          },
+          {
+            "field": "image.required_for_metadata",
+            "value": false
+          },
+          {
+            "field": "scope.authorized",
+            "value": true
+          },
+          {
+            "field": "capability.actual_enablement",
+            "value": false
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "blocked",
+        "job_state": null,
+        "reason_code": "IDENTITY_MISMATCH",
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "none",
+        "original_result_preserved": true,
+        "note": "Duplicate/unverified candidate asset identity blocks registration; no prior Ironic binding, hardware control domain or image is required for this metadata-only shape. W02-P101 remains proposed."
+      }
+    },
+    {
+      "id": "OP-02-allowed-shape",
+      "synthetic": true,
+      "baseline_sources": [
+        "OPERATIONS-AND-STATES.md §3/4",
+        "COWORK-HANDOFF.md §4 ",
+        "RUNTIME-CONTRACTS.md §1/2/3",
+        "ARCHITECTURE.md §3/4"
+      ],
+      "op_ids": [
+        "OP-02"
+      ],
+      "test_ids": [],
+      "check_ids": [],
+      "alert_ids": [],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "node_manage",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "start.provision_raw",
+            "value": "enroll"
+          },
+          {
+            "field": "scope.authorized",
+            "value": true
+          },
+          {
+            "field": "plan.frozen",
+            "value": true
+          },
+          {
+            "field": "gates.current_revalidated",
+            "value": true
+          },
+          {
+            "field": "impact.verified_single_node",
+            "value": true
+          },
+          {
+            "field": "capability.actual_enablement",
+            "value": false
+          },
+          {
+            "field": "required_gates",
+            "value": "G-01,G-02,G-03,G-04,G-05"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "allowed_shape",
+        "job_state": null,
+        "reason_code": null,
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 1,
+        "expected_additional_dispatch": 0,
+        "fence": "none",
+        "original_result_preserved": true,
+        "note": "Conditionally admissible schema shape; corresponding capability remains disabled until owner review, qualification and actual authorization. Dispatch bounds are hypothetical platform calls, not measured hardware success."
+      }
+    },
+    {
+      "id": "OP-02-blocked-shape",
+      "synthetic": true,
+      "baseline_sources": [
+        "OPERATIONS-AND-STATES.md §3/4",
+        "COWORK-HANDOFF.md §4 ",
+        "RUNTIME-CONTRACTS.md §1/2/3",
+        "ARCHITECTURE.md §3/4"
+      ],
+      "op_ids": [
+        "OP-02"
+      ],
+      "test_ids": [],
+      "check_ids": [],
+      "alert_ids": [],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "node_manage",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "scope.authorized",
+            "value": true
+          },
+          {
+            "field": "capability.qualified",
+            "value": false
+          },
+          {
+            "field": "impact.membership_evidence",
+            "value": null
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "disabled",
+        "job_state": null,
+        "reason_code": "CAPABILITY_UNVERIFIED",
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "none",
+        "original_result_preserved": true,
+        "note": "Unknown capability/domain qualification: disabled, no intent and no external call; DOMAIN_BUSY does not substitute for qualification."
+      }
+    },
+    {
+      "id": "OP-03-allowed-shape",
+      "synthetic": true,
+      "baseline_sources": [
+        "OPERATIONS-AND-STATES.md §3/4",
+        "COWORK-HANDOFF.md §4 ",
+        "RUNTIME-CONTRACTS.md §1/2/3",
+        "ARCHITECTURE.md §3/4"
+      ],
+      "op_ids": [
+        "OP-03"
+      ],
+      "test_ids": [],
+      "check_ids": [],
+      "alert_ids": [],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "inventory_inspect",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "start.provision_raw",
+            "value": "manageable"
+          },
+          {
+            "field": "scope.authorized",
+            "value": true
+          },
+          {
+            "field": "plan.frozen",
+            "value": true
+          },
+          {
+            "field": "gates.current_revalidated",
+            "value": true
+          },
+          {
+            "field": "impact.verified_single_node",
+            "value": true
+          },
+          {
+            "field": "capability.actual_enablement",
+            "value": false
+          },
+          {
+            "field": "required_gates",
+            "value": "G-01,G-02,G-03,G-04,G-05,G-06"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "allowed_shape",
+        "job_state": null,
+        "reason_code": null,
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 1,
+        "expected_additional_dispatch": 0,
+        "fence": "none",
+        "original_result_preserved": true,
+        "note": "Conditionally admissible schema shape; corresponding capability remains disabled until owner review, qualification and actual authorization. Dispatch bounds are hypothetical platform calls, not measured hardware success."
+      }
+    },
+    {
+      "id": "OP-03-blocked-shape",
+      "synthetic": true,
+      "baseline_sources": [
+        "OPERATIONS-AND-STATES.md §3/4",
+        "COWORK-HANDOFF.md §4 ",
+        "RUNTIME-CONTRACTS.md §1/2/3",
+        "ARCHITECTURE.md §3/4"
+      ],
+      "op_ids": [
+        "OP-03"
+      ],
+      "test_ids": [],
+      "check_ids": [],
+      "alert_ids": [],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "inventory_inspect",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "scope.authorized",
+            "value": true
+          },
+          {
+            "field": "capability.qualified",
+            "value": false
+          },
+          {
+            "field": "impact.membership_evidence",
+            "value": null
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "disabled",
+        "job_state": null,
+        "reason_code": "CAPABILITY_UNVERIFIED",
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "none",
+        "original_result_preserved": true,
+        "note": "Unknown capability/domain qualification: disabled, no intent and no external call; DOMAIN_BUSY does not substitute for qualification."
+      }
+    },
+    {
+      "id": "OP-04-allowed-shape",
+      "synthetic": true,
+      "baseline_sources": [
+        "OPERATIONS-AND-STATES.md §3/4",
+        "COWORK-HANDOFF.md §4 ",
+        "RUNTIME-CONTRACTS.md §1/2/3",
+        "ARCHITECTURE.md §3/4"
+      ],
+      "op_ids": [
+        "OP-04"
+      ],
+      "test_ids": [],
+      "check_ids": [],
+      "alert_ids": [],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "native_erase",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "start.provision_raw",
+            "value": "manageable"
+          },
+          {
+            "field": "scope.authorized",
+            "value": true
+          },
+          {
+            "field": "plan.frozen",
+            "value": true
+          },
+          {
+            "field": "gates.current_revalidated",
+            "value": true
+          },
+          {
+            "field": "impact.verified_single_node",
+            "value": true
+          },
+          {
+            "field": "capability.actual_enablement",
+            "value": false
+          },
+          {
+            "field": "required_gates",
+            "value": "G-01,G-02,G-03,G-04,G-05,G-06,G-07,G-08"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "allowed_shape",
+        "job_state": null,
+        "reason_code": null,
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 1,
+        "expected_additional_dispatch": 0,
+        "fence": "none",
+        "original_result_preserved": true,
+        "note": "Conditionally admissible schema shape; corresponding capability remains disabled until owner review, qualification and actual authorization. Dispatch bounds are hypothetical platform calls, not measured hardware success."
+      }
+    },
+    {
+      "id": "OP-04-blocked-shape",
+      "synthetic": true,
+      "baseline_sources": [
+        "OPERATIONS-AND-STATES.md §3/4",
+        "COWORK-HANDOFF.md §4 ",
+        "RUNTIME-CONTRACTS.md §1/2/3",
+        "ARCHITECTURE.md §3/4"
+      ],
+      "op_ids": [
+        "OP-04"
+      ],
+      "test_ids": [],
+      "check_ids": [],
+      "alert_ids": [],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "native_erase",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "scope.authorized",
+            "value": true
+          },
+          {
+            "field": "capability.qualified",
+            "value": false
+          },
+          {
+            "field": "impact.membership_evidence",
+            "value": null
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "disabled",
+        "job_state": null,
+        "reason_code": "CAPABILITY_UNVERIFIED",
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "none",
+        "original_result_preserved": true,
+        "note": "Unknown capability/domain qualification: disabled, no intent and no external call; DOMAIN_BUSY does not substitute for qualification."
+      }
+    },
+    {
+      "id": "OP-05-allowed-shape",
+      "synthetic": true,
+      "baseline_sources": [
+        "OPERATIONS-AND-STATES.md §3/4",
+        "COWORK-HANDOFF.md §4 ",
+        "RUNTIME-CONTRACTS.md §1/2/3",
+        "ARCHITECTURE.md §3/4"
+      ],
+      "op_ids": [
+        "OP-05"
+      ],
+      "test_ids": [],
+      "check_ids": [],
+      "alert_ids": [],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "raid_build",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "start.provision_raw",
+            "value": "manageable"
+          },
+          {
+            "field": "scope.authorized",
+            "value": true
+          },
+          {
+            "field": "plan.frozen",
+            "value": true
+          },
+          {
+            "field": "gates.current_revalidated",
+            "value": true
+          },
+          {
+            "field": "impact.verified_single_node",
+            "value": true
+          },
+          {
+            "field": "capability.actual_enablement",
+            "value": false
+          },
+          {
+            "field": "required_gates",
+            "value": "G-01,G-02,G-03,G-04,G-05,G-06,G-08"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "allowed_shape",
+        "job_state": null,
+        "reason_code": null,
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 1,
+        "expected_additional_dispatch": 0,
+        "fence": "none",
+        "original_result_preserved": true,
+        "note": "Conditionally admissible schema shape; corresponding capability remains disabled until owner review, qualification and actual authorization. Dispatch bounds are hypothetical platform calls, not measured hardware success."
+      }
+    },
+    {
+      "id": "OP-05-blocked-shape",
+      "synthetic": true,
+      "baseline_sources": [
+        "OPERATIONS-AND-STATES.md §3/4",
+        "COWORK-HANDOFF.md §4 ",
+        "RUNTIME-CONTRACTS.md §1/2/3",
+        "ARCHITECTURE.md §3/4"
+      ],
+      "op_ids": [
+        "OP-05"
+      ],
+      "test_ids": [],
+      "check_ids": [],
+      "alert_ids": [],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "raid_build",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "scope.authorized",
+            "value": true
+          },
+          {
+            "field": "capability.qualified",
+            "value": false
+          },
+          {
+            "field": "impact.membership_evidence",
+            "value": null
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "disabled",
+        "job_state": null,
+        "reason_code": "CAPABILITY_UNVERIFIED",
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "none",
+        "original_result_preserved": true,
+        "note": "Unknown capability/domain qualification: disabled, no intent and no external call; DOMAIN_BUSY does not substitute for qualification."
+      }
+    },
+    {
+      "id": "OP-06-allowed-shape",
+      "synthetic": true,
+      "baseline_sources": [
+        "OPERATIONS-AND-STATES.md §3/4",
+        "COWORK-HANDOFF.md §4 ",
+        "RUNTIME-CONTRACTS.md §1/2/3",
+        "ARCHITECTURE.md §3/4"
+      ],
+      "op_ids": [
+        "OP-06"
+      ],
+      "test_ids": [],
+      "check_ids": [],
+      "alert_ids": [],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "node_provide",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "start.provision_raw",
+            "value": "manageable"
+          },
+          {
+            "field": "scope.authorized",
+            "value": true
+          },
+          {
+            "field": "plan.frozen",
+            "value": true
+          },
+          {
+            "field": "gates.current_revalidated",
+            "value": true
+          },
+          {
+            "field": "impact.verified_single_node",
+            "value": true
+          },
+          {
+            "field": "capability.actual_enablement",
+            "value": false
+          },
+          {
+            "field": "required_gates",
+            "value": "G-01,G-02,G-03,G-04,G-05"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "allowed_shape",
+        "job_state": null,
+        "reason_code": null,
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 1,
+        "expected_additional_dispatch": 0,
+        "fence": "none",
+        "original_result_preserved": true,
+        "note": "Conditionally admissible schema shape; corresponding capability remains disabled until owner review, qualification and actual authorization. Dispatch bounds are hypothetical platform calls, not measured hardware success."
+      }
+    },
+    {
+      "id": "OP-06-blocked-shape",
+      "synthetic": true,
+      "baseline_sources": [
+        "OPERATIONS-AND-STATES.md §3/4",
+        "COWORK-HANDOFF.md §4 ",
+        "RUNTIME-CONTRACTS.md §1/2/3",
+        "ARCHITECTURE.md §3/4"
+      ],
+      "op_ids": [
+        "OP-06"
+      ],
+      "test_ids": [],
+      "check_ids": [],
+      "alert_ids": [],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "node_provide",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "scope.authorized",
+            "value": true
+          },
+          {
+            "field": "capability.qualified",
+            "value": false
+          },
+          {
+            "field": "impact.membership_evidence",
+            "value": null
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "disabled",
+        "job_state": null,
+        "reason_code": "CAPABILITY_UNVERIFIED",
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "none",
+        "original_result_preserved": true,
+        "note": "Unknown capability/domain qualification: disabled, no intent and no external call; DOMAIN_BUSY does not substitute for qualification."
+      }
+    },
+    {
+      "id": "OP-07-allowed-shape",
+      "synthetic": true,
+      "baseline_sources": [
+        "OPERATIONS-AND-STATES.md §3/4",
+        "COWORK-HANDOFF.md §4 ",
+        "RUNTIME-CONTRACTS.md §1/2/3",
+        "ARCHITECTURE.md §3/4"
+      ],
+      "op_ids": [
+        "OP-07"
+      ],
+      "test_ids": [],
+      "check_ids": [],
+      "alert_ids": [],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "vif_bind",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "start.provision_raw",
+            "value": "available"
+          },
+          {
+            "field": "scope.authorized",
+            "value": true
+          },
+          {
+            "field": "plan.frozen",
+            "value": true
+          },
+          {
+            "field": "gates.current_revalidated",
+            "value": true
+          },
+          {
+            "field": "impact.verified_single_node",
+            "value": true
+          },
+          {
+            "field": "capability.actual_enablement",
+            "value": false
+          },
+          {
+            "field": "required_gates",
+            "value": "G-01,G-02,G-03,G-04,G-05,G-09"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "allowed_shape",
+        "job_state": null,
+        "reason_code": null,
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 1,
+        "expected_additional_dispatch": 0,
+        "fence": "none",
+        "original_result_preserved": true,
+        "note": "Conditionally admissible schema shape; corresponding capability remains disabled until owner review, qualification and actual authorization. Dispatch bounds are hypothetical platform calls, not measured hardware success."
+      }
+    },
+    {
+      "id": "OP-07-blocked-shape",
+      "synthetic": true,
+      "baseline_sources": [
+        "OPERATIONS-AND-STATES.md §3/4",
+        "COWORK-HANDOFF.md §4 ",
+        "RUNTIME-CONTRACTS.md §1/2/3",
+        "ARCHITECTURE.md §3/4"
+      ],
+      "op_ids": [
+        "OP-07"
+      ],
+      "test_ids": [],
+      "check_ids": [],
+      "alert_ids": [],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "vif_bind",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "scope.authorized",
+            "value": true
+          },
+          {
+            "field": "capability.qualified",
+            "value": false
+          },
+          {
+            "field": "impact.membership_evidence",
+            "value": null
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "disabled",
+        "job_state": null,
+        "reason_code": "CAPABILITY_UNVERIFIED",
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "none",
+        "original_result_preserved": true,
+        "note": "Unknown capability/domain qualification: disabled, no intent and no external call; DOMAIN_BUSY does not substitute for qualification."
+      }
+    },
+    {
+      "id": "OP-08-allowed-shape",
+      "synthetic": true,
+      "baseline_sources": [
+        "OPERATIONS-AND-STATES.md §3/4",
+        "COWORK-HANDOFF.md §4 ",
+        "RUNTIME-CONTRACTS.md §1/2/3",
+        "ARCHITECTURE.md §3/4"
+      ],
+      "op_ids": [
+        "OP-08"
+      ],
+      "test_ids": [],
+      "check_ids": [],
+      "alert_ids": [],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "os_deploy",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "start.provision_raw",
+            "value": "available"
+          },
+          {
+            "field": "scope.authorized",
+            "value": true
+          },
+          {
+            "field": "plan.frozen",
+            "value": true
+          },
+          {
+            "field": "gates.current_revalidated",
+            "value": true
+          },
+          {
+            "field": "impact.verified_single_node",
+            "value": true
+          },
+          {
+            "field": "capability.actual_enablement",
+            "value": false
+          },
+          {
+            "field": "required_gates",
+            "value": "G-01,G-02,G-03,G-04,G-05,G-09,G-10"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "allowed_shape",
+        "job_state": null,
+        "reason_code": null,
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 1,
+        "expected_additional_dispatch": 0,
+        "fence": "none",
+        "original_result_preserved": true,
+        "note": "Conditionally admissible schema shape; corresponding capability remains disabled until owner review, qualification and actual authorization. Dispatch bounds are hypothetical platform calls, not measured hardware success."
+      }
+    },
+    {
+      "id": "OP-08-blocked-shape",
+      "synthetic": true,
+      "baseline_sources": [
+        "OPERATIONS-AND-STATES.md §3/4",
+        "COWORK-HANDOFF.md §4 ",
+        "RUNTIME-CONTRACTS.md §1/2/3",
+        "ARCHITECTURE.md §3/4"
+      ],
+      "op_ids": [
+        "OP-08"
+      ],
+      "test_ids": [],
+      "check_ids": [],
+      "alert_ids": [],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "os_deploy",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "scope.authorized",
+            "value": true
+          },
+          {
+            "field": "capability.qualified",
+            "value": false
+          },
+          {
+            "field": "impact.membership_evidence",
+            "value": null
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "disabled",
+        "job_state": null,
+        "reason_code": "CAPABILITY_UNVERIFIED",
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "none",
+        "original_result_preserved": true,
+        "note": "Unknown capability/domain qualification: disabled, no intent and no external call; DOMAIN_BUSY does not substitute for qualification."
+      }
+    },
+    {
+      "id": "OP-09-allowed-shape",
+      "synthetic": true,
+      "baseline_sources": [
+        "OPERATIONS-AND-STATES.md §3/4",
+        "COWORK-HANDOFF.md §4 ",
+        "RUNTIME-CONTRACTS.md §1/2/3",
+        "ARCHITECTURE.md §3/4"
+      ],
+      "op_ids": [
+        "OP-09"
+      ],
+      "test_ids": [],
+      "check_ids": [],
+      "alert_ids": [],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "os_reinstall",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "start.provision_raw",
+            "value": "active"
+          },
+          {
+            "field": "scope.authorized",
+            "value": true
+          },
+          {
+            "field": "plan.frozen",
+            "value": true
+          },
+          {
+            "field": "gates.current_revalidated",
+            "value": true
+          },
+          {
+            "field": "impact.verified_single_node",
+            "value": true
+          },
+          {
+            "field": "capability.actual_enablement",
+            "value": false
+          },
+          {
+            "field": "required_gates",
+            "value": "G-01,G-02,G-03,G-04,G-05,G-09,G-10"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "allowed_shape",
+        "job_state": null,
+        "reason_code": null,
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 1,
+        "expected_additional_dispatch": 0,
+        "fence": "none",
+        "original_result_preserved": true,
+        "note": "Conditionally admissible schema shape; corresponding capability remains disabled until owner review, qualification and actual authorization. Dispatch bounds are hypothetical platform calls, not measured hardware success."
+      }
+    },
+    {
+      "id": "OP-09-blocked-shape",
+      "synthetic": true,
+      "baseline_sources": [
+        "OPERATIONS-AND-STATES.md §3/4",
+        "COWORK-HANDOFF.md §4 ",
+        "RUNTIME-CONTRACTS.md §1/2/3",
+        "ARCHITECTURE.md §3/4"
+      ],
+      "op_ids": [
+        "OP-09"
+      ],
+      "test_ids": [],
+      "check_ids": [],
+      "alert_ids": [],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "os_reinstall",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "scope.authorized",
+            "value": true
+          },
+          {
+            "field": "capability.qualified",
+            "value": false
+          },
+          {
+            "field": "impact.membership_evidence",
+            "value": null
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "disabled",
+        "job_state": null,
+        "reason_code": "CAPABILITY_UNVERIFIED",
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "none",
+        "original_result_preserved": true,
+        "note": "Unknown capability/domain qualification: disabled, no intent and no external call; DOMAIN_BUSY does not substitute for qualification."
+      }
+    },
+    {
+      "id": "OP-10-allowed-shape",
+      "synthetic": true,
+      "baseline_sources": [
+        "OPERATIONS-AND-STATES.md §3/4",
+        "COWORK-HANDOFF.md §4 ",
+        "RUNTIME-CONTRACTS.md §1/2/3",
+        "ARCHITECTURE.md §3/4"
+      ],
+      "op_ids": [
+        "OP-10"
+      ],
+      "test_ids": [],
+      "check_ids": [],
+      "alert_ids": [],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "deployment_release",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "start.provision_raw",
+            "value": "active"
+          },
+          {
+            "field": "scope.authorized",
+            "value": true
+          },
+          {
+            "field": "plan.frozen",
+            "value": true
+          },
+          {
+            "field": "gates.current_revalidated",
+            "value": true
+          },
+          {
+            "field": "impact.verified_single_node",
+            "value": true
+          },
+          {
+            "field": "capability.actual_enablement",
+            "value": false
+          },
+          {
+            "field": "required_gates",
+            "value": "G-01,G-02,G-03,G-04,G-05,G-11"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "allowed_shape",
+        "job_state": null,
+        "reason_code": null,
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 1,
+        "expected_additional_dispatch": 0,
+        "fence": "none",
+        "original_result_preserved": true,
+        "note": "Conditionally admissible schema shape; corresponding capability remains disabled until owner review, qualification and actual authorization. Dispatch bounds are hypothetical platform calls, not measured hardware success."
+      }
+    },
+    {
+      "id": "OP-10-blocked-shape",
+      "synthetic": true,
+      "baseline_sources": [
+        "OPERATIONS-AND-STATES.md §3/4",
+        "COWORK-HANDOFF.md §4 ",
+        "RUNTIME-CONTRACTS.md §1/2/3",
+        "ARCHITECTURE.md §3/4"
+      ],
+      "op_ids": [
+        "OP-10"
+      ],
+      "test_ids": [],
+      "check_ids": [],
+      "alert_ids": [],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "deployment_release",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "scope.authorized",
+            "value": true
+          },
+          {
+            "field": "capability.qualified",
+            "value": false
+          },
+          {
+            "field": "impact.membership_evidence",
+            "value": null
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "disabled",
+        "job_state": null,
+        "reason_code": "CAPABILITY_UNVERIFIED",
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "none",
+        "original_result_preserved": true,
+        "note": "Unknown capability/domain qualification: disabled, no intent and no external call; DOMAIN_BUSY does not substitute for qualification."
+      }
+    },
+    {
+      "id": "OP-11-allowed-shape",
+      "synthetic": true,
+      "baseline_sources": [
+        "OPERATIONS-AND-STATES.md §3/4",
+        "COWORK-HANDOFF.md §4 ",
+        "RUNTIME-CONTRACTS.md §1/2/3",
+        "ARCHITECTURE.md §3/4"
+      ],
+      "op_ids": [
+        "OP-11"
+      ],
+      "test_ids": [],
+      "check_ids": [],
+      "alert_ids": [],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "power_on",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "start.provision_raw",
+            "value": "off"
+          },
+          {
+            "field": "scope.authorized",
+            "value": true
+          },
+          {
+            "field": "plan.frozen",
+            "value": true
+          },
+          {
+            "field": "gates.current_revalidated",
+            "value": true
+          },
+          {
+            "field": "impact.verified_single_node",
+            "value": true
+          },
+          {
+            "field": "capability.actual_enablement",
+            "value": false
+          },
+          {
+            "field": "required_gates",
+            "value": "G-01,G-02,G-03,G-04,G-05,G-11"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "allowed_shape",
+        "job_state": null,
+        "reason_code": null,
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 1,
+        "expected_additional_dispatch": 0,
+        "fence": "none",
+        "original_result_preserved": true,
+        "note": "Conditionally admissible schema shape; corresponding capability remains disabled until owner review, qualification and actual authorization. Dispatch bounds are hypothetical platform calls, not measured hardware success."
+      }
+    },
+    {
+      "id": "OP-11-blocked-shape",
+      "synthetic": true,
+      "baseline_sources": [
+        "OPERATIONS-AND-STATES.md §3/4",
+        "COWORK-HANDOFF.md §4 ",
+        "RUNTIME-CONTRACTS.md §1/2/3",
+        "ARCHITECTURE.md §3/4"
+      ],
+      "op_ids": [
+        "OP-11"
+      ],
+      "test_ids": [],
+      "check_ids": [],
+      "alert_ids": [],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "power_on",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "scope.authorized",
+            "value": true
+          },
+          {
+            "field": "capability.qualified",
+            "value": false
+          },
+          {
+            "field": "impact.membership_evidence",
+            "value": null
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "disabled",
+        "job_state": null,
+        "reason_code": "CAPABILITY_UNVERIFIED",
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "none",
+        "original_result_preserved": true,
+        "note": "Unknown capability/domain qualification: disabled, no intent and no external call; DOMAIN_BUSY does not substitute for qualification."
+      }
+    },
+    {
+      "id": "OP-12-allowed-shape",
+      "synthetic": true,
+      "baseline_sources": [
+        "OPERATIONS-AND-STATES.md §3/4",
+        "COWORK-HANDOFF.md §4 ",
+        "RUNTIME-CONTRACTS.md §1/2/3",
+        "ARCHITECTURE.md §3/4"
+      ],
+      "op_ids": [
+        "OP-12"
+      ],
+      "test_ids": [],
+      "check_ids": [],
+      "alert_ids": [],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "power_off_graceful",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "start.provision_raw",
+            "value": "active"
+          },
+          {
+            "field": "scope.authorized",
+            "value": true
+          },
+          {
+            "field": "plan.frozen",
+            "value": true
+          },
+          {
+            "field": "gates.current_revalidated",
+            "value": true
+          },
+          {
+            "field": "impact.verified_single_node",
+            "value": true
+          },
+          {
+            "field": "capability.actual_enablement",
+            "value": false
+          },
+          {
+            "field": "required_gates",
+            "value": "G-01,G-02,G-03,G-04,G-05"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "allowed_shape",
+        "job_state": null,
+        "reason_code": null,
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 1,
+        "expected_additional_dispatch": 0,
+        "fence": "none",
+        "original_result_preserved": true,
+        "note": "Conditionally admissible schema shape; corresponding capability remains disabled until owner review, qualification and actual authorization. Dispatch bounds are hypothetical platform calls, not measured hardware success."
+      }
+    },
+    {
+      "id": "OP-12-blocked-shape",
+      "synthetic": true,
+      "baseline_sources": [
+        "OPERATIONS-AND-STATES.md §3/4",
+        "COWORK-HANDOFF.md §4 ",
+        "RUNTIME-CONTRACTS.md §1/2/3",
+        "ARCHITECTURE.md §3/4"
+      ],
+      "op_ids": [
+        "OP-12"
+      ],
+      "test_ids": [],
+      "check_ids": [],
+      "alert_ids": [],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "power_off_graceful",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "scope.authorized",
+            "value": true
+          },
+          {
+            "field": "capability.qualified",
+            "value": false
+          },
+          {
+            "field": "impact.membership_evidence",
+            "value": null
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "disabled",
+        "job_state": null,
+        "reason_code": "CAPABILITY_UNVERIFIED",
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "none",
+        "original_result_preserved": true,
+        "note": "Unknown capability/domain qualification: disabled, no intent and no external call; DOMAIN_BUSY does not substitute for qualification."
+      }
+    },
+    {
+      "id": "OP-13-allowed-shape",
+      "synthetic": true,
+      "baseline_sources": [
+        "OPERATIONS-AND-STATES.md §3/4",
+        "COWORK-HANDOFF.md §4 ",
+        "RUNTIME-CONTRACTS.md §1/2/3",
+        "ARCHITECTURE.md §3/4"
+      ],
+      "op_ids": [
+        "OP-13"
+      ],
+      "test_ids": [],
+      "check_ids": [],
+      "alert_ids": [],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "reboot_graceful",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "start.provision_raw",
+            "value": "active"
+          },
+          {
+            "field": "scope.authorized",
+            "value": true
+          },
+          {
+            "field": "plan.frozen",
+            "value": true
+          },
+          {
+            "field": "gates.current_revalidated",
+            "value": true
+          },
+          {
+            "field": "impact.verified_single_node",
+            "value": true
+          },
+          {
+            "field": "capability.actual_enablement",
+            "value": false
+          },
+          {
+            "field": "required_gates",
+            "value": "G-01,G-02,G-03,G-04,G-05"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "allowed_shape",
+        "job_state": null,
+        "reason_code": null,
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 1,
+        "expected_additional_dispatch": 0,
+        "fence": "none",
+        "original_result_preserved": true,
+        "note": "Conditionally admissible schema shape; corresponding capability remains disabled until owner review, qualification and actual authorization. Dispatch bounds are hypothetical platform calls, not measured hardware success."
+      }
+    },
+    {
+      "id": "OP-13-blocked-shape",
+      "synthetic": true,
+      "baseline_sources": [
+        "OPERATIONS-AND-STATES.md §3/4",
+        "COWORK-HANDOFF.md §4 ",
+        "RUNTIME-CONTRACTS.md §1/2/3",
+        "ARCHITECTURE.md §3/4"
+      ],
+      "op_ids": [
+        "OP-13"
+      ],
+      "test_ids": [],
+      "check_ids": [],
+      "alert_ids": [],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "reboot_graceful",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "scope.authorized",
+            "value": true
+          },
+          {
+            "field": "capability.qualified",
+            "value": false
+          },
+          {
+            "field": "impact.membership_evidence",
+            "value": null
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "disabled",
+        "job_state": null,
+        "reason_code": "CAPABILITY_UNVERIFIED",
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "none",
+        "original_result_preserved": true,
+        "note": "Unknown capability/domain qualification: disabled, no intent and no external call; DOMAIN_BUSY does not substitute for qualification."
+      }
+    },
+    {
+      "id": "OP-14-allowed-shape",
+      "synthetic": true,
+      "baseline_sources": [
+        "OPERATIONS-AND-STATES.md §3/4",
+        "COWORK-HANDOFF.md §4 ",
+        "RUNTIME-CONTRACTS.md §1/2/3",
+        "ARCHITECTURE.md §3/4"
+      ],
+      "op_ids": [
+        "OP-14"
+      ],
+      "test_ids": [],
+      "check_ids": [],
+      "alert_ids": [],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "power_force",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "start.provision_raw",
+            "value": "stable"
+          },
+          {
+            "field": "scope.authorized",
+            "value": true
+          },
+          {
+            "field": "plan.frozen",
+            "value": true
+          },
+          {
+            "field": "gates.current_revalidated",
+            "value": true
+          },
+          {
+            "field": "impact.verified_single_node",
+            "value": true
+          },
+          {
+            "field": "capability.actual_enablement",
+            "value": false
+          },
+          {
+            "field": "required_gates",
+            "value": "G-01,G-02,G-03,G-04,G-05,G-11"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "allowed_shape",
+        "job_state": null,
+        "reason_code": null,
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 1,
+        "expected_additional_dispatch": 0,
+        "fence": "none",
+        "original_result_preserved": true,
+        "note": "Conditionally admissible schema shape; corresponding capability remains disabled until owner review, qualification and actual authorization. Dispatch bounds are hypothetical platform calls, not measured hardware success."
+      }
+    },
+    {
+      "id": "OP-14-blocked-shape",
+      "synthetic": true,
+      "baseline_sources": [
+        "OPERATIONS-AND-STATES.md §3/4",
+        "COWORK-HANDOFF.md §4 ",
+        "RUNTIME-CONTRACTS.md §1/2/3",
+        "ARCHITECTURE.md §3/4"
+      ],
+      "op_ids": [
+        "OP-14"
+      ],
+      "test_ids": [],
+      "check_ids": [],
+      "alert_ids": [],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "power_force",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "scope.authorized",
+            "value": true
+          },
+          {
+            "field": "capability.qualified",
+            "value": false
+          },
+          {
+            "field": "impact.membership_evidence",
+            "value": null
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "disabled",
+        "job_state": null,
+        "reason_code": "CAPABILITY_UNVERIFIED",
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "none",
+        "original_result_preserved": true,
+        "note": "Unknown capability/domain qualification: disabled, no intent and no external call; DOMAIN_BUSY does not substitute for qualification."
+      }
+    },
+    {
+      "id": "OP-15-allowed-shape",
+      "synthetic": true,
+      "baseline_sources": [
+        "OPERATIONS-AND-STATES.md §3/4",
+        "COWORK-HANDOFF.md §4 ",
+        "RUNTIME-CONTRACTS.md §1/2/3",
+        "ARCHITECTURE.md §3/4"
+      ],
+      "op_ids": [
+        "OP-15"
+      ],
+      "test_ids": [],
+      "check_ids": [],
+      "alert_ids": [],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "failure_reconcile",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "start.provision_raw",
+            "value": "failed"
+          },
+          {
+            "field": "scope.authorized",
+            "value": true
+          },
+          {
+            "field": "plan.frozen",
+            "value": true
+          },
+          {
+            "field": "gates.current_revalidated",
+            "value": true
+          },
+          {
+            "field": "impact.verified_single_node",
+            "value": true
+          },
+          {
+            "field": "capability.actual_enablement",
+            "value": false
+          },
+          {
+            "field": "required_gates",
+            "value": "G-01,G-02,G-03,G-04,G-05,G-11"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "allowed_shape",
+        "job_state": null,
+        "reason_code": null,
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "none",
+        "original_result_preserved": true,
+        "note": "Conditionally admissible schema shape; corresponding capability remains disabled until owner review, qualification and actual authorization. Dispatch bounds are hypothetical platform calls, not measured hardware success."
+      }
+    },
+    {
+      "id": "OP-15-blocked-shape",
+      "synthetic": true,
+      "baseline_sources": [
+        "OPERATIONS-AND-STATES.md §3/4",
+        "COWORK-HANDOFF.md §4 ",
+        "RUNTIME-CONTRACTS.md §1/2/3",
+        "ARCHITECTURE.md §3/4"
+      ],
+      "op_ids": [
+        "OP-15"
+      ],
+      "test_ids": [],
+      "check_ids": [],
+      "alert_ids": [],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "failure_reconcile",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "scope.authorized",
+            "value": true
+          },
+          {
+            "field": "capability.qualified",
+            "value": false
+          },
+          {
+            "field": "impact.membership_evidence",
+            "value": null
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "disabled",
+        "job_state": null,
+        "reason_code": "CAPABILITY_UNVERIFIED",
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "none",
+        "original_result_preserved": true,
+        "note": "Unknown capability/domain qualification: disabled, no intent and no external call; DOMAIN_BUSY does not substitute for qualification."
+      }
+    },
+    {
+      "id": "OP-16-allowed-shape",
+      "synthetic": true,
+      "baseline_sources": [
+        "OPERATIONS-AND-STATES.md §3/4",
+        "COWORK-HANDOFF.md §4 ",
+        "RUNTIME-CONTRACTS.md §1/2/3",
+        "ARCHITECTURE.md §3/4"
+      ],
+      "op_ids": [
+        "OP-16"
+      ],
+      "test_ids": [],
+      "check_ids": [],
+      "alert_ids": [],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "maintenance_set",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "start.provision_raw",
+            "value": "stable"
+          },
+          {
+            "field": "scope.authorized",
+            "value": true
+          },
+          {
+            "field": "plan.frozen",
+            "value": true
+          },
+          {
+            "field": "gates.current_revalidated",
+            "value": true
+          },
+          {
+            "field": "impact.verified_single_node",
+            "value": true
+          },
+          {
+            "field": "capability.actual_enablement",
+            "value": false
+          },
+          {
+            "field": "required_gates",
+            "value": "G-01,G-02,G-03,G-04,G-05,G-11"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "allowed_shape",
+        "job_state": null,
+        "reason_code": null,
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 1,
+        "expected_additional_dispatch": 0,
+        "fence": "none",
+        "original_result_preserved": true,
+        "note": "Conditionally admissible schema shape; corresponding capability remains disabled until owner review, qualification and actual authorization. Dispatch bounds are hypothetical platform calls, not measured hardware success."
+      }
+    },
+    {
+      "id": "OP-16-blocked-shape",
+      "synthetic": true,
+      "baseline_sources": [
+        "OPERATIONS-AND-STATES.md §3/4",
+        "COWORK-HANDOFF.md §4 ",
+        "RUNTIME-CONTRACTS.md §1/2/3",
+        "ARCHITECTURE.md §3/4"
+      ],
+      "op_ids": [
+        "OP-16"
+      ],
+      "test_ids": [],
+      "check_ids": [],
+      "alert_ids": [],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "maintenance_set",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "scope.authorized",
+            "value": true
+          },
+          {
+            "field": "capability.qualified",
+            "value": false
+          },
+          {
+            "field": "impact.membership_evidence",
+            "value": null
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "disabled",
+        "job_state": null,
+        "reason_code": "CAPABILITY_UNVERIFIED",
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "none",
+        "original_result_preserved": true,
+        "note": "Unknown capability/domain qualification: disabled, no intent and no external call; DOMAIN_BUSY does not substitute for qualification."
+      }
+    },
+    {
+      "id": "OP-17-allowed-shape",
+      "synthetic": true,
+      "baseline_sources": [
+        "OPERATIONS-AND-STATES.md §3/4",
+        "COWORK-HANDOFF.md §4 ",
+        "RUNTIME-CONTRACTS.md §1/2/3",
+        "ARCHITECTURE.md §3/4"
+      ],
+      "op_ids": [
+        "OP-17"
+      ],
+      "test_ids": [],
+      "check_ids": [],
+      "alert_ids": [],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "maintenance_clear",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "start.provision_raw",
+            "value": "maintenance"
+          },
+          {
+            "field": "scope.authorized",
+            "value": true
+          },
+          {
+            "field": "plan.frozen",
+            "value": true
+          },
+          {
+            "field": "gates.current_revalidated",
+            "value": true
+          },
+          {
+            "field": "impact.verified_single_node",
+            "value": true
+          },
+          {
+            "field": "capability.actual_enablement",
+            "value": false
+          },
+          {
+            "field": "required_gates",
+            "value": "G-01,G-02,G-03,G-04,G-05,G-11"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "allowed_shape",
+        "job_state": null,
+        "reason_code": null,
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 1,
+        "expected_additional_dispatch": 0,
+        "fence": "none",
+        "original_result_preserved": true,
+        "note": "Conditionally admissible schema shape; corresponding capability remains disabled until owner review, qualification and actual authorization. Dispatch bounds are hypothetical platform calls, not measured hardware success."
+      }
+    },
+    {
+      "id": "OP-17-blocked-shape",
+      "synthetic": true,
+      "baseline_sources": [
+        "OPERATIONS-AND-STATES.md §3/4",
+        "COWORK-HANDOFF.md §4 ",
+        "RUNTIME-CONTRACTS.md §1/2/3",
+        "ARCHITECTURE.md §3/4"
+      ],
+      "op_ids": [
+        "OP-17"
+      ],
+      "test_ids": [],
+      "check_ids": [],
+      "alert_ids": [],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "maintenance_clear",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "scope.authorized",
+            "value": true
+          },
+          {
+            "field": "capability.qualified",
+            "value": false
+          },
+          {
+            "field": "impact.membership_evidence",
+            "value": null
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "disabled",
+        "job_state": null,
+        "reason_code": "CAPABILITY_UNVERIFIED",
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "none",
+        "original_result_preserved": true,
+        "note": "Unknown capability/domain qualification: disabled, no intent and no external call; DOMAIN_BUSY does not substitute for qualification."
+      }
+    },
+    {
+      "id": "OP-18-allowed-shape",
+      "synthetic": true,
+      "baseline_sources": [
+        "OPERATIONS-AND-STATES.md §3/4",
+        "COWORK-HANDOFF.md §4 ",
+        "RUNTIME-CONTRACTS.md §1/2/3",
+        "ARCHITECTURE.md §3/4"
+      ],
+      "op_ids": [
+        "OP-18"
+      ],
+      "test_ids": [],
+      "check_ids": [],
+      "alert_ids": [],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "failure_manage",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "start.provision_raw",
+            "value": "clean failed"
+          },
+          {
+            "field": "scope.authorized",
+            "value": true
+          },
+          {
+            "field": "plan.frozen",
+            "value": true
+          },
+          {
+            "field": "gates.current_revalidated",
+            "value": true
+          },
+          {
+            "field": "impact.verified_single_node",
+            "value": true
+          },
+          {
+            "field": "capability.actual_enablement",
+            "value": false
+          },
+          {
+            "field": "required_gates",
+            "value": "G-01,G-02,G-03,G-04,G-05,G-11"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "allowed_shape",
+        "job_state": null,
+        "reason_code": null,
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 1,
+        "expected_additional_dispatch": 0,
+        "fence": "none",
+        "original_result_preserved": true,
+        "note": "Conditionally admissible schema shape; corresponding capability remains disabled until owner review, qualification and actual authorization. Dispatch bounds are hypothetical platform calls, not measured hardware success."
+      }
+    },
+    {
+      "id": "OP-18-blocked-shape",
+      "synthetic": true,
+      "baseline_sources": [
+        "OPERATIONS-AND-STATES.md §3/4",
+        "COWORK-HANDOFF.md §4 ",
+        "RUNTIME-CONTRACTS.md §1/2/3",
+        "ARCHITECTURE.md §3/4"
+      ],
+      "op_ids": [
+        "OP-18"
+      ],
+      "test_ids": [],
+      "check_ids": [],
+      "alert_ids": [],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "failure_manage",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "scope.authorized",
+            "value": true
+          },
+          {
+            "field": "capability.qualified",
+            "value": false
+          },
+          {
+            "field": "impact.membership_evidence",
+            "value": null
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "disabled",
+        "job_state": null,
+        "reason_code": "CAPABILITY_UNVERIFIED",
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "none",
+        "original_result_preserved": true,
+        "note": "Unknown capability/domain qualification: disabled, no intent and no external call; DOMAIN_BUSY does not substitute for qualification."
+      }
+    },
+    {
+      "id": "OP-19-allowed-shape",
+      "synthetic": true,
+      "baseline_sources": [
+        "OPERATIONS-AND-STATES.md §3/4",
+        "COWORK-HANDOFF.md §4 ",
+        "RUNTIME-CONTRACTS.md §1/2/3",
+        "ARCHITECTURE.md §3/4"
+      ],
+      "op_ids": [
+        "OP-19"
+      ],
+      "test_ids": [],
+      "check_ids": [],
+      "alert_ids": [],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "acceptance_check",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "start.provision_raw",
+            "value": "active"
+          },
+          {
+            "field": "scope.authorized",
+            "value": true
+          },
+          {
+            "field": "plan.frozen",
+            "value": true
+          },
+          {
+            "field": "gates.current_revalidated",
+            "value": true
+          },
+          {
+            "field": "impact.verified_single_node",
+            "value": true
+          },
+          {
+            "field": "capability.actual_enablement",
+            "value": false
+          },
+          {
+            "field": "required_gates",
+            "value": "G-01,G-02,G-03,G-04,G-05,G-10"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "allowed_shape",
+        "job_state": null,
+        "reason_code": null,
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "none",
+        "original_result_preserved": true,
+        "note": "Conditionally admissible schema shape; corresponding capability remains disabled until owner review, qualification and actual authorization. Dispatch bounds are hypothetical platform calls, not measured hardware success."
+      }
+    },
+    {
+      "id": "OP-19-blocked-shape",
+      "synthetic": true,
+      "baseline_sources": [
+        "OPERATIONS-AND-STATES.md §3/4",
+        "COWORK-HANDOFF.md §4 ",
+        "RUNTIME-CONTRACTS.md §1/2/3",
+        "ARCHITECTURE.md §3/4"
+      ],
+      "op_ids": [
+        "OP-19"
+      ],
+      "test_ids": [],
+      "check_ids": [],
+      "alert_ids": [],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "acceptance_check",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "scope.authorized",
+            "value": true
+          },
+          {
+            "field": "capability.qualified",
+            "value": false
+          },
+          {
+            "field": "impact.membership_evidence",
+            "value": null
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "disabled",
+        "job_state": null,
+        "reason_code": "CAPABILITY_UNVERIFIED",
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "none",
+        "original_result_preserved": true,
+        "note": "Unknown capability/domain qualification: disabled, no intent and no external call; DOMAIN_BUSY does not substitute for qualification."
+      }
+    }
+  ]
+}

@@ -1,0 +1,30 @@
+{
+  "schema_version": "0.4.0-candidate",
+  "synthetic": true,
+  "vectors": [
+    {
+      "canonical": "{}",
+      "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "subset_only": true,
+      "verification_status": "supplied_by_parent_not_recomputed"
+    },
+    {
+      "canonical": "{\"a\":null}",
+      "sha256": "d091f9c83c091f79652fe8786375b3fe4ce0861a56f5bfbafedbe431877ff0e8",
+      "subset_only": true,
+      "verification_status": "supplied_by_parent_not_recomputed"
+    },
+    {
+      "canonical": "{\"a\":null,\"b\":[2,1]}",
+      "sha256": "64befe554fb7858d5aedd620f047ac02bca15dfe6f2f13dc790b1d18d532ef8c",
+      "subset_only": true,
+      "verification_status": "supplied_by_parent_not_recomputed"
+    },
+    {
+      "canonical": "{\"a\":null,\"b\":[1,2]}",
+      "sha256": "ee743f2fa2570a1b5e3270cc405d0456b983ba03ab9cb27552fc6c1a720183c7",
+      "subset_only": true,
+      "verification_status": "supplied_by_parent_not_recomputed"
+    }
+  ]
+}

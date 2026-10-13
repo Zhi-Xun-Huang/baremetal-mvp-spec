@@ -1,0 +1,9 @@
+{
+  "type": "urn:synthetic:problem:schema_invalid",
+  "title": "Synthetic refusal",
+  "status": 400,
+  "reason": "SCHEMA_INVALID",
+  "instance": "urn:synthetic:request:schema_invalid",
+  "detail": "Request cannot proceed.",
+  "action_hint": "contact_operator"
+}

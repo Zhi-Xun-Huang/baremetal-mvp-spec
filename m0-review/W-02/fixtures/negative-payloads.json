@@ -1,0 +1,461 @@
+{
+  "schema_version": "0.4.0-candidate",
+  "synthetic": true,
+  "entries": [
+    {
+      "id": "request-rawsecret",
+      "schema_ref": "#/components/schemas/JobSubmissionRequest",
+      "payload": {
+        "plan_id": "3c4d5e6f-7a8b-9c0d-1e2f-3a4b5c6d7e8f",
+        "approval_id": "9a8b7c6d-5e4f-3a2b-1c0d-9e8f7a6b5c4d",
+        "rawsecret": "SYNTHETIC_REJECTED_VALUE"
+      },
+      "expected_behavior": "Unknown field rejected before persistence; value never echoed."
+    },
+    {
+      "id": "request-rawConfigDrive",
+      "schema_ref": "#/components/schemas/JobSubmissionRequest",
+      "payload": {
+        "plan_id": "3c4d5e6f-7a8b-9c0d-1e2f-3a4b5c6d7e8f",
+        "approval_id": "9a8b7c6d-5e4f-3a2b-1c0d-9e8f7a6b5c4d",
+        "rawConfigDrive": "SYNTHETIC_REJECTED_VALUE"
+      },
+      "expected_behavior": "Unknown field rejected before persistence; value never echoed."
+    },
+    {
+      "id": "request-driver_info",
+      "schema_ref": "#/components/schemas/JobSubmissionRequest",
+      "payload": {
+        "plan_id": "3c4d5e6f-7a8b-9c0d-1e2f-3a4b5c6d7e8f",
+        "approval_id": "9a8b7c6d-5e4f-3a2b-1c0d-9e8f7a6b5c4d",
+        "driver_info": "SYNTHETIC_REJECTED_VALUE"
+      },
+      "expected_behavior": "Unknown field rejected before persistence; value never echoed."
+    },
+    {
+      "id": "request-url",
+      "schema_ref": "#/components/schemas/JobSubmissionRequest",
+      "payload": {
+        "plan_id": "3c4d5e6f-7a8b-9c0d-1e2f-3a4b5c6d7e8f",
+        "approval_id": "9a8b7c6d-5e4f-3a2b-1c0d-9e8f7a6b5c4d",
+        "url": "https://synthetic.invalid/blocked"
+      },
+      "expected_behavior": "Unknown field rejected before persistence; value never echoed."
+    },
+    {
+      "id": "request-shell",
+      "schema_ref": "#/components/schemas/JobSubmissionRequest",
+      "payload": {
+        "plan_id": "3c4d5e6f-7a8b-9c0d-1e2f-3a4b5c6d7e8f",
+        "approval_id": "9a8b7c6d-5e4f-3a2b-1c0d-9e8f7a6b5c4d",
+        "shell": "synthetic-command-not-executable"
+      },
+      "expected_behavior": "Unknown field rejected before persistence; value never echoed."
+    },
+    {
+      "id": "request-unknown_field",
+      "schema_ref": "#/components/schemas/JobSubmissionRequest",
+      "payload": {
+        "plan_id": "3c4d5e6f-7a8b-9c0d-1e2f-3a4b5c6d7e8f",
+        "approval_id": "9a8b7c6d-5e4f-3a2b-1c0d-9e8f7a6b5c4d",
+        "unknown_field": "SYNTHETIC_REJECTED_VALUE"
+      },
+      "expected_behavior": "Unknown field rejected before persistence; value never echoed."
+    },
+    {
+      "id": "command-check-id",
+      "schema_ref": "#/components/schemas/AcceptanceCheck",
+      "payload": {
+        "check_id": "synthetic_command",
+        "check_version": "synthetic-v1",
+        "required": true,
+        "expected_ref": {
+          "ref": "ref:synthetic-ax-1",
+          "version": 1,
+          "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "observed": {
+          "summary": "Synthetic Identity/Generation observation consistent with frozen expected ref.",
+          "measurement_ref": "artifact:synthetic-ax-1"
+        },
+        "result": "pass",
+        "waiting": false,
+        "reason_code": null,
+        "artifact_ref": "artifact:synthetic-evidence",
+        "deployment_generation": "10000000-0000-4000-8000-000000000001",
+        "boot_id": "10000000-0000-4000-8000-000000000001",
+        "received_at_utc": "2026-10-12T00:00:00Z",
+        "source_clock_quality": "trusted"
+      },
+      "expected_behavior": "Only fixed AX allowlist; no collector command."
+    },
+    {
+      "id": "html-operation",
+      "schema_ref": "#/components/schemas/PlanCreationRequest",
+      "payload": {
+        "node_id": "10000000-0000-4000-8000-000000000001",
+        "operation_id": "<b>synthetic</b>",
+        "template_refs": [],
+        "snapshot_refs": [],
+        "timeout_profile_ref": {
+          "ref": "ref:synthetic-version",
+          "version": 1,
+          "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "acceptance_profile_ref": null
+      },
+      "expected_behavior": "Reject operation enum; error has no submitted value."
+    },
+    {
+      "id": "artifact-path",
+      "schema_ref": "#/components/schemas/Artifact",
+      "payload": {
+        "artifact_id": "10000000-0000-4000-8000-000000000001",
+        "scope": "asset:synthetic-asset",
+        "storage_ref": "../../synthetic-file",
+        "classification": "redacted",
+        "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "size_bytes": 0,
+        "kind": "synthetic",
+        "created_at": "2026-10-12T00:00:00Z",
+        "retention_policy_ref": {
+          "ref": "ref:synthetic-version",
+          "version": 1,
+          "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "redacted": false,
+        "referenced_by": []
+      },
+      "expected_behavior": "Reject local opaque ref traversal; never open path."
+    },
+    {
+      "id": "artifact-url",
+      "schema_ref": "#/components/schemas/Artifact",
+      "payload": {
+        "artifact_id": "10000000-0000-4000-8000-000000000001",
+        "scope": "asset:synthetic-asset",
+        "storage_ref": "https://synthetic.invalid/artifact",
+        "classification": "redacted",
+        "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "size_bytes": 0,
+        "kind": "synthetic",
+        "created_at": "2026-10-12T00:00:00Z",
+        "retention_policy_ref": {
+          "ref": "ref:synthetic-version",
+          "version": 1,
+          "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "redacted": false,
+        "referenced_by": []
+      },
+      "expected_behavior": "No arbitrary artifact URL."
+    },
+    {
+      "id": "oversize-key",
+      "schema_ref": "#/components/schemas/JobAcceptedResponse",
+      "payload": {
+        "job_id": "7f8e9d0a-1b2c-3d4e-5f6a-7b8c9d0e1f2a",
+        "status": "queued",
+        "plan_digest": "sha256-v1:a1b2c3d4e5f60718293a4b5c6d7e8f90123456789abcdef0123456789abcdef0",
+        "idempotency_key": "sssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss",
+        "created_at": "2026-10-08T08:30:00Z",
+        "location": "/api/v1/jobs/7f8e9d0a-1b2c-3d4e-5f6a-7b8c9d0e1f2a"
+      },
+      "expected_behavior": "Bounded key negative; byte/depth transport checks separately proposed."
+    },
+    {
+      "id": "released-without-evidence",
+      "schema_ref": "#/components/schemas/ResourceFence",
+      "payload": {
+        "fence_id": "aa11bb22-cc33-dd44-ee55-ff6677889900",
+        "scope": "asset:synthetic-asset",
+        "control_domain_id": "10000000-0000-4000-8000-000000000001",
+        "resource_id": "11223344-5566-7788-99aa-bbccddeeff00",
+        "resource_key": "node:11223344-5566-7788-99aa-bbccddeeff00",
+        "epoch": 42,
+        "holder_job_id": "7f8e9d0a-1b2c-3d4e-5f6a-7b8c9d0e1f2a",
+        "acquired_at": "2026-10-12T00:00:00Z",
+        "status": "released",
+        "reason": null,
+        "release_record": null,
+        "version": 1
+      },
+      "expected_behavior": "Released requires durable release record; lease insufficient."
+    },
+    {
+      "id": "generic-hardware-abort",
+      "schema_ref": "#/components/schemas/StepTimer",
+      "payload": {
+        "timer_id": "bb22cc33-dd44-ee55-ff66-aa11bb22cc33",
+        "scope": "asset:synthetic-asset",
+        "job_id": "7f8e9d0a-1b2c-3d4e-5f6a-7b8c9d0e1f2a",
+        "step_id": "10000000-0000-4000-8000-000000000001",
+        "timer_key": "native_erase_device",
+        "policy_digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "started_at_db_utc": "2026-10-12T00:00:00Z",
+        "deadline_at_db_utc": "2026-10-12T02:00:00Z",
+        "start_evidence_ref": "artifact:synthetic-evidence",
+        "expiry_action": "abort_step",
+        "expired_event_id": null,
+        "status": "active"
+      },
+      "expected_behavior": "Generic hardware abort forbidden."
+    },
+    {
+      "id": "invalid-check-passed",
+      "schema_ref": "#/components/schemas/AcceptanceCheck",
+      "payload": {
+        "check_id": "AX-01",
+        "check_version": "synthetic-v1",
+        "required": true,
+        "expected_ref": {
+          "ref": "ref:synthetic-ax-1",
+          "version": 1,
+          "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "observed": {
+          "summary": "Synthetic Identity/Generation observation consistent with frozen expected ref.",
+          "measurement_ref": "artifact:synthetic-ax-1"
+        },
+        "result": "passed",
+        "waiting": false,
+        "reason_code": null,
+        "artifact_ref": "artifact:synthetic-evidence",
+        "deployment_generation": "10000000-0000-4000-8000-000000000001",
+        "boot_id": "10000000-0000-4000-8000-000000000001",
+        "received_at_utc": "2026-10-12T00:00:00Z",
+        "source_clock_quality": "trusted"
+      },
+      "expected_behavior": "Check result pass differs from readiness passed."
+    },
+    {
+      "id": "required-AX-01-na",
+      "schema_ref": "#/components/schemas/AcceptanceCheck",
+      "payload": {
+        "check_id": "AX-01",
+        "check_version": "synthetic-v1",
+        "required": true,
+        "expected_ref": {
+          "ref": "ref:synthetic-ax-1",
+          "version": 1,
+          "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "observed": {
+          "summary": "Synthetic Identity/Generation observation consistent with frozen expected ref.",
+          "measurement_ref": "artifact:synthetic-ax-1"
+        },
+        "result": "not_applicable",
+        "waiting": false,
+        "reason_code": null,
+        "artifact_ref": "artifact:synthetic-evidence",
+        "deployment_generation": "10000000-0000-4000-8000-000000000001",
+        "boot_id": "10000000-0000-4000-8000-000000000001",
+        "received_at_utc": "2026-10-12T00:00:00Z",
+        "source_clock_quality": "trusted"
+      },
+      "expected_behavior": "Baseline unconditional check must never N/A; expected schema-invalid."
+    },
+    {
+      "id": "required-AX-02-na",
+      "schema_ref": "#/components/schemas/AcceptanceCheck",
+      "payload": {
+        "check_id": "AX-02",
+        "check_version": "synthetic-v1",
+        "required": true,
+        "expected_ref": {
+          "ref": "ref:synthetic-ax-2",
+          "version": 1,
+          "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "observed": {
+          "summary": "Synthetic Image/Recipe observation consistent with frozen expected ref.",
+          "measurement_ref": "artifact:synthetic-ax-2"
+        },
+        "result": "not_applicable",
+        "waiting": false,
+        "reason_code": null,
+        "artifact_ref": "artifact:synthetic-evidence",
+        "deployment_generation": "10000000-0000-4000-8000-000000000001",
+        "boot_id": "10000000-0000-4000-8000-000000000001",
+        "received_at_utc": "2026-10-12T00:00:00Z",
+        "source_clock_quality": "trusted"
+      },
+      "expected_behavior": "Baseline unconditional check must never N/A; expected schema-invalid."
+    },
+    {
+      "id": "required-AX-03-na",
+      "schema_ref": "#/components/schemas/AcceptanceCheck",
+      "payload": {
+        "check_id": "AX-03",
+        "check_version": "synthetic-v1",
+        "required": true,
+        "expected_ref": {
+          "ref": "ref:synthetic-ax-3",
+          "version": 1,
+          "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "observed": {
+          "summary": "Synthetic OS/Boot observation consistent with frozen expected ref.",
+          "measurement_ref": "artifact:synthetic-ax-3"
+        },
+        "result": "not_applicable",
+        "waiting": false,
+        "reason_code": null,
+        "artifact_ref": "artifact:synthetic-evidence",
+        "deployment_generation": "10000000-0000-4000-8000-000000000001",
+        "boot_id": "10000000-0000-4000-8000-000000000001",
+        "received_at_utc": "2026-10-12T00:00:00Z",
+        "source_clock_quality": "trusted"
+      },
+      "expected_behavior": "Baseline unconditional check must never N/A; expected schema-invalid."
+    },
+    {
+      "id": "required-AX-05-na",
+      "schema_ref": "#/components/schemas/AcceptanceCheck",
+      "payload": {
+        "check_id": "AX-05",
+        "check_version": "synthetic-v1",
+        "required": true,
+        "expected_ref": {
+          "ref": "ref:synthetic-ax-5",
+          "version": 1,
+          "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "observed": {
+          "summary": "Synthetic Host/Access observation consistent with frozen expected ref.",
+          "measurement_ref": "artifact:synthetic-ax-5"
+        },
+        "result": "not_applicable",
+        "waiting": false,
+        "reason_code": null,
+        "artifact_ref": "artifact:synthetic-evidence",
+        "deployment_generation": "10000000-0000-4000-8000-000000000001",
+        "boot_id": "10000000-0000-4000-8000-000000000001",
+        "received_at_utc": "2026-10-12T00:00:00Z",
+        "source_clock_quality": "trusted"
+      },
+      "expected_behavior": "Baseline unconditional check must never N/A; expected schema-invalid."
+    },
+    {
+      "id": "required-AX-06-na",
+      "schema_ref": "#/components/schemas/AcceptanceCheck",
+      "payload": {
+        "check_id": "AX-06",
+        "check_version": "synthetic-v1",
+        "required": true,
+        "expected_ref": {
+          "ref": "ref:synthetic-ax-6",
+          "version": 1,
+          "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "observed": {
+          "summary": "Synthetic Network observation consistent with frozen expected ref.",
+          "measurement_ref": "artifact:synthetic-ax-6"
+        },
+        "result": "not_applicable",
+        "waiting": false,
+        "reason_code": null,
+        "artifact_ref": "artifact:synthetic-evidence",
+        "deployment_generation": "10000000-0000-4000-8000-000000000001",
+        "boot_id": "10000000-0000-4000-8000-000000000001",
+        "received_at_utc": "2026-10-12T00:00:00Z",
+        "source_clock_quality": "trusted"
+      },
+      "expected_behavior": "Baseline unconditional check must never N/A; expected schema-invalid."
+    },
+    {
+      "id": "required-AX-07-na",
+      "schema_ref": "#/components/schemas/AcceptanceCheck",
+      "payload": {
+        "check_id": "AX-07",
+        "check_version": "synthetic-v1",
+        "required": true,
+        "expected_ref": {
+          "ref": "ref:synthetic-ax-7",
+          "version": 1,
+          "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "observed": {
+          "summary": "Synthetic Mount/Layout observation consistent with frozen expected ref.",
+          "measurement_ref": "artifact:synthetic-ax-7"
+        },
+        "result": "not_applicable",
+        "waiting": false,
+        "reason_code": null,
+        "artifact_ref": "artifact:synthetic-evidence",
+        "deployment_generation": "10000000-0000-4000-8000-000000000001",
+        "boot_id": "10000000-0000-4000-8000-000000000001",
+        "received_at_utc": "2026-10-12T00:00:00Z",
+        "source_clock_quality": "trusted"
+      },
+      "expected_behavior": "Baseline unconditional check must never N/A; expected schema-invalid."
+    },
+    {
+      "id": "required-AX-11-na",
+      "schema_ref": "#/components/schemas/AcceptanceCheck",
+      "payload": {
+        "check_id": "AX-11",
+        "check_version": "synthetic-v1",
+        "required": true,
+        "expected_ref": {
+          "ref": "ref:synthetic-ax-11",
+          "version": 1,
+          "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "observed": {
+          "summary": "Synthetic Security/Runtime observation consistent with frozen expected ref.",
+          "measurement_ref": "artifact:synthetic-ax-11"
+        },
+        "result": "not_applicable",
+        "waiting": false,
+        "reason_code": null,
+        "artifact_ref": "artifact:synthetic-evidence",
+        "deployment_generation": "10000000-0000-4000-8000-000000000001",
+        "boot_id": "10000000-0000-4000-8000-000000000001",
+        "received_at_utc": "2026-10-12T00:00:00Z",
+        "source_clock_quality": "trusted"
+      },
+      "expected_behavior": "Baseline unconditional check must never N/A; expected schema-invalid."
+    },
+    {
+      "id": "required-AX-12-na",
+      "schema_ref": "#/components/schemas/AcceptanceCheck",
+      "payload": {
+        "check_id": "AX-12",
+        "check_version": "synthetic-v1",
+        "required": true,
+        "expected_ref": {
+          "ref": "ref:synthetic-ax-12",
+          "version": 1,
+          "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "observed": {
+          "summary": "Synthetic Time/Freshness observation consistent with frozen expected ref.",
+          "measurement_ref": "artifact:synthetic-ax-12"
+        },
+        "result": "not_applicable",
+        "waiting": false,
+        "reason_code": null,
+        "artifact_ref": "artifact:synthetic-evidence",
+        "deployment_generation": "10000000-0000-4000-8000-000000000001",
+        "boot_id": "10000000-0000-4000-8000-000000000001",
+        "received_at_utc": "2026-10-12T00:00:00Z",
+        "source_clock_quality": "trusted"
+      },
+      "expected_behavior": "Baseline unconditional check must never N/A; expected schema-invalid."
+    },
+    {
+      "id": "metadata-missing-asset-target",
+      "schema_ref": "#/components/schemas/PlanCreationRequest",
+      "payload": {
+        "node_id": null,
+        "operation_id": "asset_register",
+        "template_refs": [],
+        "snapshot_refs": [],
+        "timeout_profile_ref": null,
+        "acceptance_profile_ref": null
+      },
+      "expected_behavior": "Reject missing candidate asset identity for OP-01 without imposing an existing node binding. W02-P101 is a candidate contract."
+    }
+  ]
+}

@@ -1,0 +1,43 @@
+{
+  "plan_id": "3c4d5e6f-7a8b-9c0d-1e2f-3a4b5c6d7e8f",
+  "scope": "asset:synthetic-asset",
+  "node_id": "11223344-5566-7788-99aa-bbccddeeff00",
+  "operation_id": "native_erase",
+  "plan_digest": "sha256-v1:a1b2c3d4e5f60718293a4b5c6d7e8f90123456789abcdef0123456789abcdef0",
+  "impact_domain_ids": [
+    "10000000-0000-4000-8000-000000000001"
+  ],
+  "input_refs": [
+    {
+      "ref": "ref:synthetic-version",
+      "version": 1,
+      "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+  ],
+  "snapshot_refs": [
+    {
+      "ref": "ref:synthetic-version",
+      "version": 1,
+      "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+  ],
+  "timeout_profile_ref": {
+    "ref": "ref:synthetic-version",
+    "version": 1,
+    "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "acceptance_profile_ref": null,
+  "gates_passed": [
+    "G-01",
+    "G-02",
+    "G-04",
+    "G-05",
+    "G-06",
+    "G-07"
+  ],
+  "requester_id": "requester-synthetic",
+  "expires_at": "2026-10-12T04:00:00Z",
+  "status": "frozen",
+  "linked_original_job_id": null,
+  "version": 1
+}

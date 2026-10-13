@@ -1,0 +1,908 @@
+{
+  "schema_version": "0.4.0-candidate",
+  "synthetic": true,
+  "records": [
+    {
+      "check_id": "AX-01",
+      "check_version": "synthetic-v1",
+      "required": true,
+      "expected_ref": {
+        "ref": "ref:synthetic-ax-1",
+        "version": 1,
+        "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "observed": {
+        "summary": "Synthetic Identity/Generation observation consistent with frozen expected ref.",
+        "measurement_ref": "artifact:synthetic-ax-1"
+      },
+      "result": "fail",
+      "waiting": false,
+      "reason_code": "OS_ACCEPTANCE_FAILED",
+      "artifact_ref": "artifact:synthetic-evidence",
+      "deployment_generation": "10000000-0000-4000-8000-000000000001",
+      "boot_id": "10000000-0000-4000-8000-000000000001",
+      "received_at_utc": "2026-10-12T00:00:00Z",
+      "source_clock_quality": "trusted"
+    },
+    {
+      "check_id": "AX-01",
+      "check_version": "synthetic-v1",
+      "required": true,
+      "expected_ref": {
+        "ref": "ref:synthetic-ax-1",
+        "version": 1,
+        "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "observed": {
+        "summary": "Synthetic Identity/Generation observation consistent with frozen expected ref.",
+        "measurement_ref": "artifact:synthetic-ax-1"
+      },
+      "result": "unknown",
+      "waiting": false,
+      "reason_code": "OS_OBSERVATION_UNKNOWN",
+      "artifact_ref": "artifact:synthetic-evidence",
+      "deployment_generation": "10000000-0000-4000-8000-000000000001",
+      "boot_id": "10000000-0000-4000-8000-000000000001",
+      "received_at_utc": "2026-10-12T00:00:00Z",
+      "source_clock_quality": "trusted"
+    },
+    {
+      "check_id": "AX-01",
+      "check_version": "synthetic-v1",
+      "required": true,
+      "expected_ref": {
+        "ref": "ref:synthetic-ax-1",
+        "version": 1,
+        "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "observed": {
+        "summary": "Synthetic Identity/Generation observation consistent with frozen expected ref.",
+        "measurement_ref": "artifact:synthetic-ax-1"
+      },
+      "result": "stale",
+      "waiting": false,
+      "reason_code": null,
+      "artifact_ref": "artifact:synthetic-evidence",
+      "deployment_generation": "10000000-0000-4000-8000-000000000001",
+      "boot_id": "10000000-0000-4000-8000-000000000001",
+      "received_at_utc": "2026-10-12T00:00:00Z",
+      "source_clock_quality": "trusted"
+    },
+    {
+      "check_id": "AX-02",
+      "check_version": "synthetic-v1",
+      "required": true,
+      "expected_ref": {
+        "ref": "ref:synthetic-ax-2",
+        "version": 1,
+        "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "observed": {
+        "summary": "Synthetic Image/Recipe observation consistent with frozen expected ref.",
+        "measurement_ref": "artifact:synthetic-ax-2"
+      },
+      "result": "fail",
+      "waiting": false,
+      "reason_code": "OS_ACCEPTANCE_FAILED",
+      "artifact_ref": "artifact:synthetic-evidence",
+      "deployment_generation": "10000000-0000-4000-8000-000000000001",
+      "boot_id": "10000000-0000-4000-8000-000000000001",
+      "received_at_utc": "2026-10-12T00:00:00Z",
+      "source_clock_quality": "trusted"
+    },
+    {
+      "check_id": "AX-02",
+      "check_version": "synthetic-v1",
+      "required": true,
+      "expected_ref": {
+        "ref": "ref:synthetic-ax-2",
+        "version": 1,
+        "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "observed": {
+        "summary": "Synthetic Image/Recipe observation consistent with frozen expected ref.",
+        "measurement_ref": "artifact:synthetic-ax-2"
+      },
+      "result": "unknown",
+      "waiting": false,
+      "reason_code": "OS_OBSERVATION_UNKNOWN",
+      "artifact_ref": "artifact:synthetic-evidence",
+      "deployment_generation": "10000000-0000-4000-8000-000000000001",
+      "boot_id": "10000000-0000-4000-8000-000000000001",
+      "received_at_utc": "2026-10-12T00:00:00Z",
+      "source_clock_quality": "trusted"
+    },
+    {
+      "check_id": "AX-02",
+      "check_version": "synthetic-v1",
+      "required": true,
+      "expected_ref": {
+        "ref": "ref:synthetic-ax-2",
+        "version": 1,
+        "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "observed": {
+        "summary": "Synthetic Image/Recipe observation consistent with frozen expected ref.",
+        "measurement_ref": "artifact:synthetic-ax-2"
+      },
+      "result": "stale",
+      "waiting": false,
+      "reason_code": null,
+      "artifact_ref": "artifact:synthetic-evidence",
+      "deployment_generation": "10000000-0000-4000-8000-000000000001",
+      "boot_id": "10000000-0000-4000-8000-000000000001",
+      "received_at_utc": "2026-10-12T00:00:00Z",
+      "source_clock_quality": "trusted"
+    },
+    {
+      "check_id": "AX-03",
+      "check_version": "synthetic-v1",
+      "required": true,
+      "expected_ref": {
+        "ref": "ref:synthetic-ax-3",
+        "version": 1,
+        "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "observed": {
+        "summary": "Synthetic OS/Boot observation consistent with frozen expected ref.",
+        "measurement_ref": "artifact:synthetic-ax-3"
+      },
+      "result": "fail",
+      "waiting": false,
+      "reason_code": "OS_ACCEPTANCE_FAILED",
+      "artifact_ref": "artifact:synthetic-evidence",
+      "deployment_generation": "10000000-0000-4000-8000-000000000001",
+      "boot_id": "10000000-0000-4000-8000-000000000001",
+      "received_at_utc": "2026-10-12T00:00:00Z",
+      "source_clock_quality": "trusted"
+    },
+    {
+      "check_id": "AX-03",
+      "check_version": "synthetic-v1",
+      "required": true,
+      "expected_ref": {
+        "ref": "ref:synthetic-ax-3",
+        "version": 1,
+        "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "observed": {
+        "summary": "Synthetic OS/Boot observation consistent with frozen expected ref.",
+        "measurement_ref": "artifact:synthetic-ax-3"
+      },
+      "result": "unknown",
+      "waiting": false,
+      "reason_code": "OS_OBSERVATION_UNKNOWN",
+      "artifact_ref": "artifact:synthetic-evidence",
+      "deployment_generation": "10000000-0000-4000-8000-000000000001",
+      "boot_id": "10000000-0000-4000-8000-000000000001",
+      "received_at_utc": "2026-10-12T00:00:00Z",
+      "source_clock_quality": "trusted"
+    },
+    {
+      "check_id": "AX-03",
+      "check_version": "synthetic-v1",
+      "required": true,
+      "expected_ref": {
+        "ref": "ref:synthetic-ax-3",
+        "version": 1,
+        "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "observed": {
+        "summary": "Synthetic OS/Boot observation consistent with frozen expected ref.",
+        "measurement_ref": "artifact:synthetic-ax-3"
+      },
+      "result": "stale",
+      "waiting": false,
+      "reason_code": null,
+      "artifact_ref": "artifact:synthetic-evidence",
+      "deployment_generation": "10000000-0000-4000-8000-000000000001",
+      "boot_id": "10000000-0000-4000-8000-000000000001",
+      "received_at_utc": "2026-10-12T00:00:00Z",
+      "source_clock_quality": "trusted"
+    },
+    {
+      "check_id": "AX-04",
+      "check_version": "synthetic-v1",
+      "required": true,
+      "expected_ref": {
+        "ref": "ref:synthetic-ax-4",
+        "version": 1,
+        "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "observed": {
+        "summary": "Synthetic CloudInit observation consistent with frozen expected ref.",
+        "measurement_ref": "artifact:synthetic-ax-4"
+      },
+      "result": "fail",
+      "waiting": false,
+      "reason_code": "OS_ACCEPTANCE_FAILED",
+      "artifact_ref": "artifact:synthetic-evidence",
+      "deployment_generation": "10000000-0000-4000-8000-000000000001",
+      "boot_id": "10000000-0000-4000-8000-000000000001",
+      "received_at_utc": "2026-10-12T00:00:00Z",
+      "source_clock_quality": "trusted"
+    },
+    {
+      "check_id": "AX-04",
+      "check_version": "synthetic-v1",
+      "required": true,
+      "expected_ref": {
+        "ref": "ref:synthetic-ax-4",
+        "version": 1,
+        "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "observed": {
+        "summary": "Synthetic CloudInit observation consistent with frozen expected ref.",
+        "measurement_ref": "artifact:synthetic-ax-4"
+      },
+      "result": "unknown",
+      "waiting": false,
+      "reason_code": "OS_OBSERVATION_UNKNOWN",
+      "artifact_ref": "artifact:synthetic-evidence",
+      "deployment_generation": "10000000-0000-4000-8000-000000000001",
+      "boot_id": "10000000-0000-4000-8000-000000000001",
+      "received_at_utc": "2026-10-12T00:00:00Z",
+      "source_clock_quality": "trusted"
+    },
+    {
+      "check_id": "AX-04",
+      "check_version": "synthetic-v1",
+      "required": true,
+      "expected_ref": {
+        "ref": "ref:synthetic-ax-4",
+        "version": 1,
+        "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "observed": {
+        "summary": "Synthetic CloudInit observation consistent with frozen expected ref.",
+        "measurement_ref": "artifact:synthetic-ax-4"
+      },
+      "result": "stale",
+      "waiting": false,
+      "reason_code": null,
+      "artifact_ref": "artifact:synthetic-evidence",
+      "deployment_generation": "10000000-0000-4000-8000-000000000001",
+      "boot_id": "10000000-0000-4000-8000-000000000001",
+      "received_at_utc": "2026-10-12T00:00:00Z",
+      "source_clock_quality": "trusted"
+    },
+    {
+      "check_id": "AX-04",
+      "check_version": "synthetic-v1",
+      "required": false,
+      "expected_ref": {
+        "ref": "ref:synthetic-ax-4",
+        "version": 1,
+        "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "observed": {
+        "summary": "Synthetic CloudInit observation consistent with frozen expected ref.",
+        "measurement_ref": "artifact:synthetic-ax-4"
+      },
+      "result": "not_applicable",
+      "waiting": false,
+      "reason_code": null,
+      "artifact_ref": "artifact:synthetic-evidence",
+      "deployment_generation": "10000000-0000-4000-8000-000000000001",
+      "boot_id": "10000000-0000-4000-8000-000000000001",
+      "received_at_utc": "2026-10-12T00:00:00Z",
+      "source_clock_quality": "trusted"
+    },
+    {
+      "check_id": "AX-05",
+      "check_version": "synthetic-v1",
+      "required": true,
+      "expected_ref": {
+        "ref": "ref:synthetic-ax-5",
+        "version": 1,
+        "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "observed": {
+        "summary": "Synthetic Host/Access observation consistent with frozen expected ref.",
+        "measurement_ref": "artifact:synthetic-ax-5"
+      },
+      "result": "fail",
+      "waiting": false,
+      "reason_code": "OS_ACCEPTANCE_FAILED",
+      "artifact_ref": "artifact:synthetic-evidence",
+      "deployment_generation": "10000000-0000-4000-8000-000000000001",
+      "boot_id": "10000000-0000-4000-8000-000000000001",
+      "received_at_utc": "2026-10-12T00:00:00Z",
+      "source_clock_quality": "trusted"
+    },
+    {
+      "check_id": "AX-05",
+      "check_version": "synthetic-v1",
+      "required": true,
+      "expected_ref": {
+        "ref": "ref:synthetic-ax-5",
+        "version": 1,
+        "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "observed": {
+        "summary": "Synthetic Host/Access observation consistent with frozen expected ref.",
+        "measurement_ref": "artifact:synthetic-ax-5"
+      },
+      "result": "unknown",
+      "waiting": false,
+      "reason_code": "OS_OBSERVATION_UNKNOWN",
+      "artifact_ref": "artifact:synthetic-evidence",
+      "deployment_generation": "10000000-0000-4000-8000-000000000001",
+      "boot_id": "10000000-0000-4000-8000-000000000001",
+      "received_at_utc": "2026-10-12T00:00:00Z",
+      "source_clock_quality": "trusted"
+    },
+    {
+      "check_id": "AX-05",
+      "check_version": "synthetic-v1",
+      "required": true,
+      "expected_ref": {
+        "ref": "ref:synthetic-ax-5",
+        "version": 1,
+        "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "observed": {
+        "summary": "Synthetic Host/Access observation consistent with frozen expected ref.",
+        "measurement_ref": "artifact:synthetic-ax-5"
+      },
+      "result": "stale",
+      "waiting": false,
+      "reason_code": null,
+      "artifact_ref": "artifact:synthetic-evidence",
+      "deployment_generation": "10000000-0000-4000-8000-000000000001",
+      "boot_id": "10000000-0000-4000-8000-000000000001",
+      "received_at_utc": "2026-10-12T00:00:00Z",
+      "source_clock_quality": "trusted"
+    },
+    {
+      "check_id": "AX-06",
+      "check_version": "synthetic-v1",
+      "required": true,
+      "expected_ref": {
+        "ref": "ref:synthetic-ax-6",
+        "version": 1,
+        "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "observed": {
+        "summary": "Synthetic Network observation consistent with frozen expected ref.",
+        "measurement_ref": "artifact:synthetic-ax-6"
+      },
+      "result": "fail",
+      "waiting": false,
+      "reason_code": "OS_ACCEPTANCE_FAILED",
+      "artifact_ref": "artifact:synthetic-evidence",
+      "deployment_generation": "10000000-0000-4000-8000-000000000001",
+      "boot_id": "10000000-0000-4000-8000-000000000001",
+      "received_at_utc": "2026-10-12T00:00:00Z",
+      "source_clock_quality": "trusted"
+    },
+    {
+      "check_id": "AX-06",
+      "check_version": "synthetic-v1",
+      "required": true,
+      "expected_ref": {
+        "ref": "ref:synthetic-ax-6",
+        "version": 1,
+        "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "observed": {
+        "summary": "Synthetic Network observation consistent with frozen expected ref.",
+        "measurement_ref": "artifact:synthetic-ax-6"
+      },
+      "result": "unknown",
+      "waiting": false,
+      "reason_code": "OS_OBSERVATION_UNKNOWN",
+      "artifact_ref": "artifact:synthetic-evidence",
+      "deployment_generation": "10000000-0000-4000-8000-000000000001",
+      "boot_id": "10000000-0000-4000-8000-000000000001",
+      "received_at_utc": "2026-10-12T00:00:00Z",
+      "source_clock_quality": "trusted"
+    },
+    {
+      "check_id": "AX-06",
+      "check_version": "synthetic-v1",
+      "required": true,
+      "expected_ref": {
+        "ref": "ref:synthetic-ax-6",
+        "version": 1,
+        "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "observed": {
+        "summary": "Synthetic Network observation consistent with frozen expected ref.",
+        "measurement_ref": "artifact:synthetic-ax-6"
+      },
+      "result": "stale",
+      "waiting": false,
+      "reason_code": null,
+      "artifact_ref": "artifact:synthetic-evidence",
+      "deployment_generation": "10000000-0000-4000-8000-000000000001",
+      "boot_id": "10000000-0000-4000-8000-000000000001",
+      "received_at_utc": "2026-10-12T00:00:00Z",
+      "source_clock_quality": "trusted"
+    },
+    {
+      "check_id": "AX-07",
+      "check_version": "synthetic-v1",
+      "required": true,
+      "expected_ref": {
+        "ref": "ref:synthetic-ax-7",
+        "version": 1,
+        "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "observed": {
+        "summary": "Synthetic Mount/Layout observation consistent with frozen expected ref.",
+        "measurement_ref": "artifact:synthetic-ax-7"
+      },
+      "result": "fail",
+      "waiting": false,
+      "reason_code": "OS_ACCEPTANCE_FAILED",
+      "artifact_ref": "artifact:synthetic-evidence",
+      "deployment_generation": "10000000-0000-4000-8000-000000000001",
+      "boot_id": "10000000-0000-4000-8000-000000000001",
+      "received_at_utc": "2026-10-12T00:00:00Z",
+      "source_clock_quality": "trusted"
+    },
+    {
+      "check_id": "AX-07",
+      "check_version": "synthetic-v1",
+      "required": true,
+      "expected_ref": {
+        "ref": "ref:synthetic-ax-7",
+        "version": 1,
+        "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "observed": {
+        "summary": "Synthetic Mount/Layout observation consistent with frozen expected ref.",
+        "measurement_ref": "artifact:synthetic-ax-7"
+      },
+      "result": "unknown",
+      "waiting": false,
+      "reason_code": "OS_OBSERVATION_UNKNOWN",
+      "artifact_ref": "artifact:synthetic-evidence",
+      "deployment_generation": "10000000-0000-4000-8000-000000000001",
+      "boot_id": "10000000-0000-4000-8000-000000000001",
+      "received_at_utc": "2026-10-12T00:00:00Z",
+      "source_clock_quality": "trusted"
+    },
+    {
+      "check_id": "AX-07",
+      "check_version": "synthetic-v1",
+      "required": true,
+      "expected_ref": {
+        "ref": "ref:synthetic-ax-7",
+        "version": 1,
+        "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "observed": {
+        "summary": "Synthetic Mount/Layout observation consistent with frozen expected ref.",
+        "measurement_ref": "artifact:synthetic-ax-7"
+      },
+      "result": "stale",
+      "waiting": false,
+      "reason_code": null,
+      "artifact_ref": "artifact:synthetic-evidence",
+      "deployment_generation": "10000000-0000-4000-8000-000000000001",
+      "boot_id": "10000000-0000-4000-8000-000000000001",
+      "received_at_utc": "2026-10-12T00:00:00Z",
+      "source_clock_quality": "trusted"
+    },
+    {
+      "check_id": "AX-08",
+      "check_version": "synthetic-v1",
+      "required": true,
+      "expected_ref": {
+        "ref": "ref:synthetic-ax-8",
+        "version": 1,
+        "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "observed": {
+        "summary": "Synthetic RAID observation consistent with frozen expected ref.",
+        "measurement_ref": "artifact:synthetic-ax-8"
+      },
+      "result": "fail",
+      "waiting": false,
+      "reason_code": "OS_ACCEPTANCE_FAILED",
+      "artifact_ref": "artifact:synthetic-evidence",
+      "deployment_generation": "10000000-0000-4000-8000-000000000001",
+      "boot_id": "10000000-0000-4000-8000-000000000001",
+      "received_at_utc": "2026-10-12T00:00:00Z",
+      "source_clock_quality": "trusted"
+    },
+    {
+      "check_id": "AX-08",
+      "check_version": "synthetic-v1",
+      "required": true,
+      "expected_ref": {
+        "ref": "ref:synthetic-ax-8",
+        "version": 1,
+        "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "observed": {
+        "summary": "Synthetic RAID observation consistent with frozen expected ref.",
+        "measurement_ref": "artifact:synthetic-ax-8"
+      },
+      "result": "unknown",
+      "waiting": false,
+      "reason_code": "OS_OBSERVATION_UNKNOWN",
+      "artifact_ref": "artifact:synthetic-evidence",
+      "deployment_generation": "10000000-0000-4000-8000-000000000001",
+      "boot_id": "10000000-0000-4000-8000-000000000001",
+      "received_at_utc": "2026-10-12T00:00:00Z",
+      "source_clock_quality": "trusted"
+    },
+    {
+      "check_id": "AX-08",
+      "check_version": "synthetic-v1",
+      "required": true,
+      "expected_ref": {
+        "ref": "ref:synthetic-ax-8",
+        "version": 1,
+        "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "observed": {
+        "summary": "Synthetic RAID observation consistent with frozen expected ref.",
+        "measurement_ref": "artifact:synthetic-ax-8"
+      },
+      "result": "stale",
+      "waiting": false,
+      "reason_code": null,
+      "artifact_ref": "artifact:synthetic-evidence",
+      "deployment_generation": "10000000-0000-4000-8000-000000000001",
+      "boot_id": "10000000-0000-4000-8000-000000000001",
+      "received_at_utc": "2026-10-12T00:00:00Z",
+      "source_clock_quality": "trusted"
+    },
+    {
+      "check_id": "AX-08",
+      "check_version": "synthetic-v1",
+      "required": false,
+      "expected_ref": {
+        "ref": "ref:synthetic-ax-8",
+        "version": 1,
+        "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "observed": {
+        "summary": "Synthetic RAID observation consistent with frozen expected ref.",
+        "measurement_ref": "artifact:synthetic-ax-8"
+      },
+      "result": "not_applicable",
+      "waiting": false,
+      "reason_code": null,
+      "artifact_ref": "artifact:synthetic-evidence",
+      "deployment_generation": "10000000-0000-4000-8000-000000000001",
+      "boot_id": "10000000-0000-4000-8000-000000000001",
+      "received_at_utc": "2026-10-12T00:00:00Z",
+      "source_clock_quality": "trusted"
+    },
+    {
+      "check_id": "AX-09",
+      "check_version": "synthetic-v1",
+      "required": true,
+      "expected_ref": {
+        "ref": "ref:synthetic-ax-9",
+        "version": 1,
+        "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "observed": {
+        "summary": "Synthetic NVIDIA observation consistent with frozen expected ref.",
+        "measurement_ref": "artifact:synthetic-ax-9"
+      },
+      "result": "fail",
+      "waiting": false,
+      "reason_code": "OS_ACCEPTANCE_FAILED",
+      "artifact_ref": "artifact:synthetic-evidence",
+      "deployment_generation": "10000000-0000-4000-8000-000000000001",
+      "boot_id": "10000000-0000-4000-8000-000000000001",
+      "received_at_utc": "2026-10-12T00:00:00Z",
+      "source_clock_quality": "trusted"
+    },
+    {
+      "check_id": "AX-09",
+      "check_version": "synthetic-v1",
+      "required": true,
+      "expected_ref": {
+        "ref": "ref:synthetic-ax-9",
+        "version": 1,
+        "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "observed": {
+        "summary": "Synthetic NVIDIA observation consistent with frozen expected ref.",
+        "measurement_ref": "artifact:synthetic-ax-9"
+      },
+      "result": "unknown",
+      "waiting": false,
+      "reason_code": "OS_OBSERVATION_UNKNOWN",
+      "artifact_ref": "artifact:synthetic-evidence",
+      "deployment_generation": "10000000-0000-4000-8000-000000000001",
+      "boot_id": "10000000-0000-4000-8000-000000000001",
+      "received_at_utc": "2026-10-12T00:00:00Z",
+      "source_clock_quality": "trusted"
+    },
+    {
+      "check_id": "AX-09",
+      "check_version": "synthetic-v1",
+      "required": true,
+      "expected_ref": {
+        "ref": "ref:synthetic-ax-9",
+        "version": 1,
+        "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "observed": {
+        "summary": "Synthetic NVIDIA observation consistent with frozen expected ref.",
+        "measurement_ref": "artifact:synthetic-ax-9"
+      },
+      "result": "stale",
+      "waiting": false,
+      "reason_code": null,
+      "artifact_ref": "artifact:synthetic-evidence",
+      "deployment_generation": "10000000-0000-4000-8000-000000000001",
+      "boot_id": "10000000-0000-4000-8000-000000000001",
+      "received_at_utc": "2026-10-12T00:00:00Z",
+      "source_clock_quality": "trusted"
+    },
+    {
+      "check_id": "AX-09",
+      "check_version": "synthetic-v1",
+      "required": false,
+      "expected_ref": {
+        "ref": "ref:synthetic-ax-9",
+        "version": 1,
+        "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "observed": {
+        "summary": "Synthetic NVIDIA observation consistent with frozen expected ref.",
+        "measurement_ref": "artifact:synthetic-ax-9"
+      },
+      "result": "not_applicable",
+      "waiting": false,
+      "reason_code": null,
+      "artifact_ref": "artifact:synthetic-evidence",
+      "deployment_generation": "10000000-0000-4000-8000-000000000001",
+      "boot_id": "10000000-0000-4000-8000-000000000001",
+      "received_at_utc": "2026-10-12T00:00:00Z",
+      "source_clock_quality": "trusted"
+    },
+    {
+      "check_id": "AX-10",
+      "check_version": "synthetic-v1",
+      "required": true,
+      "expected_ref": {
+        "ref": "ref:synthetic-ax-10",
+        "version": 1,
+        "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "observed": {
+        "summary": "Synthetic DOCA/RDMA observation consistent with frozen expected ref.",
+        "measurement_ref": "artifact:synthetic-ax-10"
+      },
+      "result": "fail",
+      "waiting": false,
+      "reason_code": "OS_ACCEPTANCE_FAILED",
+      "artifact_ref": "artifact:synthetic-evidence",
+      "deployment_generation": "10000000-0000-4000-8000-000000000001",
+      "boot_id": "10000000-0000-4000-8000-000000000001",
+      "received_at_utc": "2026-10-12T00:00:00Z",
+      "source_clock_quality": "trusted"
+    },
+    {
+      "check_id": "AX-10",
+      "check_version": "synthetic-v1",
+      "required": true,
+      "expected_ref": {
+        "ref": "ref:synthetic-ax-10",
+        "version": 1,
+        "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "observed": {
+        "summary": "Synthetic DOCA/RDMA observation consistent with frozen expected ref.",
+        "measurement_ref": "artifact:synthetic-ax-10"
+      },
+      "result": "unknown",
+      "waiting": false,
+      "reason_code": "OS_OBSERVATION_UNKNOWN",
+      "artifact_ref": "artifact:synthetic-evidence",
+      "deployment_generation": "10000000-0000-4000-8000-000000000001",
+      "boot_id": "10000000-0000-4000-8000-000000000001",
+      "received_at_utc": "2026-10-12T00:00:00Z",
+      "source_clock_quality": "trusted"
+    },
+    {
+      "check_id": "AX-10",
+      "check_version": "synthetic-v1",
+      "required": true,
+      "expected_ref": {
+        "ref": "ref:synthetic-ax-10",
+        "version": 1,
+        "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "observed": {
+        "summary": "Synthetic DOCA/RDMA observation consistent with frozen expected ref.",
+        "measurement_ref": "artifact:synthetic-ax-10"
+      },
+      "result": "stale",
+      "waiting": false,
+      "reason_code": null,
+      "artifact_ref": "artifact:synthetic-evidence",
+      "deployment_generation": "10000000-0000-4000-8000-000000000001",
+      "boot_id": "10000000-0000-4000-8000-000000000001",
+      "received_at_utc": "2026-10-12T00:00:00Z",
+      "source_clock_quality": "trusted"
+    },
+    {
+      "check_id": "AX-10",
+      "check_version": "synthetic-v1",
+      "required": false,
+      "expected_ref": {
+        "ref": "ref:synthetic-ax-10",
+        "version": 1,
+        "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "observed": {
+        "summary": "Synthetic DOCA/RDMA observation consistent with frozen expected ref.",
+        "measurement_ref": "artifact:synthetic-ax-10"
+      },
+      "result": "not_applicable",
+      "waiting": false,
+      "reason_code": null,
+      "artifact_ref": "artifact:synthetic-evidence",
+      "deployment_generation": "10000000-0000-4000-8000-000000000001",
+      "boot_id": "10000000-0000-4000-8000-000000000001",
+      "received_at_utc": "2026-10-12T00:00:00Z",
+      "source_clock_quality": "trusted"
+    },
+    {
+      "check_id": "AX-11",
+      "check_version": "synthetic-v1",
+      "required": true,
+      "expected_ref": {
+        "ref": "ref:synthetic-ax-11",
+        "version": 1,
+        "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "observed": {
+        "summary": "Synthetic Security/Runtime observation consistent with frozen expected ref.",
+        "measurement_ref": "artifact:synthetic-ax-11"
+      },
+      "result": "fail",
+      "waiting": false,
+      "reason_code": "OS_ACCEPTANCE_FAILED",
+      "artifact_ref": "artifact:synthetic-evidence",
+      "deployment_generation": "10000000-0000-4000-8000-000000000001",
+      "boot_id": "10000000-0000-4000-8000-000000000001",
+      "received_at_utc": "2026-10-12T00:00:00Z",
+      "source_clock_quality": "trusted"
+    },
+    {
+      "check_id": "AX-11",
+      "check_version": "synthetic-v1",
+      "required": true,
+      "expected_ref": {
+        "ref": "ref:synthetic-ax-11",
+        "version": 1,
+        "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "observed": {
+        "summary": "Synthetic Security/Runtime observation consistent with frozen expected ref.",
+        "measurement_ref": "artifact:synthetic-ax-11"
+      },
+      "result": "unknown",
+      "waiting": false,
+      "reason_code": "OS_OBSERVATION_UNKNOWN",
+      "artifact_ref": "artifact:synthetic-evidence",
+      "deployment_generation": "10000000-0000-4000-8000-000000000001",
+      "boot_id": "10000000-0000-4000-8000-000000000001",
+      "received_at_utc": "2026-10-12T00:00:00Z",
+      "source_clock_quality": "trusted"
+    },
+    {
+      "check_id": "AX-11",
+      "check_version": "synthetic-v1",
+      "required": true,
+      "expected_ref": {
+        "ref": "ref:synthetic-ax-11",
+        "version": 1,
+        "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "observed": {
+        "summary": "Synthetic Security/Runtime observation consistent with frozen expected ref.",
+        "measurement_ref": "artifact:synthetic-ax-11"
+      },
+      "result": "stale",
+      "waiting": false,
+      "reason_code": null,
+      "artifact_ref": "artifact:synthetic-evidence",
+      "deployment_generation": "10000000-0000-4000-8000-000000000001",
+      "boot_id": "10000000-0000-4000-8000-000000000001",
+      "received_at_utc": "2026-10-12T00:00:00Z",
+      "source_clock_quality": "trusted"
+    },
+    {
+      "check_id": "AX-12",
+      "check_version": "synthetic-v1",
+      "required": true,
+      "expected_ref": {
+        "ref": "ref:synthetic-ax-12",
+        "version": 1,
+        "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "observed": {
+        "summary": "Synthetic Time/Freshness observation consistent with frozen expected ref.",
+        "measurement_ref": "artifact:synthetic-ax-12"
+      },
+      "result": "fail",
+      "waiting": false,
+      "reason_code": "OS_ACCEPTANCE_FAILED",
+      "artifact_ref": "artifact:synthetic-evidence",
+      "deployment_generation": "10000000-0000-4000-8000-000000000001",
+      "boot_id": "10000000-0000-4000-8000-000000000001",
+      "received_at_utc": "2026-10-12T00:00:00Z",
+      "source_clock_quality": "trusted"
+    },
+    {
+      "check_id": "AX-12",
+      "check_version": "synthetic-v1",
+      "required": true,
+      "expected_ref": {
+        "ref": "ref:synthetic-ax-12",
+        "version": 1,
+        "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "observed": {
+        "summary": "Synthetic Time/Freshness observation consistent with frozen expected ref.",
+        "measurement_ref": "artifact:synthetic-ax-12"
+      },
+      "result": "unknown",
+      "waiting": false,
+      "reason_code": "OS_OBSERVATION_UNKNOWN",
+      "artifact_ref": "artifact:synthetic-evidence",
+      "deployment_generation": "10000000-0000-4000-8000-000000000001",
+      "boot_id": "10000000-0000-4000-8000-000000000001",
+      "received_at_utc": "2026-10-12T00:00:00Z",
+      "source_clock_quality": "trusted"
+    },
+    {
+      "check_id": "AX-12",
+      "check_version": "synthetic-v1",
+      "required": true,
+      "expected_ref": {
+        "ref": "ref:synthetic-ax-12",
+        "version": 1,
+        "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "observed": {
+        "summary": "Synthetic Time/Freshness observation consistent with frozen expected ref.",
+        "measurement_ref": "artifact:synthetic-ax-12"
+      },
+      "result": "stale",
+      "waiting": false,
+      "reason_code": null,
+      "artifact_ref": "artifact:synthetic-evidence",
+      "deployment_generation": "10000000-0000-4000-8000-000000000001",
+      "boot_id": "10000000-0000-4000-8000-000000000001",
+      "received_at_utc": "2026-10-12T00:00:00Z",
+      "source_clock_quality": "trusted"
+    },
+    {
+      "check_id": "AX-08",
+      "check_version": "synthetic-v1",
+      "required": true,
+      "expected_ref": {
+        "ref": "ref:synthetic-ax-8",
+        "version": 1,
+        "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "observed": {
+        "summary": "Synthetic profile reports member identities present and sync_action=resync.",
+        "measurement_ref": "artifact:synthetic-ax-8"
+      },
+      "result": "unknown",
+      "waiting": true,
+      "reason_code": "STORAGE_SYNC_PENDING",
+      "artifact_ref": "artifact:synthetic-evidence",
+      "deployment_generation": "10000000-0000-4000-8000-000000000001",
+      "boot_id": "10000000-0000-4000-8000-000000000001",
+      "received_at_utc": "2026-10-12T00:00:00Z",
+      "source_clock_quality": "trusted"
+    }
+  ]
+}

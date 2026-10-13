@@ -1,0 +1,3446 @@
+{
+  "schema_version": "0.4.0-candidate",
+  "synthetic": true,
+  "cases": [
+    {
+      "id": "AL-01-trigger",
+      "synthetic": true,
+      "baseline_sources": [
+        "RUNTIME-CONTRACTS.md §1.4 AL-01",
+        "COWORK-HANDOFF.md §4 T-28"
+      ],
+      "op_ids": [
+        "OP-04"
+      ],
+      "test_ids": [
+        "T-28"
+      ],
+      "check_ids": [],
+      "alert_ids": [
+        "AL-01"
+      ],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "native_erase",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "alert.name",
+            "value": "UnknownSubmission"
+          },
+          {
+            "field": "notification.phase",
+            "value": "trigger"
+          },
+          {
+            "field": "event.dedupe_id",
+            "value": "synthetic-event-1"
+          },
+          {
+            "field": "original.job_terminal_result",
+            "value": "failed"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "observe",
+        "job_state": null,
+        "reason_code": "SUBMISSION_OUTCOME_UNKNOWN",
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "held",
+        "original_result_preserved": true,
+        "note": "At-least-once outbox/event_id dedup; symptom clears do not change original failed job or release fence. Necessary alert delivery outage blocks new destructive admission."
+      }
+    },
+    {
+      "id": "AL-01-duplicate",
+      "synthetic": true,
+      "baseline_sources": [
+        "RUNTIME-CONTRACTS.md §1.4 AL-01",
+        "COWORK-HANDOFF.md §4 T-28"
+      ],
+      "op_ids": [
+        "OP-04"
+      ],
+      "test_ids": [
+        "T-28"
+      ],
+      "check_ids": [],
+      "alert_ids": [
+        "AL-01"
+      ],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "native_erase",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "alert.name",
+            "value": "UnknownSubmission"
+          },
+          {
+            "field": "notification.phase",
+            "value": "duplicate"
+          },
+          {
+            "field": "event.dedupe_id",
+            "value": "synthetic-event-1"
+          },
+          {
+            "field": "original.job_terminal_result",
+            "value": "failed"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "observe",
+        "job_state": null,
+        "reason_code": "SUBMISSION_OUTCOME_UNKNOWN",
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "held",
+        "original_result_preserved": true,
+        "note": "At-least-once outbox/event_id dedup; symptom clears do not change original failed job or release fence. Necessary alert delivery outage blocks new destructive admission."
+      }
+    },
+    {
+      "id": "AL-01-delivery_failure",
+      "synthetic": true,
+      "baseline_sources": [
+        "RUNTIME-CONTRACTS.md §1.4 AL-01",
+        "COWORK-HANDOFF.md §4 T-28"
+      ],
+      "op_ids": [
+        "OP-04"
+      ],
+      "test_ids": [
+        "T-28"
+      ],
+      "check_ids": [],
+      "alert_ids": [
+        "AL-01"
+      ],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "native_erase",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "alert.name",
+            "value": "UnknownSubmission"
+          },
+          {
+            "field": "notification.phase",
+            "value": "delivery_failure"
+          },
+          {
+            "field": "event.dedupe_id",
+            "value": "synthetic-event-1"
+          },
+          {
+            "field": "original.job_terminal_result",
+            "value": "failed"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "blocked",
+        "job_state": null,
+        "reason_code": "SUBMISSION_OUTCOME_UNKNOWN",
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "held",
+        "original_result_preserved": true,
+        "note": "At-least-once outbox/event_id dedup; symptom clears do not change original failed job or release fence. Necessary alert delivery outage blocks new destructive admission."
+      }
+    },
+    {
+      "id": "AL-01-symptom_cleared",
+      "synthetic": true,
+      "baseline_sources": [
+        "RUNTIME-CONTRACTS.md §1.4 AL-01",
+        "COWORK-HANDOFF.md §4 T-28"
+      ],
+      "op_ids": [
+        "OP-04"
+      ],
+      "test_ids": [
+        "T-28"
+      ],
+      "check_ids": [],
+      "alert_ids": [
+        "AL-01"
+      ],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "native_erase",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "alert.name",
+            "value": "UnknownSubmission"
+          },
+          {
+            "field": "notification.phase",
+            "value": "symptom_cleared"
+          },
+          {
+            "field": "event.dedupe_id",
+            "value": "synthetic-event-1"
+          },
+          {
+            "field": "original.job_terminal_result",
+            "value": "failed"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "observe",
+        "job_state": null,
+        "reason_code": "SUBMISSION_OUTCOME_UNKNOWN",
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "held",
+        "original_result_preserved": true,
+        "note": "At-least-once outbox/event_id dedup; symptom clears do not change original failed job or release fence. Necessary alert delivery outage blocks new destructive admission."
+      }
+    },
+    {
+      "id": "AL-02-trigger",
+      "synthetic": true,
+      "baseline_sources": [
+        "RUNTIME-CONTRACTS.md §1.4 AL-02",
+        "COWORK-HANDOFF.md §4 T-28"
+      ],
+      "op_ids": [
+        "OP-04"
+      ],
+      "test_ids": [
+        "T-28"
+      ],
+      "check_ids": [],
+      "alert_ids": [
+        "AL-02"
+      ],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "native_erase",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "alert.name",
+            "value": "DispatcherLostWithFence"
+          },
+          {
+            "field": "notification.phase",
+            "value": "trigger"
+          },
+          {
+            "field": "event.dedupe_id",
+            "value": "synthetic-event-2"
+          },
+          {
+            "field": "original.job_terminal_result",
+            "value": "failed"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "observe",
+        "job_state": null,
+        "reason_code": "SUBMISSION_OUTCOME_UNKNOWN",
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "held",
+        "original_result_preserved": true,
+        "note": "At-least-once outbox/event_id dedup; symptom clears do not change original failed job or release fence. Necessary alert delivery outage blocks new destructive admission."
+      }
+    },
+    {
+      "id": "AL-02-duplicate",
+      "synthetic": true,
+      "baseline_sources": [
+        "RUNTIME-CONTRACTS.md §1.4 AL-02",
+        "COWORK-HANDOFF.md §4 T-28"
+      ],
+      "op_ids": [
+        "OP-04"
+      ],
+      "test_ids": [
+        "T-28"
+      ],
+      "check_ids": [],
+      "alert_ids": [
+        "AL-02"
+      ],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "native_erase",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "alert.name",
+            "value": "DispatcherLostWithFence"
+          },
+          {
+            "field": "notification.phase",
+            "value": "duplicate"
+          },
+          {
+            "field": "event.dedupe_id",
+            "value": "synthetic-event-2"
+          },
+          {
+            "field": "original.job_terminal_result",
+            "value": "failed"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "observe",
+        "job_state": null,
+        "reason_code": "SUBMISSION_OUTCOME_UNKNOWN",
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "held",
+        "original_result_preserved": true,
+        "note": "At-least-once outbox/event_id dedup; symptom clears do not change original failed job or release fence. Necessary alert delivery outage blocks new destructive admission."
+      }
+    },
+    {
+      "id": "AL-02-delivery_failure",
+      "synthetic": true,
+      "baseline_sources": [
+        "RUNTIME-CONTRACTS.md §1.4 AL-02",
+        "COWORK-HANDOFF.md §4 T-28"
+      ],
+      "op_ids": [
+        "OP-04"
+      ],
+      "test_ids": [
+        "T-28"
+      ],
+      "check_ids": [],
+      "alert_ids": [
+        "AL-02"
+      ],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "native_erase",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "alert.name",
+            "value": "DispatcherLostWithFence"
+          },
+          {
+            "field": "notification.phase",
+            "value": "delivery_failure"
+          },
+          {
+            "field": "event.dedupe_id",
+            "value": "synthetic-event-2"
+          },
+          {
+            "field": "original.job_terminal_result",
+            "value": "failed"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "blocked",
+        "job_state": null,
+        "reason_code": "SUBMISSION_OUTCOME_UNKNOWN",
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "held",
+        "original_result_preserved": true,
+        "note": "At-least-once outbox/event_id dedup; symptom clears do not change original failed job or release fence. Necessary alert delivery outage blocks new destructive admission."
+      }
+    },
+    {
+      "id": "AL-02-symptom_cleared",
+      "synthetic": true,
+      "baseline_sources": [
+        "RUNTIME-CONTRACTS.md §1.4 AL-02",
+        "COWORK-HANDOFF.md §4 T-28"
+      ],
+      "op_ids": [
+        "OP-04"
+      ],
+      "test_ids": [
+        "T-28"
+      ],
+      "check_ids": [],
+      "alert_ids": [
+        "AL-02"
+      ],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "native_erase",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "alert.name",
+            "value": "DispatcherLostWithFence"
+          },
+          {
+            "field": "notification.phase",
+            "value": "symptom_cleared"
+          },
+          {
+            "field": "event.dedupe_id",
+            "value": "synthetic-event-2"
+          },
+          {
+            "field": "original.job_terminal_result",
+            "value": "failed"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "observe",
+        "job_state": null,
+        "reason_code": "SUBMISSION_OUTCOME_UNKNOWN",
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "held",
+        "original_result_preserved": true,
+        "note": "At-least-once outbox/event_id dedup; symptom clears do not change original failed job or release fence. Necessary alert delivery outage blocks new destructive admission."
+      }
+    },
+    {
+      "id": "AL-03-trigger",
+      "synthetic": true,
+      "baseline_sources": [
+        "RUNTIME-CONTRACTS.md §1.4 AL-03",
+        "COWORK-HANDOFF.md §4 T-28"
+      ],
+      "op_ids": [
+        "OP-04"
+      ],
+      "test_ids": [
+        "T-28"
+      ],
+      "check_ids": [],
+      "alert_ids": [
+        "AL-03"
+      ],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "native_erase",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "alert.name",
+            "value": "ExternalDrift"
+          },
+          {
+            "field": "notification.phase",
+            "value": "trigger"
+          },
+          {
+            "field": "event.dedupe_id",
+            "value": "synthetic-event-3"
+          },
+          {
+            "field": "original.job_terminal_result",
+            "value": "failed"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "observe",
+        "job_state": null,
+        "reason_code": "EXTERNAL_STATE_DRIFT",
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "held",
+        "original_result_preserved": true,
+        "note": "At-least-once outbox/event_id dedup; symptom clears do not change original failed job or release fence. Necessary alert delivery outage blocks new destructive admission."
+      }
+    },
+    {
+      "id": "AL-03-duplicate",
+      "synthetic": true,
+      "baseline_sources": [
+        "RUNTIME-CONTRACTS.md §1.4 AL-03",
+        "COWORK-HANDOFF.md §4 T-28"
+      ],
+      "op_ids": [
+        "OP-04"
+      ],
+      "test_ids": [
+        "T-28"
+      ],
+      "check_ids": [],
+      "alert_ids": [
+        "AL-03"
+      ],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "native_erase",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "alert.name",
+            "value": "ExternalDrift"
+          },
+          {
+            "field": "notification.phase",
+            "value": "duplicate"
+          },
+          {
+            "field": "event.dedupe_id",
+            "value": "synthetic-event-3"
+          },
+          {
+            "field": "original.job_terminal_result",
+            "value": "failed"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "observe",
+        "job_state": null,
+        "reason_code": "EXTERNAL_STATE_DRIFT",
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "held",
+        "original_result_preserved": true,
+        "note": "At-least-once outbox/event_id dedup; symptom clears do not change original failed job or release fence. Necessary alert delivery outage blocks new destructive admission."
+      }
+    },
+    {
+      "id": "AL-03-delivery_failure",
+      "synthetic": true,
+      "baseline_sources": [
+        "RUNTIME-CONTRACTS.md §1.4 AL-03",
+        "COWORK-HANDOFF.md §4 T-28"
+      ],
+      "op_ids": [
+        "OP-04"
+      ],
+      "test_ids": [
+        "T-28"
+      ],
+      "check_ids": [],
+      "alert_ids": [
+        "AL-03"
+      ],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "native_erase",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "alert.name",
+            "value": "ExternalDrift"
+          },
+          {
+            "field": "notification.phase",
+            "value": "delivery_failure"
+          },
+          {
+            "field": "event.dedupe_id",
+            "value": "synthetic-event-3"
+          },
+          {
+            "field": "original.job_terminal_result",
+            "value": "failed"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "blocked",
+        "job_state": null,
+        "reason_code": "EXTERNAL_STATE_DRIFT",
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "held",
+        "original_result_preserved": true,
+        "note": "At-least-once outbox/event_id dedup; symptom clears do not change original failed job or release fence. Necessary alert delivery outage blocks new destructive admission."
+      }
+    },
+    {
+      "id": "AL-03-symptom_cleared",
+      "synthetic": true,
+      "baseline_sources": [
+        "RUNTIME-CONTRACTS.md §1.4 AL-03",
+        "COWORK-HANDOFF.md §4 T-28"
+      ],
+      "op_ids": [
+        "OP-04"
+      ],
+      "test_ids": [
+        "T-28"
+      ],
+      "check_ids": [],
+      "alert_ids": [
+        "AL-03"
+      ],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "native_erase",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "alert.name",
+            "value": "ExternalDrift"
+          },
+          {
+            "field": "notification.phase",
+            "value": "symptom_cleared"
+          },
+          {
+            "field": "event.dedupe_id",
+            "value": "synthetic-event-3"
+          },
+          {
+            "field": "original.job_terminal_result",
+            "value": "failed"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "observe",
+        "job_state": null,
+        "reason_code": "EXTERNAL_STATE_DRIFT",
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "held",
+        "original_result_preserved": true,
+        "note": "At-least-once outbox/event_id dedup; symptom clears do not change original failed job or release fence. Necessary alert delivery outage blocks new destructive admission."
+      }
+    },
+    {
+      "id": "AL-04-trigger",
+      "synthetic": true,
+      "baseline_sources": [
+        "RUNTIME-CONTRACTS.md §1.4 AL-04",
+        "COWORK-HANDOFF.md §4 T-28"
+      ],
+      "op_ids": [
+        "OP-04"
+      ],
+      "test_ids": [
+        "T-28"
+      ],
+      "check_ids": [],
+      "alert_ids": [
+        "AL-04"
+      ],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "native_erase",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "alert.name",
+            "value": "EraseIncomplete"
+          },
+          {
+            "field": "notification.phase",
+            "value": "trigger"
+          },
+          {
+            "field": "event.dedupe_id",
+            "value": "synthetic-event-4"
+          },
+          {
+            "field": "original.job_terminal_result",
+            "value": "failed"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "observe",
+        "job_state": null,
+        "reason_code": "ERASE_EVIDENCE_INCOMPLETE",
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "held",
+        "original_result_preserved": true,
+        "note": "At-least-once outbox/event_id dedup; symptom clears do not change original failed job or release fence. Necessary alert delivery outage blocks new destructive admission."
+      }
+    },
+    {
+      "id": "AL-04-duplicate",
+      "synthetic": true,
+      "baseline_sources": [
+        "RUNTIME-CONTRACTS.md §1.4 AL-04",
+        "COWORK-HANDOFF.md §4 T-28"
+      ],
+      "op_ids": [
+        "OP-04"
+      ],
+      "test_ids": [
+        "T-28"
+      ],
+      "check_ids": [],
+      "alert_ids": [
+        "AL-04"
+      ],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "native_erase",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "alert.name",
+            "value": "EraseIncomplete"
+          },
+          {
+            "field": "notification.phase",
+            "value": "duplicate"
+          },
+          {
+            "field": "event.dedupe_id",
+            "value": "synthetic-event-4"
+          },
+          {
+            "field": "original.job_terminal_result",
+            "value": "failed"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "observe",
+        "job_state": null,
+        "reason_code": "ERASE_EVIDENCE_INCOMPLETE",
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "held",
+        "original_result_preserved": true,
+        "note": "At-least-once outbox/event_id dedup; symptom clears do not change original failed job or release fence. Necessary alert delivery outage blocks new destructive admission."
+      }
+    },
+    {
+      "id": "AL-04-delivery_failure",
+      "synthetic": true,
+      "baseline_sources": [
+        "RUNTIME-CONTRACTS.md §1.4 AL-04",
+        "COWORK-HANDOFF.md §4 T-28"
+      ],
+      "op_ids": [
+        "OP-04"
+      ],
+      "test_ids": [
+        "T-28"
+      ],
+      "check_ids": [],
+      "alert_ids": [
+        "AL-04"
+      ],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "native_erase",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "alert.name",
+            "value": "EraseIncomplete"
+          },
+          {
+            "field": "notification.phase",
+            "value": "delivery_failure"
+          },
+          {
+            "field": "event.dedupe_id",
+            "value": "synthetic-event-4"
+          },
+          {
+            "field": "original.job_terminal_result",
+            "value": "failed"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "blocked",
+        "job_state": null,
+        "reason_code": "ERASE_EVIDENCE_INCOMPLETE",
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "held",
+        "original_result_preserved": true,
+        "note": "At-least-once outbox/event_id dedup; symptom clears do not change original failed job or release fence. Necessary alert delivery outage blocks new destructive admission."
+      }
+    },
+    {
+      "id": "AL-04-symptom_cleared",
+      "synthetic": true,
+      "baseline_sources": [
+        "RUNTIME-CONTRACTS.md §1.4 AL-04",
+        "COWORK-HANDOFF.md §4 T-28"
+      ],
+      "op_ids": [
+        "OP-04"
+      ],
+      "test_ids": [
+        "T-28"
+      ],
+      "check_ids": [],
+      "alert_ids": [
+        "AL-04"
+      ],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "native_erase",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "alert.name",
+            "value": "EraseIncomplete"
+          },
+          {
+            "field": "notification.phase",
+            "value": "symptom_cleared"
+          },
+          {
+            "field": "event.dedupe_id",
+            "value": "synthetic-event-4"
+          },
+          {
+            "field": "original.job_terminal_result",
+            "value": "failed"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "observe",
+        "job_state": null,
+        "reason_code": "ERASE_EVIDENCE_INCOMPLETE",
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "held",
+        "original_result_preserved": true,
+        "note": "At-least-once outbox/event_id dedup; symptom clears do not change original failed job or release fence. Necessary alert delivery outage blocks new destructive admission."
+      }
+    },
+    {
+      "id": "AL-05-trigger",
+      "synthetic": true,
+      "baseline_sources": [
+        "RUNTIME-CONTRACTS.md §1.4 AL-05",
+        "COWORK-HANDOFF.md §4 T-28"
+      ],
+      "op_ids": [
+        "OP-04"
+      ],
+      "test_ids": [
+        "T-28"
+      ],
+      "check_ids": [],
+      "alert_ids": [
+        "AL-05"
+      ],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "native_erase",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "alert.name",
+            "value": "DeadlineExceeded"
+          },
+          {
+            "field": "notification.phase",
+            "value": "trigger"
+          },
+          {
+            "field": "event.dedupe_id",
+            "value": "synthetic-event-5"
+          },
+          {
+            "field": "original.job_terminal_result",
+            "value": "failed"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "observe",
+        "job_state": null,
+        "reason_code": "DEADLINE_EXCEEDED",
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "held",
+        "original_result_preserved": true,
+        "note": "At-least-once outbox/event_id dedup; symptom clears do not change original failed job or release fence. Necessary alert delivery outage blocks new destructive admission."
+      }
+    },
+    {
+      "id": "AL-05-duplicate",
+      "synthetic": true,
+      "baseline_sources": [
+        "RUNTIME-CONTRACTS.md §1.4 AL-05",
+        "COWORK-HANDOFF.md §4 T-28"
+      ],
+      "op_ids": [
+        "OP-04"
+      ],
+      "test_ids": [
+        "T-28"
+      ],
+      "check_ids": [],
+      "alert_ids": [
+        "AL-05"
+      ],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "native_erase",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "alert.name",
+            "value": "DeadlineExceeded"
+          },
+          {
+            "field": "notification.phase",
+            "value": "duplicate"
+          },
+          {
+            "field": "event.dedupe_id",
+            "value": "synthetic-event-5"
+          },
+          {
+            "field": "original.job_terminal_result",
+            "value": "failed"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "observe",
+        "job_state": null,
+        "reason_code": "DEADLINE_EXCEEDED",
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "held",
+        "original_result_preserved": true,
+        "note": "At-least-once outbox/event_id dedup; symptom clears do not change original failed job or release fence. Necessary alert delivery outage blocks new destructive admission."
+      }
+    },
+    {
+      "id": "AL-05-delivery_failure",
+      "synthetic": true,
+      "baseline_sources": [
+        "RUNTIME-CONTRACTS.md §1.4 AL-05",
+        "COWORK-HANDOFF.md §4 T-28"
+      ],
+      "op_ids": [
+        "OP-04"
+      ],
+      "test_ids": [
+        "T-28"
+      ],
+      "check_ids": [],
+      "alert_ids": [
+        "AL-05"
+      ],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "native_erase",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "alert.name",
+            "value": "DeadlineExceeded"
+          },
+          {
+            "field": "notification.phase",
+            "value": "delivery_failure"
+          },
+          {
+            "field": "event.dedupe_id",
+            "value": "synthetic-event-5"
+          },
+          {
+            "field": "original.job_terminal_result",
+            "value": "failed"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "blocked",
+        "job_state": null,
+        "reason_code": "DEADLINE_EXCEEDED",
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "held",
+        "original_result_preserved": true,
+        "note": "At-least-once outbox/event_id dedup; symptom clears do not change original failed job or release fence. Necessary alert delivery outage blocks new destructive admission."
+      }
+    },
+    {
+      "id": "AL-05-symptom_cleared",
+      "synthetic": true,
+      "baseline_sources": [
+        "RUNTIME-CONTRACTS.md §1.4 AL-05",
+        "COWORK-HANDOFF.md §4 T-28"
+      ],
+      "op_ids": [
+        "OP-04"
+      ],
+      "test_ids": [
+        "T-28"
+      ],
+      "check_ids": [],
+      "alert_ids": [
+        "AL-05"
+      ],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "native_erase",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "alert.name",
+            "value": "DeadlineExceeded"
+          },
+          {
+            "field": "notification.phase",
+            "value": "symptom_cleared"
+          },
+          {
+            "field": "event.dedupe_id",
+            "value": "synthetic-event-5"
+          },
+          {
+            "field": "original.job_terminal_result",
+            "value": "failed"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "observe",
+        "job_state": null,
+        "reason_code": "DEADLINE_EXCEEDED",
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "held",
+        "original_result_preserved": true,
+        "note": "At-least-once outbox/event_id dedup; symptom clears do not change original failed job or release fence. Necessary alert delivery outage blocks new destructive admission."
+      }
+    },
+    {
+      "id": "AL-06-trigger",
+      "synthetic": true,
+      "baseline_sources": [
+        "RUNTIME-CONTRACTS.md §1.4 AL-06",
+        "COWORK-HANDOFF.md §4 T-28"
+      ],
+      "op_ids": [
+        "OP-04"
+      ],
+      "test_ids": [
+        "T-28"
+      ],
+      "check_ids": [],
+      "alert_ids": [
+        "AL-06"
+      ],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "native_erase",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "alert.name",
+            "value": "EvidencePersistenceFailure"
+          },
+          {
+            "field": "notification.phase",
+            "value": "trigger"
+          },
+          {
+            "field": "event.dedupe_id",
+            "value": "synthetic-event-6"
+          },
+          {
+            "field": "original.job_terminal_result",
+            "value": "failed"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "observe",
+        "job_state": null,
+        "reason_code": null,
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "held",
+        "original_result_preserved": true,
+        "note": "At-least-once outbox/event_id dedup; symptom clears do not change original failed job or release fence. Necessary alert delivery outage blocks new destructive admission."
+      }
+    },
+    {
+      "id": "AL-06-duplicate",
+      "synthetic": true,
+      "baseline_sources": [
+        "RUNTIME-CONTRACTS.md §1.4 AL-06",
+        "COWORK-HANDOFF.md §4 T-28"
+      ],
+      "op_ids": [
+        "OP-04"
+      ],
+      "test_ids": [
+        "T-28"
+      ],
+      "check_ids": [],
+      "alert_ids": [
+        "AL-06"
+      ],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "native_erase",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "alert.name",
+            "value": "EvidencePersistenceFailure"
+          },
+          {
+            "field": "notification.phase",
+            "value": "duplicate"
+          },
+          {
+            "field": "event.dedupe_id",
+            "value": "synthetic-event-6"
+          },
+          {
+            "field": "original.job_terminal_result",
+            "value": "failed"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "observe",
+        "job_state": null,
+        "reason_code": null,
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "held",
+        "original_result_preserved": true,
+        "note": "At-least-once outbox/event_id dedup; symptom clears do not change original failed job or release fence. Necessary alert delivery outage blocks new destructive admission."
+      }
+    },
+    {
+      "id": "AL-06-delivery_failure",
+      "synthetic": true,
+      "baseline_sources": [
+        "RUNTIME-CONTRACTS.md §1.4 AL-06",
+        "COWORK-HANDOFF.md §4 T-28"
+      ],
+      "op_ids": [
+        "OP-04"
+      ],
+      "test_ids": [
+        "T-28"
+      ],
+      "check_ids": [],
+      "alert_ids": [
+        "AL-06"
+      ],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "native_erase",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "alert.name",
+            "value": "EvidencePersistenceFailure"
+          },
+          {
+            "field": "notification.phase",
+            "value": "delivery_failure"
+          },
+          {
+            "field": "event.dedupe_id",
+            "value": "synthetic-event-6"
+          },
+          {
+            "field": "original.job_terminal_result",
+            "value": "failed"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "blocked",
+        "job_state": null,
+        "reason_code": null,
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "held",
+        "original_result_preserved": true,
+        "note": "At-least-once outbox/event_id dedup; symptom clears do not change original failed job or release fence. Necessary alert delivery outage blocks new destructive admission."
+      }
+    },
+    {
+      "id": "AL-06-symptom_cleared",
+      "synthetic": true,
+      "baseline_sources": [
+        "RUNTIME-CONTRACTS.md §1.4 AL-06",
+        "COWORK-HANDOFF.md §4 T-28"
+      ],
+      "op_ids": [
+        "OP-04"
+      ],
+      "test_ids": [
+        "T-28"
+      ],
+      "check_ids": [],
+      "alert_ids": [
+        "AL-06"
+      ],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "native_erase",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "alert.name",
+            "value": "EvidencePersistenceFailure"
+          },
+          {
+            "field": "notification.phase",
+            "value": "symptom_cleared"
+          },
+          {
+            "field": "event.dedupe_id",
+            "value": "synthetic-event-6"
+          },
+          {
+            "field": "original.job_terminal_result",
+            "value": "failed"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "observe",
+        "job_state": null,
+        "reason_code": null,
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "held",
+        "original_result_preserved": true,
+        "note": "At-least-once outbox/event_id dedup; symptom clears do not change original failed job or release fence. Necessary alert delivery outage blocks new destructive admission."
+      }
+    },
+    {
+      "id": "AL-07-trigger",
+      "synthetic": true,
+      "baseline_sources": [
+        "RUNTIME-CONTRACTS.md §1.4 AL-07",
+        "COWORK-HANDOFF.md §4 T-28"
+      ],
+      "op_ids": [
+        "OP-04"
+      ],
+      "test_ids": [
+        "T-28"
+      ],
+      "check_ids": [],
+      "alert_ids": [
+        "AL-07"
+      ],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "native_erase",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "alert.name",
+            "value": "ReconcilerUnavailable"
+          },
+          {
+            "field": "notification.phase",
+            "value": "trigger"
+          },
+          {
+            "field": "event.dedupe_id",
+            "value": "synthetic-event-7"
+          },
+          {
+            "field": "original.job_terminal_result",
+            "value": "failed"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "observe",
+        "job_state": null,
+        "reason_code": null,
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "held",
+        "original_result_preserved": true,
+        "note": "At-least-once outbox/event_id dedup; symptom clears do not change original failed job or release fence. Necessary alert delivery outage blocks new destructive admission."
+      }
+    },
+    {
+      "id": "AL-07-duplicate",
+      "synthetic": true,
+      "baseline_sources": [
+        "RUNTIME-CONTRACTS.md §1.4 AL-07",
+        "COWORK-HANDOFF.md §4 T-28"
+      ],
+      "op_ids": [
+        "OP-04"
+      ],
+      "test_ids": [
+        "T-28"
+      ],
+      "check_ids": [],
+      "alert_ids": [
+        "AL-07"
+      ],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "native_erase",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "alert.name",
+            "value": "ReconcilerUnavailable"
+          },
+          {
+            "field": "notification.phase",
+            "value": "duplicate"
+          },
+          {
+            "field": "event.dedupe_id",
+            "value": "synthetic-event-7"
+          },
+          {
+            "field": "original.job_terminal_result",
+            "value": "failed"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "observe",
+        "job_state": null,
+        "reason_code": null,
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "held",
+        "original_result_preserved": true,
+        "note": "At-least-once outbox/event_id dedup; symptom clears do not change original failed job or release fence. Necessary alert delivery outage blocks new destructive admission."
+      }
+    },
+    {
+      "id": "AL-07-delivery_failure",
+      "synthetic": true,
+      "baseline_sources": [
+        "RUNTIME-CONTRACTS.md §1.4 AL-07",
+        "COWORK-HANDOFF.md §4 T-28"
+      ],
+      "op_ids": [
+        "OP-04"
+      ],
+      "test_ids": [
+        "T-28"
+      ],
+      "check_ids": [],
+      "alert_ids": [
+        "AL-07"
+      ],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "native_erase",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "alert.name",
+            "value": "ReconcilerUnavailable"
+          },
+          {
+            "field": "notification.phase",
+            "value": "delivery_failure"
+          },
+          {
+            "field": "event.dedupe_id",
+            "value": "synthetic-event-7"
+          },
+          {
+            "field": "original.job_terminal_result",
+            "value": "failed"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "blocked",
+        "job_state": null,
+        "reason_code": null,
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "held",
+        "original_result_preserved": true,
+        "note": "At-least-once outbox/event_id dedup; symptom clears do not change original failed job or release fence. Necessary alert delivery outage blocks new destructive admission."
+      }
+    },
+    {
+      "id": "AL-07-symptom_cleared",
+      "synthetic": true,
+      "baseline_sources": [
+        "RUNTIME-CONTRACTS.md §1.4 AL-07",
+        "COWORK-HANDOFF.md §4 T-28"
+      ],
+      "op_ids": [
+        "OP-04"
+      ],
+      "test_ids": [
+        "T-28"
+      ],
+      "check_ids": [],
+      "alert_ids": [
+        "AL-07"
+      ],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "native_erase",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "alert.name",
+            "value": "ReconcilerUnavailable"
+          },
+          {
+            "field": "notification.phase",
+            "value": "symptom_cleared"
+          },
+          {
+            "field": "event.dedupe_id",
+            "value": "synthetic-event-7"
+          },
+          {
+            "field": "original.job_terminal_result",
+            "value": "failed"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "observe",
+        "job_state": null,
+        "reason_code": null,
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "held",
+        "original_result_preserved": true,
+        "note": "At-least-once outbox/event_id dedup; symptom clears do not change original failed job or release fence. Necessary alert delivery outage blocks new destructive admission."
+      }
+    },
+    {
+      "id": "AL-08-trigger",
+      "synthetic": true,
+      "baseline_sources": [
+        "RUNTIME-CONTRACTS.md §1.4 AL-08",
+        "COWORK-HANDOFF.md §4 T-28"
+      ],
+      "op_ids": [
+        "OP-04"
+      ],
+      "test_ids": [
+        "T-28"
+      ],
+      "check_ids": [],
+      "alert_ids": [
+        "AL-08"
+      ],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "native_erase",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "alert.name",
+            "value": "TelemetryUnavailable"
+          },
+          {
+            "field": "notification.phase",
+            "value": "trigger"
+          },
+          {
+            "field": "event.dedupe_id",
+            "value": "synthetic-event-8"
+          },
+          {
+            "field": "original.job_terminal_result",
+            "value": "failed"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "observe",
+        "job_state": null,
+        "reason_code": null,
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "held",
+        "original_result_preserved": true,
+        "note": "At-least-once outbox/event_id dedup; symptom clears do not change original failed job or release fence. Necessary alert delivery outage blocks new destructive admission."
+      }
+    },
+    {
+      "id": "AL-08-duplicate",
+      "synthetic": true,
+      "baseline_sources": [
+        "RUNTIME-CONTRACTS.md §1.4 AL-08",
+        "COWORK-HANDOFF.md §4 T-28"
+      ],
+      "op_ids": [
+        "OP-04"
+      ],
+      "test_ids": [
+        "T-28"
+      ],
+      "check_ids": [],
+      "alert_ids": [
+        "AL-08"
+      ],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "native_erase",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "alert.name",
+            "value": "TelemetryUnavailable"
+          },
+          {
+            "field": "notification.phase",
+            "value": "duplicate"
+          },
+          {
+            "field": "event.dedupe_id",
+            "value": "synthetic-event-8"
+          },
+          {
+            "field": "original.job_terminal_result",
+            "value": "failed"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "observe",
+        "job_state": null,
+        "reason_code": null,
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "held",
+        "original_result_preserved": true,
+        "note": "At-least-once outbox/event_id dedup; symptom clears do not change original failed job or release fence. Necessary alert delivery outage blocks new destructive admission."
+      }
+    },
+    {
+      "id": "AL-08-delivery_failure",
+      "synthetic": true,
+      "baseline_sources": [
+        "RUNTIME-CONTRACTS.md §1.4 AL-08",
+        "COWORK-HANDOFF.md §4 T-28"
+      ],
+      "op_ids": [
+        "OP-04"
+      ],
+      "test_ids": [
+        "T-28"
+      ],
+      "check_ids": [],
+      "alert_ids": [
+        "AL-08"
+      ],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "native_erase",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "alert.name",
+            "value": "TelemetryUnavailable"
+          },
+          {
+            "field": "notification.phase",
+            "value": "delivery_failure"
+          },
+          {
+            "field": "event.dedupe_id",
+            "value": "synthetic-event-8"
+          },
+          {
+            "field": "original.job_terminal_result",
+            "value": "failed"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "blocked",
+        "job_state": null,
+        "reason_code": null,
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "held",
+        "original_result_preserved": true,
+        "note": "At-least-once outbox/event_id dedup; symptom clears do not change original failed job or release fence. Necessary alert delivery outage blocks new destructive admission."
+      }
+    },
+    {
+      "id": "AL-08-symptom_cleared",
+      "synthetic": true,
+      "baseline_sources": [
+        "RUNTIME-CONTRACTS.md §1.4 AL-08",
+        "COWORK-HANDOFF.md §4 T-28"
+      ],
+      "op_ids": [
+        "OP-04"
+      ],
+      "test_ids": [
+        "T-28"
+      ],
+      "check_ids": [],
+      "alert_ids": [
+        "AL-08"
+      ],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "native_erase",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "alert.name",
+            "value": "TelemetryUnavailable"
+          },
+          {
+            "field": "notification.phase",
+            "value": "symptom_cleared"
+          },
+          {
+            "field": "event.dedupe_id",
+            "value": "synthetic-event-8"
+          },
+          {
+            "field": "original.job_terminal_result",
+            "value": "failed"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "observe",
+        "job_state": null,
+        "reason_code": null,
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "held",
+        "original_result_preserved": true,
+        "note": "At-least-once outbox/event_id dedup; symptom clears do not change original failed job or release fence. Necessary alert delivery outage blocks new destructive admission."
+      }
+    },
+    {
+      "id": "AL-09-trigger",
+      "synthetic": true,
+      "baseline_sources": [
+        "RUNTIME-CONTRACTS.md §1.4 AL-09",
+        "COWORK-HANDOFF.md §4 T-28"
+      ],
+      "op_ids": [
+        "OP-04"
+      ],
+      "test_ids": [
+        "T-28"
+      ],
+      "check_ids": [],
+      "alert_ids": [
+        "AL-09"
+      ],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "native_erase",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "alert.name",
+            "value": "AgentObservationLost"
+          },
+          {
+            "field": "notification.phase",
+            "value": "trigger"
+          },
+          {
+            "field": "event.dedupe_id",
+            "value": "synthetic-event-9"
+          },
+          {
+            "field": "original.job_terminal_result",
+            "value": "failed"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "observe",
+        "job_state": null,
+        "reason_code": "OS_OBSERVATION_UNKNOWN",
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "held",
+        "original_result_preserved": true,
+        "note": "At-least-once outbox/event_id dedup; symptom clears do not change original failed job or release fence. Necessary alert delivery outage blocks new destructive admission."
+      }
+    },
+    {
+      "id": "AL-09-duplicate",
+      "synthetic": true,
+      "baseline_sources": [
+        "RUNTIME-CONTRACTS.md §1.4 AL-09",
+        "COWORK-HANDOFF.md §4 T-28"
+      ],
+      "op_ids": [
+        "OP-04"
+      ],
+      "test_ids": [
+        "T-28"
+      ],
+      "check_ids": [],
+      "alert_ids": [
+        "AL-09"
+      ],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "native_erase",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "alert.name",
+            "value": "AgentObservationLost"
+          },
+          {
+            "field": "notification.phase",
+            "value": "duplicate"
+          },
+          {
+            "field": "event.dedupe_id",
+            "value": "synthetic-event-9"
+          },
+          {
+            "field": "original.job_terminal_result",
+            "value": "failed"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "observe",
+        "job_state": null,
+        "reason_code": "OS_OBSERVATION_UNKNOWN",
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "held",
+        "original_result_preserved": true,
+        "note": "At-least-once outbox/event_id dedup; symptom clears do not change original failed job or release fence. Necessary alert delivery outage blocks new destructive admission."
+      }
+    },
+    {
+      "id": "AL-09-delivery_failure",
+      "synthetic": true,
+      "baseline_sources": [
+        "RUNTIME-CONTRACTS.md §1.4 AL-09",
+        "COWORK-HANDOFF.md §4 T-28"
+      ],
+      "op_ids": [
+        "OP-04"
+      ],
+      "test_ids": [
+        "T-28"
+      ],
+      "check_ids": [],
+      "alert_ids": [
+        "AL-09"
+      ],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "native_erase",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "alert.name",
+            "value": "AgentObservationLost"
+          },
+          {
+            "field": "notification.phase",
+            "value": "delivery_failure"
+          },
+          {
+            "field": "event.dedupe_id",
+            "value": "synthetic-event-9"
+          },
+          {
+            "field": "original.job_terminal_result",
+            "value": "failed"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "blocked",
+        "job_state": null,
+        "reason_code": "OS_OBSERVATION_UNKNOWN",
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "held",
+        "original_result_preserved": true,
+        "note": "At-least-once outbox/event_id dedup; symptom clears do not change original failed job or release fence. Necessary alert delivery outage blocks new destructive admission."
+      }
+    },
+    {
+      "id": "AL-09-symptom_cleared",
+      "synthetic": true,
+      "baseline_sources": [
+        "RUNTIME-CONTRACTS.md §1.4 AL-09",
+        "COWORK-HANDOFF.md §4 T-28"
+      ],
+      "op_ids": [
+        "OP-04"
+      ],
+      "test_ids": [
+        "T-28"
+      ],
+      "check_ids": [],
+      "alert_ids": [
+        "AL-09"
+      ],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "native_erase",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "alert.name",
+            "value": "AgentObservationLost"
+          },
+          {
+            "field": "notification.phase",
+            "value": "symptom_cleared"
+          },
+          {
+            "field": "event.dedupe_id",
+            "value": "synthetic-event-9"
+          },
+          {
+            "field": "original.job_terminal_result",
+            "value": "failed"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "observe",
+        "job_state": null,
+        "reason_code": "OS_OBSERVATION_UNKNOWN",
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "held",
+        "original_result_preserved": true,
+        "note": "At-least-once outbox/event_id dedup; symptom clears do not change original failed job or release fence. Necessary alert delivery outage blocks new destructive admission."
+      }
+    },
+    {
+      "id": "AL-10-trigger",
+      "synthetic": true,
+      "baseline_sources": [
+        "RUNTIME-CONTRACTS.md §1.4 AL-10",
+        "COWORK-HANDOFF.md §4 T-28"
+      ],
+      "op_ids": [
+        "OP-04"
+      ],
+      "test_ids": [
+        "T-28"
+      ],
+      "check_ids": [],
+      "alert_ids": [
+        "AL-10"
+      ],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "native_erase",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "alert.name",
+            "value": "BootFailedAfterWrite"
+          },
+          {
+            "field": "notification.phase",
+            "value": "trigger"
+          },
+          {
+            "field": "event.dedupe_id",
+            "value": "synthetic-event-10"
+          },
+          {
+            "field": "original.job_terminal_result",
+            "value": "failed"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "observe",
+        "job_state": null,
+        "reason_code": "BOOT_FAILED_AFTER_WRITE",
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "held",
+        "original_result_preserved": true,
+        "note": "At-least-once outbox/event_id dedup; symptom clears do not change original failed job or release fence. Necessary alert delivery outage blocks new destructive admission."
+      }
+    },
+    {
+      "id": "AL-10-duplicate",
+      "synthetic": true,
+      "baseline_sources": [
+        "RUNTIME-CONTRACTS.md §1.4 AL-10",
+        "COWORK-HANDOFF.md §4 T-28"
+      ],
+      "op_ids": [
+        "OP-04"
+      ],
+      "test_ids": [
+        "T-28"
+      ],
+      "check_ids": [],
+      "alert_ids": [
+        "AL-10"
+      ],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "native_erase",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "alert.name",
+            "value": "BootFailedAfterWrite"
+          },
+          {
+            "field": "notification.phase",
+            "value": "duplicate"
+          },
+          {
+            "field": "event.dedupe_id",
+            "value": "synthetic-event-10"
+          },
+          {
+            "field": "original.job_terminal_result",
+            "value": "failed"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "observe",
+        "job_state": null,
+        "reason_code": "BOOT_FAILED_AFTER_WRITE",
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "held",
+        "original_result_preserved": true,
+        "note": "At-least-once outbox/event_id dedup; symptom clears do not change original failed job or release fence. Necessary alert delivery outage blocks new destructive admission."
+      }
+    },
+    {
+      "id": "AL-10-delivery_failure",
+      "synthetic": true,
+      "baseline_sources": [
+        "RUNTIME-CONTRACTS.md §1.4 AL-10",
+        "COWORK-HANDOFF.md §4 T-28"
+      ],
+      "op_ids": [
+        "OP-04"
+      ],
+      "test_ids": [
+        "T-28"
+      ],
+      "check_ids": [],
+      "alert_ids": [
+        "AL-10"
+      ],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "native_erase",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "alert.name",
+            "value": "BootFailedAfterWrite"
+          },
+          {
+            "field": "notification.phase",
+            "value": "delivery_failure"
+          },
+          {
+            "field": "event.dedupe_id",
+            "value": "synthetic-event-10"
+          },
+          {
+            "field": "original.job_terminal_result",
+            "value": "failed"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "blocked",
+        "job_state": null,
+        "reason_code": "BOOT_FAILED_AFTER_WRITE",
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "held",
+        "original_result_preserved": true,
+        "note": "At-least-once outbox/event_id dedup; symptom clears do not change original failed job or release fence. Necessary alert delivery outage blocks new destructive admission."
+      }
+    },
+    {
+      "id": "AL-10-symptom_cleared",
+      "synthetic": true,
+      "baseline_sources": [
+        "RUNTIME-CONTRACTS.md §1.4 AL-10",
+        "COWORK-HANDOFF.md §4 T-28"
+      ],
+      "op_ids": [
+        "OP-04"
+      ],
+      "test_ids": [
+        "T-28"
+      ],
+      "check_ids": [],
+      "alert_ids": [
+        "AL-10"
+      ],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "native_erase",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "alert.name",
+            "value": "BootFailedAfterWrite"
+          },
+          {
+            "field": "notification.phase",
+            "value": "symptom_cleared"
+          },
+          {
+            "field": "event.dedupe_id",
+            "value": "synthetic-event-10"
+          },
+          {
+            "field": "original.job_terminal_result",
+            "value": "failed"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "observe",
+        "job_state": null,
+        "reason_code": "BOOT_FAILED_AFTER_WRITE",
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "held",
+        "original_result_preserved": true,
+        "note": "At-least-once outbox/event_id dedup; symptom clears do not change original failed job or release fence. Necessary alert delivery outage blocks new destructive admission."
+      }
+    }
+  ]
+}

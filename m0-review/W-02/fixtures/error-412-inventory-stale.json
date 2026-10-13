@@ -1,0 +1,9 @@
+{
+  "type": "urn:synthetic:problem:inventory_stale",
+  "title": "Synthetic refusal",
+  "status": 412,
+  "reason": "INVENTORY_STALE",
+  "instance": "urn:synthetic:request:inventory_stale",
+  "detail": "Request cannot proceed.",
+  "action_hint": "contact_operator"
+}

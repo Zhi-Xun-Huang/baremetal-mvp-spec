@@ -1,0 +1,4038 @@
+{
+  "schema_version": "0.4.0-candidate",
+  "synthetic": true,
+  "cases": [
+    {
+      "id": "T-36-AX-01-fail",
+      "synthetic": true,
+      "baseline_sources": [
+        "OPERATIONS-AND-STATES.md §3/4",
+        "COWORK-HANDOFF.md §4 T-36",
+        "RUNTIME-CONTRACTS.md §1/2/3",
+        "ARCHITECTURE.md §3/4"
+      ],
+      "op_ids": [
+        "OP-19"
+      ],
+      "test_ids": [
+        "T-36"
+      ],
+      "check_ids": [
+        "AX-01"
+      ],
+      "alert_ids": [],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "acceptance_check",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "profile.required",
+            "value": true
+          },
+          {
+            "field": "profile.frozen_expected_ref",
+            "value": "ref:synthetic-ax-1"
+          },
+          {
+            "field": "check.result",
+            "value": "fail"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "blocked",
+        "job_state": null,
+        "reason_code": "OS_ACCEPTANCE_FAILED",
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "none",
+        "original_result_preserved": true,
+        "note": "Required AX-01 cannot pass readiness with fail."
+      }
+    },
+    {
+      "id": "T-36-AX-01-unknown",
+      "synthetic": true,
+      "baseline_sources": [
+        "OPERATIONS-AND-STATES.md §3/4",
+        "COWORK-HANDOFF.md §4 T-36",
+        "RUNTIME-CONTRACTS.md §1/2/3",
+        "ARCHITECTURE.md §3/4"
+      ],
+      "op_ids": [
+        "OP-19"
+      ],
+      "test_ids": [
+        "T-36"
+      ],
+      "check_ids": [
+        "AX-01"
+      ],
+      "alert_ids": [],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "acceptance_check",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "profile.required",
+            "value": true
+          },
+          {
+            "field": "profile.frozen_expected_ref",
+            "value": "ref:synthetic-ax-1"
+          },
+          {
+            "field": "check.result",
+            "value": "unknown"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "blocked",
+        "job_state": null,
+        "reason_code": "OS_OBSERVATION_UNKNOWN",
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "none",
+        "original_result_preserved": true,
+        "note": "Required AX-01 cannot pass readiness with unknown."
+      }
+    },
+    {
+      "id": "T-36-AX-01-stale",
+      "synthetic": true,
+      "baseline_sources": [
+        "OPERATIONS-AND-STATES.md §3/4",
+        "COWORK-HANDOFF.md §4 T-36",
+        "RUNTIME-CONTRACTS.md §1/2/3",
+        "ARCHITECTURE.md §3/4"
+      ],
+      "op_ids": [
+        "OP-19"
+      ],
+      "test_ids": [
+        "T-36"
+      ],
+      "check_ids": [
+        "AX-01"
+      ],
+      "alert_ids": [],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "acceptance_check",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "profile.required",
+            "value": true
+          },
+          {
+            "field": "profile.frozen_expected_ref",
+            "value": "ref:synthetic-ax-1"
+          },
+          {
+            "field": "check.result",
+            "value": "stale"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "blocked",
+        "job_state": null,
+        "reason_code": null,
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "none",
+        "original_result_preserved": true,
+        "note": "Required AX-01 cannot pass readiness with stale."
+      }
+    },
+    {
+      "id": "T-36-AX-01-not_applicable",
+      "synthetic": true,
+      "baseline_sources": [
+        "OPERATIONS-AND-STATES.md §3/4",
+        "COWORK-HANDOFF.md §4 T-36",
+        "RUNTIME-CONTRACTS.md §1/2/3",
+        "ARCHITECTURE.md §3/4"
+      ],
+      "op_ids": [
+        "OP-19"
+      ],
+      "test_ids": [
+        "T-36"
+      ],
+      "check_ids": [
+        "AX-01"
+      ],
+      "alert_ids": [],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "acceptance_check",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "profile.required",
+            "value": true
+          },
+          {
+            "field": "profile.frozen_expected_ref",
+            "value": "ref:synthetic-ax-1"
+          },
+          {
+            "field": "check.result",
+            "value": "not_applicable"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "reject",
+        "job_state": null,
+        "reason_code": "SCHEMA_INVALID",
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "none",
+        "original_result_preserved": true,
+        "note": "Baseline unconditional required check cannot be N/A; corresponding negative AcceptanceCheck payload is schema-invalid."
+      }
+    },
+    {
+      "id": "T-36-AX-02-fail",
+      "synthetic": true,
+      "baseline_sources": [
+        "OPERATIONS-AND-STATES.md §3/4",
+        "COWORK-HANDOFF.md §4 T-36",
+        "RUNTIME-CONTRACTS.md §1/2/3",
+        "ARCHITECTURE.md §3/4"
+      ],
+      "op_ids": [
+        "OP-19"
+      ],
+      "test_ids": [
+        "T-36"
+      ],
+      "check_ids": [
+        "AX-02"
+      ],
+      "alert_ids": [],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "acceptance_check",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "profile.required",
+            "value": true
+          },
+          {
+            "field": "profile.frozen_expected_ref",
+            "value": "ref:synthetic-ax-2"
+          },
+          {
+            "field": "check.result",
+            "value": "fail"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "blocked",
+        "job_state": null,
+        "reason_code": "OS_ACCEPTANCE_FAILED",
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "none",
+        "original_result_preserved": true,
+        "note": "Required AX-02 cannot pass readiness with fail."
+      }
+    },
+    {
+      "id": "T-36-AX-02-unknown",
+      "synthetic": true,
+      "baseline_sources": [
+        "OPERATIONS-AND-STATES.md §3/4",
+        "COWORK-HANDOFF.md §4 T-36",
+        "RUNTIME-CONTRACTS.md §1/2/3",
+        "ARCHITECTURE.md §3/4"
+      ],
+      "op_ids": [
+        "OP-19"
+      ],
+      "test_ids": [
+        "T-36"
+      ],
+      "check_ids": [
+        "AX-02"
+      ],
+      "alert_ids": [],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "acceptance_check",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "profile.required",
+            "value": true
+          },
+          {
+            "field": "profile.frozen_expected_ref",
+            "value": "ref:synthetic-ax-2"
+          },
+          {
+            "field": "check.result",
+            "value": "unknown"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "blocked",
+        "job_state": null,
+        "reason_code": "OS_OBSERVATION_UNKNOWN",
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "none",
+        "original_result_preserved": true,
+        "note": "Required AX-02 cannot pass readiness with unknown."
+      }
+    },
+    {
+      "id": "T-36-AX-02-stale",
+      "synthetic": true,
+      "baseline_sources": [
+        "OPERATIONS-AND-STATES.md §3/4",
+        "COWORK-HANDOFF.md §4 T-36",
+        "RUNTIME-CONTRACTS.md §1/2/3",
+        "ARCHITECTURE.md §3/4"
+      ],
+      "op_ids": [
+        "OP-19"
+      ],
+      "test_ids": [
+        "T-36"
+      ],
+      "check_ids": [
+        "AX-02"
+      ],
+      "alert_ids": [],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "acceptance_check",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "profile.required",
+            "value": true
+          },
+          {
+            "field": "profile.frozen_expected_ref",
+            "value": "ref:synthetic-ax-2"
+          },
+          {
+            "field": "check.result",
+            "value": "stale"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "blocked",
+        "job_state": null,
+        "reason_code": null,
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "none",
+        "original_result_preserved": true,
+        "note": "Required AX-02 cannot pass readiness with stale."
+      }
+    },
+    {
+      "id": "T-36-AX-02-not_applicable",
+      "synthetic": true,
+      "baseline_sources": [
+        "OPERATIONS-AND-STATES.md §3/4",
+        "COWORK-HANDOFF.md §4 T-36",
+        "RUNTIME-CONTRACTS.md §1/2/3",
+        "ARCHITECTURE.md §3/4"
+      ],
+      "op_ids": [
+        "OP-19"
+      ],
+      "test_ids": [
+        "T-36"
+      ],
+      "check_ids": [
+        "AX-02"
+      ],
+      "alert_ids": [],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "acceptance_check",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "profile.required",
+            "value": true
+          },
+          {
+            "field": "profile.frozen_expected_ref",
+            "value": "ref:synthetic-ax-2"
+          },
+          {
+            "field": "check.result",
+            "value": "not_applicable"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "reject",
+        "job_state": null,
+        "reason_code": "SCHEMA_INVALID",
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "none",
+        "original_result_preserved": true,
+        "note": "Baseline unconditional required check cannot be N/A; corresponding negative AcceptanceCheck payload is schema-invalid."
+      }
+    },
+    {
+      "id": "T-36-AX-03-fail",
+      "synthetic": true,
+      "baseline_sources": [
+        "OPERATIONS-AND-STATES.md §3/4",
+        "COWORK-HANDOFF.md §4 T-36",
+        "RUNTIME-CONTRACTS.md §1/2/3",
+        "ARCHITECTURE.md §3/4"
+      ],
+      "op_ids": [
+        "OP-19"
+      ],
+      "test_ids": [
+        "T-36"
+      ],
+      "check_ids": [
+        "AX-03"
+      ],
+      "alert_ids": [],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "acceptance_check",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "profile.required",
+            "value": true
+          },
+          {
+            "field": "profile.frozen_expected_ref",
+            "value": "ref:synthetic-ax-3"
+          },
+          {
+            "field": "check.result",
+            "value": "fail"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "blocked",
+        "job_state": null,
+        "reason_code": "OS_ACCEPTANCE_FAILED",
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "none",
+        "original_result_preserved": true,
+        "note": "Required AX-03 cannot pass readiness with fail."
+      }
+    },
+    {
+      "id": "T-36-AX-03-unknown",
+      "synthetic": true,
+      "baseline_sources": [
+        "OPERATIONS-AND-STATES.md §3/4",
+        "COWORK-HANDOFF.md §4 T-36",
+        "RUNTIME-CONTRACTS.md §1/2/3",
+        "ARCHITECTURE.md §3/4"
+      ],
+      "op_ids": [
+        "OP-19"
+      ],
+      "test_ids": [
+        "T-36"
+      ],
+      "check_ids": [
+        "AX-03"
+      ],
+      "alert_ids": [],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "acceptance_check",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "profile.required",
+            "value": true
+          },
+          {
+            "field": "profile.frozen_expected_ref",
+            "value": "ref:synthetic-ax-3"
+          },
+          {
+            "field": "check.result",
+            "value": "unknown"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "blocked",
+        "job_state": null,
+        "reason_code": "OS_OBSERVATION_UNKNOWN",
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "none",
+        "original_result_preserved": true,
+        "note": "Required AX-03 cannot pass readiness with unknown."
+      }
+    },
+    {
+      "id": "T-36-AX-03-stale",
+      "synthetic": true,
+      "baseline_sources": [
+        "OPERATIONS-AND-STATES.md §3/4",
+        "COWORK-HANDOFF.md §4 T-36",
+        "RUNTIME-CONTRACTS.md §1/2/3",
+        "ARCHITECTURE.md §3/4"
+      ],
+      "op_ids": [
+        "OP-19"
+      ],
+      "test_ids": [
+        "T-36"
+      ],
+      "check_ids": [
+        "AX-03"
+      ],
+      "alert_ids": [],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "acceptance_check",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "profile.required",
+            "value": true
+          },
+          {
+            "field": "profile.frozen_expected_ref",
+            "value": "ref:synthetic-ax-3"
+          },
+          {
+            "field": "check.result",
+            "value": "stale"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "blocked",
+        "job_state": null,
+        "reason_code": null,
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "none",
+        "original_result_preserved": true,
+        "note": "Required AX-03 cannot pass readiness with stale."
+      }
+    },
+    {
+      "id": "T-36-AX-03-not_applicable",
+      "synthetic": true,
+      "baseline_sources": [
+        "OPERATIONS-AND-STATES.md §3/4",
+        "COWORK-HANDOFF.md §4 T-36",
+        "RUNTIME-CONTRACTS.md §1/2/3",
+        "ARCHITECTURE.md §3/4"
+      ],
+      "op_ids": [
+        "OP-19"
+      ],
+      "test_ids": [
+        "T-36"
+      ],
+      "check_ids": [
+        "AX-03"
+      ],
+      "alert_ids": [],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "acceptance_check",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "profile.required",
+            "value": true
+          },
+          {
+            "field": "profile.frozen_expected_ref",
+            "value": "ref:synthetic-ax-3"
+          },
+          {
+            "field": "check.result",
+            "value": "not_applicable"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "reject",
+        "job_state": null,
+        "reason_code": "SCHEMA_INVALID",
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "none",
+        "original_result_preserved": true,
+        "note": "Baseline unconditional required check cannot be N/A; corresponding negative AcceptanceCheck payload is schema-invalid."
+      }
+    },
+    {
+      "id": "T-36-AX-04-fail",
+      "synthetic": true,
+      "baseline_sources": [
+        "OPERATIONS-AND-STATES.md §3/4",
+        "COWORK-HANDOFF.md §4 T-36",
+        "RUNTIME-CONTRACTS.md §1/2/3",
+        "ARCHITECTURE.md §3/4"
+      ],
+      "op_ids": [
+        "OP-19"
+      ],
+      "test_ids": [
+        "T-36"
+      ],
+      "check_ids": [
+        "AX-04"
+      ],
+      "alert_ids": [],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "acceptance_check",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "profile.required",
+            "value": true
+          },
+          {
+            "field": "profile.frozen_expected_ref",
+            "value": "ref:synthetic-ax-4"
+          },
+          {
+            "field": "check.result",
+            "value": "fail"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "blocked",
+        "job_state": null,
+        "reason_code": "OS_ACCEPTANCE_FAILED",
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "none",
+        "original_result_preserved": true,
+        "note": "Required AX-04 cannot pass readiness with fail."
+      }
+    },
+    {
+      "id": "T-36-AX-04-unknown",
+      "synthetic": true,
+      "baseline_sources": [
+        "OPERATIONS-AND-STATES.md §3/4",
+        "COWORK-HANDOFF.md §4 T-36",
+        "RUNTIME-CONTRACTS.md §1/2/3",
+        "ARCHITECTURE.md §3/4"
+      ],
+      "op_ids": [
+        "OP-19"
+      ],
+      "test_ids": [
+        "T-36"
+      ],
+      "check_ids": [
+        "AX-04"
+      ],
+      "alert_ids": [],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "acceptance_check",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "profile.required",
+            "value": true
+          },
+          {
+            "field": "profile.frozen_expected_ref",
+            "value": "ref:synthetic-ax-4"
+          },
+          {
+            "field": "check.result",
+            "value": "unknown"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "blocked",
+        "job_state": null,
+        "reason_code": "OS_OBSERVATION_UNKNOWN",
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "none",
+        "original_result_preserved": true,
+        "note": "Required AX-04 cannot pass readiness with unknown."
+      }
+    },
+    {
+      "id": "T-36-AX-04-stale",
+      "synthetic": true,
+      "baseline_sources": [
+        "OPERATIONS-AND-STATES.md §3/4",
+        "COWORK-HANDOFF.md §4 T-36",
+        "RUNTIME-CONTRACTS.md §1/2/3",
+        "ARCHITECTURE.md §3/4"
+      ],
+      "op_ids": [
+        "OP-19"
+      ],
+      "test_ids": [
+        "T-36"
+      ],
+      "check_ids": [
+        "AX-04"
+      ],
+      "alert_ids": [],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "acceptance_check",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "profile.required",
+            "value": true
+          },
+          {
+            "field": "profile.frozen_expected_ref",
+            "value": "ref:synthetic-ax-4"
+          },
+          {
+            "field": "check.result",
+            "value": "stale"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "blocked",
+        "job_state": null,
+        "reason_code": null,
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "none",
+        "original_result_preserved": true,
+        "note": "Required AX-04 cannot pass readiness with stale."
+      }
+    },
+    {
+      "id": "T-36-AX-04-not_applicable",
+      "synthetic": true,
+      "baseline_sources": [
+        "OPERATIONS-AND-STATES.md §3/4",
+        "COWORK-HANDOFF.md §4 T-36",
+        "RUNTIME-CONTRACTS.md §1/2/3",
+        "ARCHITECTURE.md §3/4"
+      ],
+      "op_ids": [
+        "OP-19"
+      ],
+      "test_ids": [
+        "T-36"
+      ],
+      "check_ids": [
+        "AX-04"
+      ],
+      "alert_ids": [],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "acceptance_check",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "profile.required",
+            "value": false
+          },
+          {
+            "field": "profile.frozen_expected_ref",
+            "value": "ref:synthetic-ax-4"
+          },
+          {
+            "field": "check.result",
+            "value": "not_applicable"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "observe",
+        "job_state": null,
+        "reason_code": null,
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "none",
+        "original_result_preserved": true,
+        "note": "Shape shows optional frozen N/A only. Baseline always-required AX cannot use this policy for readiness; semantic admissibility requires Owner/profile review."
+      }
+    },
+    {
+      "id": "T-36-AX-05-fail",
+      "synthetic": true,
+      "baseline_sources": [
+        "OPERATIONS-AND-STATES.md §3/4",
+        "COWORK-HANDOFF.md §4 T-36",
+        "RUNTIME-CONTRACTS.md §1/2/3",
+        "ARCHITECTURE.md §3/4"
+      ],
+      "op_ids": [
+        "OP-19"
+      ],
+      "test_ids": [
+        "T-36"
+      ],
+      "check_ids": [
+        "AX-05"
+      ],
+      "alert_ids": [],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "acceptance_check",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "profile.required",
+            "value": true
+          },
+          {
+            "field": "profile.frozen_expected_ref",
+            "value": "ref:synthetic-ax-5"
+          },
+          {
+            "field": "check.result",
+            "value": "fail"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "blocked",
+        "job_state": null,
+        "reason_code": "OS_ACCEPTANCE_FAILED",
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "none",
+        "original_result_preserved": true,
+        "note": "Required AX-05 cannot pass readiness with fail."
+      }
+    },
+    {
+      "id": "T-36-AX-05-unknown",
+      "synthetic": true,
+      "baseline_sources": [
+        "OPERATIONS-AND-STATES.md §3/4",
+        "COWORK-HANDOFF.md §4 T-36",
+        "RUNTIME-CONTRACTS.md §1/2/3",
+        "ARCHITECTURE.md §3/4"
+      ],
+      "op_ids": [
+        "OP-19"
+      ],
+      "test_ids": [
+        "T-36"
+      ],
+      "check_ids": [
+        "AX-05"
+      ],
+      "alert_ids": [],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "acceptance_check",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "profile.required",
+            "value": true
+          },
+          {
+            "field": "profile.frozen_expected_ref",
+            "value": "ref:synthetic-ax-5"
+          },
+          {
+            "field": "check.result",
+            "value": "unknown"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "blocked",
+        "job_state": null,
+        "reason_code": "OS_OBSERVATION_UNKNOWN",
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "none",
+        "original_result_preserved": true,
+        "note": "Required AX-05 cannot pass readiness with unknown."
+      }
+    },
+    {
+      "id": "T-36-AX-05-stale",
+      "synthetic": true,
+      "baseline_sources": [
+        "OPERATIONS-AND-STATES.md §3/4",
+        "COWORK-HANDOFF.md §4 T-36",
+        "RUNTIME-CONTRACTS.md §1/2/3",
+        "ARCHITECTURE.md §3/4"
+      ],
+      "op_ids": [
+        "OP-19"
+      ],
+      "test_ids": [
+        "T-36"
+      ],
+      "check_ids": [
+        "AX-05"
+      ],
+      "alert_ids": [],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "acceptance_check",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "profile.required",
+            "value": true
+          },
+          {
+            "field": "profile.frozen_expected_ref",
+            "value": "ref:synthetic-ax-5"
+          },
+          {
+            "field": "check.result",
+            "value": "stale"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "blocked",
+        "job_state": null,
+        "reason_code": null,
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "none",
+        "original_result_preserved": true,
+        "note": "Required AX-05 cannot pass readiness with stale."
+      }
+    },
+    {
+      "id": "T-36-AX-05-not_applicable",
+      "synthetic": true,
+      "baseline_sources": [
+        "OPERATIONS-AND-STATES.md §3/4",
+        "COWORK-HANDOFF.md §4 T-36",
+        "RUNTIME-CONTRACTS.md §1/2/3",
+        "ARCHITECTURE.md §3/4"
+      ],
+      "op_ids": [
+        "OP-19"
+      ],
+      "test_ids": [
+        "T-36"
+      ],
+      "check_ids": [
+        "AX-05"
+      ],
+      "alert_ids": [],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "acceptance_check",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "profile.required",
+            "value": true
+          },
+          {
+            "field": "profile.frozen_expected_ref",
+            "value": "ref:synthetic-ax-5"
+          },
+          {
+            "field": "check.result",
+            "value": "not_applicable"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "reject",
+        "job_state": null,
+        "reason_code": "SCHEMA_INVALID",
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "none",
+        "original_result_preserved": true,
+        "note": "Baseline unconditional required check cannot be N/A; corresponding negative AcceptanceCheck payload is schema-invalid."
+      }
+    },
+    {
+      "id": "T-36-AX-06-fail",
+      "synthetic": true,
+      "baseline_sources": [
+        "OPERATIONS-AND-STATES.md §3/4",
+        "COWORK-HANDOFF.md §4 T-36",
+        "RUNTIME-CONTRACTS.md §1/2/3",
+        "ARCHITECTURE.md §3/4"
+      ],
+      "op_ids": [
+        "OP-19"
+      ],
+      "test_ids": [
+        "T-36"
+      ],
+      "check_ids": [
+        "AX-06"
+      ],
+      "alert_ids": [],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "acceptance_check",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "profile.required",
+            "value": true
+          },
+          {
+            "field": "profile.frozen_expected_ref",
+            "value": "ref:synthetic-ax-6"
+          },
+          {
+            "field": "check.result",
+            "value": "fail"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "blocked",
+        "job_state": null,
+        "reason_code": "OS_ACCEPTANCE_FAILED",
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "none",
+        "original_result_preserved": true,
+        "note": "Required AX-06 cannot pass readiness with fail."
+      }
+    },
+    {
+      "id": "T-36-AX-06-unknown",
+      "synthetic": true,
+      "baseline_sources": [
+        "OPERATIONS-AND-STATES.md §3/4",
+        "COWORK-HANDOFF.md §4 T-36",
+        "RUNTIME-CONTRACTS.md §1/2/3",
+        "ARCHITECTURE.md §3/4"
+      ],
+      "op_ids": [
+        "OP-19"
+      ],
+      "test_ids": [
+        "T-36"
+      ],
+      "check_ids": [
+        "AX-06"
+      ],
+      "alert_ids": [],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "acceptance_check",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "profile.required",
+            "value": true
+          },
+          {
+            "field": "profile.frozen_expected_ref",
+            "value": "ref:synthetic-ax-6"
+          },
+          {
+            "field": "check.result",
+            "value": "unknown"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "blocked",
+        "job_state": null,
+        "reason_code": "OS_OBSERVATION_UNKNOWN",
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "none",
+        "original_result_preserved": true,
+        "note": "Required AX-06 cannot pass readiness with unknown."
+      }
+    },
+    {
+      "id": "T-36-AX-06-stale",
+      "synthetic": true,
+      "baseline_sources": [
+        "OPERATIONS-AND-STATES.md §3/4",
+        "COWORK-HANDOFF.md §4 T-36",
+        "RUNTIME-CONTRACTS.md §1/2/3",
+        "ARCHITECTURE.md §3/4"
+      ],
+      "op_ids": [
+        "OP-19"
+      ],
+      "test_ids": [
+        "T-36"
+      ],
+      "check_ids": [
+        "AX-06"
+      ],
+      "alert_ids": [],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "acceptance_check",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "profile.required",
+            "value": true
+          },
+          {
+            "field": "profile.frozen_expected_ref",
+            "value": "ref:synthetic-ax-6"
+          },
+          {
+            "field": "check.result",
+            "value": "stale"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "blocked",
+        "job_state": null,
+        "reason_code": null,
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "none",
+        "original_result_preserved": true,
+        "note": "Required AX-06 cannot pass readiness with stale."
+      }
+    },
+    {
+      "id": "T-36-AX-06-not_applicable",
+      "synthetic": true,
+      "baseline_sources": [
+        "OPERATIONS-AND-STATES.md §3/4",
+        "COWORK-HANDOFF.md §4 T-36",
+        "RUNTIME-CONTRACTS.md §1/2/3",
+        "ARCHITECTURE.md §3/4"
+      ],
+      "op_ids": [
+        "OP-19"
+      ],
+      "test_ids": [
+        "T-36"
+      ],
+      "check_ids": [
+        "AX-06"
+      ],
+      "alert_ids": [],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "acceptance_check",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "profile.required",
+            "value": true
+          },
+          {
+            "field": "profile.frozen_expected_ref",
+            "value": "ref:synthetic-ax-6"
+          },
+          {
+            "field": "check.result",
+            "value": "not_applicable"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "reject",
+        "job_state": null,
+        "reason_code": "SCHEMA_INVALID",
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "none",
+        "original_result_preserved": true,
+        "note": "Baseline unconditional required check cannot be N/A; corresponding negative AcceptanceCheck payload is schema-invalid."
+      }
+    },
+    {
+      "id": "T-36-AX-07-fail",
+      "synthetic": true,
+      "baseline_sources": [
+        "OPERATIONS-AND-STATES.md §3/4",
+        "COWORK-HANDOFF.md §4 T-36",
+        "RUNTIME-CONTRACTS.md §1/2/3",
+        "ARCHITECTURE.md §3/4"
+      ],
+      "op_ids": [
+        "OP-19"
+      ],
+      "test_ids": [
+        "T-36"
+      ],
+      "check_ids": [
+        "AX-07"
+      ],
+      "alert_ids": [],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "acceptance_check",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "profile.required",
+            "value": true
+          },
+          {
+            "field": "profile.frozen_expected_ref",
+            "value": "ref:synthetic-ax-7"
+          },
+          {
+            "field": "check.result",
+            "value": "fail"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "blocked",
+        "job_state": null,
+        "reason_code": "OS_ACCEPTANCE_FAILED",
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "none",
+        "original_result_preserved": true,
+        "note": "Required AX-07 cannot pass readiness with fail."
+      }
+    },
+    {
+      "id": "T-36-AX-07-unknown",
+      "synthetic": true,
+      "baseline_sources": [
+        "OPERATIONS-AND-STATES.md §3/4",
+        "COWORK-HANDOFF.md §4 T-36",
+        "RUNTIME-CONTRACTS.md §1/2/3",
+        "ARCHITECTURE.md §3/4"
+      ],
+      "op_ids": [
+        "OP-19"
+      ],
+      "test_ids": [
+        "T-36"
+      ],
+      "check_ids": [
+        "AX-07"
+      ],
+      "alert_ids": [],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "acceptance_check",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "profile.required",
+            "value": true
+          },
+          {
+            "field": "profile.frozen_expected_ref",
+            "value": "ref:synthetic-ax-7"
+          },
+          {
+            "field": "check.result",
+            "value": "unknown"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "blocked",
+        "job_state": null,
+        "reason_code": "OS_OBSERVATION_UNKNOWN",
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "none",
+        "original_result_preserved": true,
+        "note": "Required AX-07 cannot pass readiness with unknown."
+      }
+    },
+    {
+      "id": "T-36-AX-07-stale",
+      "synthetic": true,
+      "baseline_sources": [
+        "OPERATIONS-AND-STATES.md §3/4",
+        "COWORK-HANDOFF.md §4 T-36",
+        "RUNTIME-CONTRACTS.md §1/2/3",
+        "ARCHITECTURE.md §3/4"
+      ],
+      "op_ids": [
+        "OP-19"
+      ],
+      "test_ids": [
+        "T-36"
+      ],
+      "check_ids": [
+        "AX-07"
+      ],
+      "alert_ids": [],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "acceptance_check",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "profile.required",
+            "value": true
+          },
+          {
+            "field": "profile.frozen_expected_ref",
+            "value": "ref:synthetic-ax-7"
+          },
+          {
+            "field": "check.result",
+            "value": "stale"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "blocked",
+        "job_state": null,
+        "reason_code": null,
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "none",
+        "original_result_preserved": true,
+        "note": "Required AX-07 cannot pass readiness with stale."
+      }
+    },
+    {
+      "id": "T-36-AX-07-not_applicable",
+      "synthetic": true,
+      "baseline_sources": [
+        "OPERATIONS-AND-STATES.md §3/4",
+        "COWORK-HANDOFF.md §4 T-36",
+        "RUNTIME-CONTRACTS.md §1/2/3",
+        "ARCHITECTURE.md §3/4"
+      ],
+      "op_ids": [
+        "OP-19"
+      ],
+      "test_ids": [
+        "T-36"
+      ],
+      "check_ids": [
+        "AX-07"
+      ],
+      "alert_ids": [],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "acceptance_check",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "profile.required",
+            "value": true
+          },
+          {
+            "field": "profile.frozen_expected_ref",
+            "value": "ref:synthetic-ax-7"
+          },
+          {
+            "field": "check.result",
+            "value": "not_applicable"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "reject",
+        "job_state": null,
+        "reason_code": "SCHEMA_INVALID",
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "none",
+        "original_result_preserved": true,
+        "note": "Baseline unconditional required check cannot be N/A; corresponding negative AcceptanceCheck payload is schema-invalid."
+      }
+    },
+    {
+      "id": "T-36-AX-08-fail",
+      "synthetic": true,
+      "baseline_sources": [
+        "OPERATIONS-AND-STATES.md §3/4",
+        "COWORK-HANDOFF.md §4 T-36",
+        "RUNTIME-CONTRACTS.md §1/2/3",
+        "ARCHITECTURE.md §3/4"
+      ],
+      "op_ids": [
+        "OP-19"
+      ],
+      "test_ids": [
+        "T-36"
+      ],
+      "check_ids": [
+        "AX-08"
+      ],
+      "alert_ids": [],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "acceptance_check",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "profile.required",
+            "value": true
+          },
+          {
+            "field": "profile.frozen_expected_ref",
+            "value": "ref:synthetic-ax-8"
+          },
+          {
+            "field": "check.result",
+            "value": "fail"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "blocked",
+        "job_state": null,
+        "reason_code": "OS_ACCEPTANCE_FAILED",
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "none",
+        "original_result_preserved": true,
+        "note": "Required AX-08 cannot pass readiness with fail."
+      }
+    },
+    {
+      "id": "T-36-AX-08-unknown",
+      "synthetic": true,
+      "baseline_sources": [
+        "OPERATIONS-AND-STATES.md §3/4",
+        "COWORK-HANDOFF.md §4 T-36",
+        "RUNTIME-CONTRACTS.md §1/2/3",
+        "ARCHITECTURE.md §3/4"
+      ],
+      "op_ids": [
+        "OP-19"
+      ],
+      "test_ids": [
+        "T-36"
+      ],
+      "check_ids": [
+        "AX-08"
+      ],
+      "alert_ids": [],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "acceptance_check",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "profile.required",
+            "value": true
+          },
+          {
+            "field": "profile.frozen_expected_ref",
+            "value": "ref:synthetic-ax-8"
+          },
+          {
+            "field": "check.result",
+            "value": "unknown"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "blocked",
+        "job_state": null,
+        "reason_code": "OS_OBSERVATION_UNKNOWN",
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "none",
+        "original_result_preserved": true,
+        "note": "Required AX-08 cannot pass readiness with unknown."
+      }
+    },
+    {
+      "id": "T-36-AX-08-stale",
+      "synthetic": true,
+      "baseline_sources": [
+        "OPERATIONS-AND-STATES.md §3/4",
+        "COWORK-HANDOFF.md §4 T-36",
+        "RUNTIME-CONTRACTS.md §1/2/3",
+        "ARCHITECTURE.md §3/4"
+      ],
+      "op_ids": [
+        "OP-19"
+      ],
+      "test_ids": [
+        "T-36"
+      ],
+      "check_ids": [
+        "AX-08"
+      ],
+      "alert_ids": [],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "acceptance_check",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "profile.required",
+            "value": true
+          },
+          {
+            "field": "profile.frozen_expected_ref",
+            "value": "ref:synthetic-ax-8"
+          },
+          {
+            "field": "check.result",
+            "value": "stale"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "blocked",
+        "job_state": null,
+        "reason_code": null,
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "none",
+        "original_result_preserved": true,
+        "note": "Required AX-08 cannot pass readiness with stale."
+      }
+    },
+    {
+      "id": "T-36-AX-08-not_applicable",
+      "synthetic": true,
+      "baseline_sources": [
+        "OPERATIONS-AND-STATES.md §3/4",
+        "COWORK-HANDOFF.md §4 T-36",
+        "RUNTIME-CONTRACTS.md §1/2/3",
+        "ARCHITECTURE.md §3/4"
+      ],
+      "op_ids": [
+        "OP-19"
+      ],
+      "test_ids": [
+        "T-36"
+      ],
+      "check_ids": [
+        "AX-08"
+      ],
+      "alert_ids": [],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "acceptance_check",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "profile.required",
+            "value": false
+          },
+          {
+            "field": "profile.frozen_expected_ref",
+            "value": "ref:synthetic-ax-8"
+          },
+          {
+            "field": "check.result",
+            "value": "not_applicable"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "observe",
+        "job_state": null,
+        "reason_code": null,
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "none",
+        "original_result_preserved": true,
+        "note": "Shape shows optional frozen N/A only. Baseline always-required AX cannot use this policy for readiness; semantic admissibility requires Owner/profile review."
+      }
+    },
+    {
+      "id": "T-36-AX-09-fail",
+      "synthetic": true,
+      "baseline_sources": [
+        "OPERATIONS-AND-STATES.md §3/4",
+        "COWORK-HANDOFF.md §4 T-36",
+        "RUNTIME-CONTRACTS.md §1/2/3",
+        "ARCHITECTURE.md §3/4"
+      ],
+      "op_ids": [
+        "OP-19"
+      ],
+      "test_ids": [
+        "T-36"
+      ],
+      "check_ids": [
+        "AX-09"
+      ],
+      "alert_ids": [],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "acceptance_check",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "profile.required",
+            "value": true
+          },
+          {
+            "field": "profile.frozen_expected_ref",
+            "value": "ref:synthetic-ax-9"
+          },
+          {
+            "field": "check.result",
+            "value": "fail"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "blocked",
+        "job_state": null,
+        "reason_code": "OS_ACCEPTANCE_FAILED",
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "none",
+        "original_result_preserved": true,
+        "note": "Required AX-09 cannot pass readiness with fail."
+      }
+    },
+    {
+      "id": "T-36-AX-09-unknown",
+      "synthetic": true,
+      "baseline_sources": [
+        "OPERATIONS-AND-STATES.md §3/4",
+        "COWORK-HANDOFF.md §4 T-36",
+        "RUNTIME-CONTRACTS.md §1/2/3",
+        "ARCHITECTURE.md §3/4"
+      ],
+      "op_ids": [
+        "OP-19"
+      ],
+      "test_ids": [
+        "T-36"
+      ],
+      "check_ids": [
+        "AX-09"
+      ],
+      "alert_ids": [],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "acceptance_check",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "profile.required",
+            "value": true
+          },
+          {
+            "field": "profile.frozen_expected_ref",
+            "value": "ref:synthetic-ax-9"
+          },
+          {
+            "field": "check.result",
+            "value": "unknown"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "blocked",
+        "job_state": null,
+        "reason_code": "OS_OBSERVATION_UNKNOWN",
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "none",
+        "original_result_preserved": true,
+        "note": "Required AX-09 cannot pass readiness with unknown."
+      }
+    },
+    {
+      "id": "T-36-AX-09-stale",
+      "synthetic": true,
+      "baseline_sources": [
+        "OPERATIONS-AND-STATES.md §3/4",
+        "COWORK-HANDOFF.md §4 T-36",
+        "RUNTIME-CONTRACTS.md §1/2/3",
+        "ARCHITECTURE.md §3/4"
+      ],
+      "op_ids": [
+        "OP-19"
+      ],
+      "test_ids": [
+        "T-36"
+      ],
+      "check_ids": [
+        "AX-09"
+      ],
+      "alert_ids": [],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "acceptance_check",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "profile.required",
+            "value": true
+          },
+          {
+            "field": "profile.frozen_expected_ref",
+            "value": "ref:synthetic-ax-9"
+          },
+          {
+            "field": "check.result",
+            "value": "stale"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "blocked",
+        "job_state": null,
+        "reason_code": null,
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "none",
+        "original_result_preserved": true,
+        "note": "Required AX-09 cannot pass readiness with stale."
+      }
+    },
+    {
+      "id": "T-36-AX-09-not_applicable",
+      "synthetic": true,
+      "baseline_sources": [
+        "OPERATIONS-AND-STATES.md §3/4",
+        "COWORK-HANDOFF.md §4 T-36",
+        "RUNTIME-CONTRACTS.md §1/2/3",
+        "ARCHITECTURE.md §3/4"
+      ],
+      "op_ids": [
+        "OP-19"
+      ],
+      "test_ids": [
+        "T-36"
+      ],
+      "check_ids": [
+        "AX-09"
+      ],
+      "alert_ids": [],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "acceptance_check",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "profile.required",
+            "value": false
+          },
+          {
+            "field": "profile.frozen_expected_ref",
+            "value": "ref:synthetic-ax-9"
+          },
+          {
+            "field": "check.result",
+            "value": "not_applicable"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "observe",
+        "job_state": null,
+        "reason_code": null,
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "none",
+        "original_result_preserved": true,
+        "note": "Shape shows optional frozen N/A only. Baseline always-required AX cannot use this policy for readiness; semantic admissibility requires Owner/profile review."
+      }
+    },
+    {
+      "id": "T-36-AX-10-fail",
+      "synthetic": true,
+      "baseline_sources": [
+        "OPERATIONS-AND-STATES.md §3/4",
+        "COWORK-HANDOFF.md §4 T-36",
+        "RUNTIME-CONTRACTS.md §1/2/3",
+        "ARCHITECTURE.md §3/4"
+      ],
+      "op_ids": [
+        "OP-19"
+      ],
+      "test_ids": [
+        "T-36"
+      ],
+      "check_ids": [
+        "AX-10"
+      ],
+      "alert_ids": [],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "acceptance_check",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "profile.required",
+            "value": true
+          },
+          {
+            "field": "profile.frozen_expected_ref",
+            "value": "ref:synthetic-ax-10"
+          },
+          {
+            "field": "check.result",
+            "value": "fail"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "blocked",
+        "job_state": null,
+        "reason_code": "OS_ACCEPTANCE_FAILED",
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "none",
+        "original_result_preserved": true,
+        "note": "Required AX-10 cannot pass readiness with fail."
+      }
+    },
+    {
+      "id": "T-36-AX-10-unknown",
+      "synthetic": true,
+      "baseline_sources": [
+        "OPERATIONS-AND-STATES.md §3/4",
+        "COWORK-HANDOFF.md §4 T-36",
+        "RUNTIME-CONTRACTS.md §1/2/3",
+        "ARCHITECTURE.md §3/4"
+      ],
+      "op_ids": [
+        "OP-19"
+      ],
+      "test_ids": [
+        "T-36"
+      ],
+      "check_ids": [
+        "AX-10"
+      ],
+      "alert_ids": [],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "acceptance_check",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "profile.required",
+            "value": true
+          },
+          {
+            "field": "profile.frozen_expected_ref",
+            "value": "ref:synthetic-ax-10"
+          },
+          {
+            "field": "check.result",
+            "value": "unknown"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "blocked",
+        "job_state": null,
+        "reason_code": "OS_OBSERVATION_UNKNOWN",
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "none",
+        "original_result_preserved": true,
+        "note": "Required AX-10 cannot pass readiness with unknown."
+      }
+    },
+    {
+      "id": "T-36-AX-10-stale",
+      "synthetic": true,
+      "baseline_sources": [
+        "OPERATIONS-AND-STATES.md §3/4",
+        "COWORK-HANDOFF.md §4 T-36",
+        "RUNTIME-CONTRACTS.md §1/2/3",
+        "ARCHITECTURE.md §3/4"
+      ],
+      "op_ids": [
+        "OP-19"
+      ],
+      "test_ids": [
+        "T-36"
+      ],
+      "check_ids": [
+        "AX-10"
+      ],
+      "alert_ids": [],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "acceptance_check",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "profile.required",
+            "value": true
+          },
+          {
+            "field": "profile.frozen_expected_ref",
+            "value": "ref:synthetic-ax-10"
+          },
+          {
+            "field": "check.result",
+            "value": "stale"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "blocked",
+        "job_state": null,
+        "reason_code": null,
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "none",
+        "original_result_preserved": true,
+        "note": "Required AX-10 cannot pass readiness with stale."
+      }
+    },
+    {
+      "id": "T-36-AX-10-not_applicable",
+      "synthetic": true,
+      "baseline_sources": [
+        "OPERATIONS-AND-STATES.md §3/4",
+        "COWORK-HANDOFF.md §4 T-36",
+        "RUNTIME-CONTRACTS.md §1/2/3",
+        "ARCHITECTURE.md §3/4"
+      ],
+      "op_ids": [
+        "OP-19"
+      ],
+      "test_ids": [
+        "T-36"
+      ],
+      "check_ids": [
+        "AX-10"
+      ],
+      "alert_ids": [],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "acceptance_check",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "profile.required",
+            "value": false
+          },
+          {
+            "field": "profile.frozen_expected_ref",
+            "value": "ref:synthetic-ax-10"
+          },
+          {
+            "field": "check.result",
+            "value": "not_applicable"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "observe",
+        "job_state": null,
+        "reason_code": null,
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "none",
+        "original_result_preserved": true,
+        "note": "Shape shows optional frozen N/A only. Baseline always-required AX cannot use this policy for readiness; semantic admissibility requires Owner/profile review."
+      }
+    },
+    {
+      "id": "T-36-AX-11-fail",
+      "synthetic": true,
+      "baseline_sources": [
+        "OPERATIONS-AND-STATES.md §3/4",
+        "COWORK-HANDOFF.md §4 T-36",
+        "RUNTIME-CONTRACTS.md §1/2/3",
+        "ARCHITECTURE.md §3/4"
+      ],
+      "op_ids": [
+        "OP-19"
+      ],
+      "test_ids": [
+        "T-36"
+      ],
+      "check_ids": [
+        "AX-11"
+      ],
+      "alert_ids": [],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "acceptance_check",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "profile.required",
+            "value": true
+          },
+          {
+            "field": "profile.frozen_expected_ref",
+            "value": "ref:synthetic-ax-11"
+          },
+          {
+            "field": "check.result",
+            "value": "fail"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "blocked",
+        "job_state": null,
+        "reason_code": "OS_ACCEPTANCE_FAILED",
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "none",
+        "original_result_preserved": true,
+        "note": "Required AX-11 cannot pass readiness with fail."
+      }
+    },
+    {
+      "id": "T-36-AX-11-unknown",
+      "synthetic": true,
+      "baseline_sources": [
+        "OPERATIONS-AND-STATES.md §3/4",
+        "COWORK-HANDOFF.md §4 T-36",
+        "RUNTIME-CONTRACTS.md §1/2/3",
+        "ARCHITECTURE.md §3/4"
+      ],
+      "op_ids": [
+        "OP-19"
+      ],
+      "test_ids": [
+        "T-36"
+      ],
+      "check_ids": [
+        "AX-11"
+      ],
+      "alert_ids": [],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "acceptance_check",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "profile.required",
+            "value": true
+          },
+          {
+            "field": "profile.frozen_expected_ref",
+            "value": "ref:synthetic-ax-11"
+          },
+          {
+            "field": "check.result",
+            "value": "unknown"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "blocked",
+        "job_state": null,
+        "reason_code": "OS_OBSERVATION_UNKNOWN",
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "none",
+        "original_result_preserved": true,
+        "note": "Required AX-11 cannot pass readiness with unknown."
+      }
+    },
+    {
+      "id": "T-36-AX-11-stale",
+      "synthetic": true,
+      "baseline_sources": [
+        "OPERATIONS-AND-STATES.md §3/4",
+        "COWORK-HANDOFF.md §4 T-36",
+        "RUNTIME-CONTRACTS.md §1/2/3",
+        "ARCHITECTURE.md §3/4"
+      ],
+      "op_ids": [
+        "OP-19"
+      ],
+      "test_ids": [
+        "T-36"
+      ],
+      "check_ids": [
+        "AX-11"
+      ],
+      "alert_ids": [],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "acceptance_check",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "profile.required",
+            "value": true
+          },
+          {
+            "field": "profile.frozen_expected_ref",
+            "value": "ref:synthetic-ax-11"
+          },
+          {
+            "field": "check.result",
+            "value": "stale"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "blocked",
+        "job_state": null,
+        "reason_code": null,
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "none",
+        "original_result_preserved": true,
+        "note": "Required AX-11 cannot pass readiness with stale."
+      }
+    },
+    {
+      "id": "T-36-AX-11-not_applicable",
+      "synthetic": true,
+      "baseline_sources": [
+        "OPERATIONS-AND-STATES.md §3/4",
+        "COWORK-HANDOFF.md §4 T-36",
+        "RUNTIME-CONTRACTS.md §1/2/3",
+        "ARCHITECTURE.md §3/4"
+      ],
+      "op_ids": [
+        "OP-19"
+      ],
+      "test_ids": [
+        "T-36"
+      ],
+      "check_ids": [
+        "AX-11"
+      ],
+      "alert_ids": [],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "acceptance_check",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "profile.required",
+            "value": true
+          },
+          {
+            "field": "profile.frozen_expected_ref",
+            "value": "ref:synthetic-ax-11"
+          },
+          {
+            "field": "check.result",
+            "value": "not_applicable"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "reject",
+        "job_state": null,
+        "reason_code": "SCHEMA_INVALID",
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "none",
+        "original_result_preserved": true,
+        "note": "Baseline unconditional required check cannot be N/A; corresponding negative AcceptanceCheck payload is schema-invalid."
+      }
+    },
+    {
+      "id": "T-36-AX-12-fail",
+      "synthetic": true,
+      "baseline_sources": [
+        "OPERATIONS-AND-STATES.md §3/4",
+        "COWORK-HANDOFF.md §4 T-36",
+        "RUNTIME-CONTRACTS.md §1/2/3",
+        "ARCHITECTURE.md §3/4"
+      ],
+      "op_ids": [
+        "OP-19"
+      ],
+      "test_ids": [
+        "T-36"
+      ],
+      "check_ids": [
+        "AX-12"
+      ],
+      "alert_ids": [],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "acceptance_check",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "profile.required",
+            "value": true
+          },
+          {
+            "field": "profile.frozen_expected_ref",
+            "value": "ref:synthetic-ax-12"
+          },
+          {
+            "field": "check.result",
+            "value": "fail"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "blocked",
+        "job_state": null,
+        "reason_code": "OS_ACCEPTANCE_FAILED",
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "none",
+        "original_result_preserved": true,
+        "note": "Required AX-12 cannot pass readiness with fail."
+      }
+    },
+    {
+      "id": "T-36-AX-12-unknown",
+      "synthetic": true,
+      "baseline_sources": [
+        "OPERATIONS-AND-STATES.md §3/4",
+        "COWORK-HANDOFF.md §4 T-36",
+        "RUNTIME-CONTRACTS.md §1/2/3",
+        "ARCHITECTURE.md §3/4"
+      ],
+      "op_ids": [
+        "OP-19"
+      ],
+      "test_ids": [
+        "T-36"
+      ],
+      "check_ids": [
+        "AX-12"
+      ],
+      "alert_ids": [],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "acceptance_check",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "profile.required",
+            "value": true
+          },
+          {
+            "field": "profile.frozen_expected_ref",
+            "value": "ref:synthetic-ax-12"
+          },
+          {
+            "field": "check.result",
+            "value": "unknown"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "blocked",
+        "job_state": null,
+        "reason_code": "OS_OBSERVATION_UNKNOWN",
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "none",
+        "original_result_preserved": true,
+        "note": "Required AX-12 cannot pass readiness with unknown."
+      }
+    },
+    {
+      "id": "T-36-AX-12-stale",
+      "synthetic": true,
+      "baseline_sources": [
+        "OPERATIONS-AND-STATES.md §3/4",
+        "COWORK-HANDOFF.md §4 T-36",
+        "RUNTIME-CONTRACTS.md §1/2/3",
+        "ARCHITECTURE.md §3/4"
+      ],
+      "op_ids": [
+        "OP-19"
+      ],
+      "test_ids": [
+        "T-36"
+      ],
+      "check_ids": [
+        "AX-12"
+      ],
+      "alert_ids": [],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "acceptance_check",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "profile.required",
+            "value": true
+          },
+          {
+            "field": "profile.frozen_expected_ref",
+            "value": "ref:synthetic-ax-12"
+          },
+          {
+            "field": "check.result",
+            "value": "stale"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "blocked",
+        "job_state": null,
+        "reason_code": null,
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "none",
+        "original_result_preserved": true,
+        "note": "Required AX-12 cannot pass readiness with stale."
+      }
+    },
+    {
+      "id": "T-36-AX-12-not_applicable",
+      "synthetic": true,
+      "baseline_sources": [
+        "OPERATIONS-AND-STATES.md §3/4",
+        "COWORK-HANDOFF.md §4 T-36",
+        "RUNTIME-CONTRACTS.md §1/2/3",
+        "ARCHITECTURE.md §3/4"
+      ],
+      "op_ids": [
+        "OP-19"
+      ],
+      "test_ids": [
+        "T-36"
+      ],
+      "check_ids": [
+        "AX-12"
+      ],
+      "alert_ids": [],
+      "timer_keys": [],
+      "input_snapshot": {
+        "request": {
+          "node_id": "10000000-0000-4000-8000-000000000001",
+          "operation_id": "acceptance_check",
+          "template_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "snapshot_refs": [
+            {
+              "ref": "ref:synthetic-version",
+              "version": 1,
+              "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "timeout_profile_ref": {
+            "ref": "ref:synthetic-version",
+            "version": 1,
+            "digest": "sha256-v1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "acceptance_profile_ref": null
+        },
+        "job": null,
+        "fence": null,
+        "intent": null,
+        "facts": [
+          {
+            "field": "profile.required",
+            "value": true
+          },
+          {
+            "field": "profile.frozen_expected_ref",
+            "value": "ref:synthetic-ax-12"
+          },
+          {
+            "field": "check.result",
+            "value": "not_applicable"
+          }
+        ]
+      },
+      "schema_refs": [
+        "#/components/schemas/PlanCreationRequest",
+        "#/components/schemas/ExpectedOutcome"
+      ],
+      "record_refs": [
+        "plan-frozen-native-erase.json#",
+        "fence-active.json#"
+      ],
+      "expected": {
+        "execution_status": "not_executed",
+        "disposition": "reject",
+        "job_state": null,
+        "reason_code": "SCHEMA_INVALID",
+        "expected_dispatch_min": 0,
+        "expected_dispatch_max": 0,
+        "expected_additional_dispatch": 0,
+        "fence": "none",
+        "original_result_preserved": true,
+        "note": "Baseline unconditional required check cannot be N/A; corresponding negative AcceptanceCheck payload is schema-invalid."
+      }
+    }
+  ]
+}
