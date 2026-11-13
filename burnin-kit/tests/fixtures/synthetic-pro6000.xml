@@ -1,0 +1,19 @@
+<?xml version="1.0"?>
+<nvidia_smi_log>
+  <driver_version>580.105.08</driver_version><cuda_version>13.0</cuda_version>
+  <gpu id="00000000:A8:00.0">
+    <product_name>NVIDIA RTX PRO 6000 Blackwell Server Edition</product_name><serial>SYN-PRO-0001</serial>
+    <uuid>GPU-SYNTHETIC-PRO</uuid><minor_number>0</minor_number><vbios_version>SYN-PRO-BIOS</vbios_version>
+    <ecc_mode><current_ecc>Enabled</current_ecc></ecc_mode>
+    <mig_mode><current_mig>Disabled</current_mig></mig_mode>
+    <ecc_errors><volatile><double_bit><total>0</total></double_bit></volatile>
+      <aggregate><double_bit><total>2</total></double_bit></aggregate></ecc_errors>
+    <gpu_remapped_rows><remapping_failure_occurred>No</remapping_failure_occurred></gpu_remapped_rows>
+    <pci><pci_bus_id>00000000:A8:00.0</pci_bus_id><pci_gpu_link_info>
+      <pcie_gen><current_link_gen>5</current_link_gen><max_link_gen>5</max_link_gen></pcie_gen>
+      <link_widths><current_link_width>16x</current_link_width><max_link_width>16x</max_link_width></link_widths>
+    </pci_gpu_link_info></pci>
+    <temperature><gpu_temp>36 C</gpu_temp></temperature>
+    <power_readings><power_limit>600.00 W</power_limit></power_readings>
+  </gpu>
+</nvidia_smi_log>

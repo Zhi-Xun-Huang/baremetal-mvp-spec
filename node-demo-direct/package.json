@@ -1,0 +1,36 @@
+{
+  "name": "aidc-single-node-demo-direct",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24.19.0 <25"
+  },
+  "scripts": {
+    "dev": "node scripts/start.mjs",
+    "dev:hardware": "node scripts/start.mjs --enable-hardware",
+    "dev:lan": "node scripts/start.mjs --lan",
+    "dev:lan:hardware": "node scripts/start.mjs --lan --enable-hardware",
+    "api": "node server/server.mjs",
+    "ui": "vite --host 127.0.0.1 --port 5373 --strictPort",
+    "typecheck": "vue-tsc --noEmit",
+    "build": "pnpm typecheck && vite build",
+    "test": "node --test tests/*.test.mjs",
+    "test:e2e": "playwright test"
+  },
+  "dependencies": {
+    "@novnc/novnc": "1.7.0",
+    "element-plus": "2.14.7",
+    "vue": "3.5.43",
+    "vue-i18n": "11.4.16",
+    "yaml": "2.8.1"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.64.0",
+    "@types/node": "24.13.2",
+    "@vitejs/plugin-vue": "6.0.10",
+    "typescript": "5.9.3",
+    "vite": "8.3.4",
+    "vue-tsc": "3.3.13"
+  }
+}

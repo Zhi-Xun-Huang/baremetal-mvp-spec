@@ -1,0 +1,33 @@
+# W-14 C5: Docker / Podman Compose configuration for AIDC Direct API (3b)
+# Secrets and state are mounted at runtime; never bake credentials into the image.
+
+services:
+  aidc-platform:
+    build:
+      context: ..
+      dockerfile: deploy/Containerfile
+    image: aidc-baremetal-platform:w14-3b
+    restart: unless-stopped
+    user: "10001:10001"
+    environment:
+      AIDC_BRIDGE_MODE: "local"
+      AIDC_PORT: "5380"
+      AIDC_LISTEN_HOST: "0.0.0.0"
+      AIDC_STATE_DIR: "/app/.state"
+      AIDC_JOBENGINE_DB: "/app/.state/jobengine.sqlite"
+      AIDC_RUNS_DIR: "/app/.state/runs"
+      AIDC_OS_CREDENTIALS_CONFIG: "/etc/aidc-demo/credentials/openstack.json"
+      AIDC_TRUSTED_PROXIES: "${AIDC_TRUSTED_PROXIES:-127.0.0.1}"
+      AIDC_ALLOWED_HOSTS: "${AIDC_ALLOWED_HOSTS:-localhost:5380,127.0.0.1:5380}"
+    ports:
+      - "127.0.0.1:5380:5380"
+    volumes:
+      - aidc_state:/app/.state:rw
+      # Mount host credential directory read-only; files inside must be chmod 0600 owned by uid 10001
+      - ${AIDC_CREDENTIALS_HOST_DIR:-./secrets}:/etc/aidc-demo/credentials:ro
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+
+volumes:
+  aidc_state:

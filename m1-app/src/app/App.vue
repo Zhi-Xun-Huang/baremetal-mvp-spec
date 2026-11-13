@@ -6,7 +6,7 @@ import { scenarios } from '../domain/models'
 import { scenario, dataset } from './context'
 const route = useRoute()
 const router = useRouter()
-const offlineMode = computed(() => route.path === '/offline')
+const offlineMode = computed(() => ['/offline', '/lifecycles', '/deployments', '/recipes', '/batches', '/evidence'].includes(route.path))
 watch(() => route.query.dataset, value => { dataset.value = value === 'snapshot' ? 'snapshot' : 'synthetic' }, { immediate: true })
 function switchDataset(value: string) {
   dataset.value = value === 'snapshot' ? 'snapshot' : 'synthetic'
@@ -16,35 +16,51 @@ function switchDataset(value: string) {
 </script>
 <template>
   <el-config-provider :locale="zhTw">
-    <div class="shell">
+    <div class="shell" :class="{ 'deployment-shell': ['/lifecycles', '/deployments', '/recipes', '/batches', '/evidence'].includes(route.path) }">
       <aside class="rail">
         <div class="brand"><span class="brand-symbol">A</span><div>AIDC<span class="brand-sub">裸機工作台</span></div></div>
-        <div class="rail-label">{{ offlineMode ? 'OFFLINE SIMULATOR' : 'READ-ONLY WORKSPACE' }}</div>
+        <div class="rail-label">AIDC PLATFORM</div>
         <nav aria-label="主要導覽">
+          <router-link to="/lifecycles">↻　生命週期</router-link>
+          <router-link to="/deployments">◈　部署中心</router-link>
+          <router-link to="/evidence">✓　交付驗收與證據</router-link>
+          <router-link to="/batches">▤　批次部署</router-link>
+          <router-link to="/recipes">◇　部署配方</router-link>
           <router-link :to="{ path: '/machines', query: dataset === 'snapshot' ? { dataset: 'snapshot' } : {} }">▦　機器資產</router-link>
           <router-link :to="{ path: '/catalog', query: dataset === 'snapshot' ? { dataset: 'snapshot' } : {} }">◫　映像與範本</router-link>
-          <router-link to="/offline">▷　離線流程工作台</router-link>
+          <router-link to="/offline">▷　流程工作台</router-link>
         </nav>
-        <div class="rail-foot"><span class="dot"></span> 本地限定<br><small>{{ offlineMode ? '本地模擬 / SQLite' : '唯讀展示 / ' + dataset }}<br>不接入任何實機</small></div>
+        <div class="rail-foot"><span class="dot"></span> 裸機管理平台<br><small>資產 · 流程 · 稽核</small></div>
       </aside>
       <div class="workspace">
-        <header class="topbar"><span>平台 / {{ offlineMode ? '離線 simulator' : 'M1 mock UI' }}</span><span class="environment">LOCAL · {{ offlineMode ? 'OFFLINE SIMULATOR' : dataset === 'snapshot' ? 'HISTORICAL SNAPSHOT' : 'SYNTHETIC' }}</span></header>
-        <div class="mock-banner" role="status">{{ offlineMode ? '離線模擬 · 只改本地 SQLite；無實機 adapter、憑證或真正 SSO；合成結果不是硬體資格／正式 M1–M3 驗收' : dataset === 'snapshot' ? '本地匯入快照 · aidchulk03：2026-09-30 OS／2026-10-07 BMC；映像：2026-10-07；不是今天的狀態、未接入後端；不授權操作' : 'Mock／合成資料 · 僅展示讀取，未接入後端；不是正式 M1 驗收' }}</div>
+        <header class="topbar"><span>平台 / {{ route.path === '/lifecycles' ? '機器生命週期' : route.path === '/evidence' ? '交付驗收與證據' : route.path === '/batches' ? '批次部署' : route.path === '/recipes' ? '部署配方' : route.path === '/deployments' ? '部署中心' : offlineMode ? '流程工作台' : '資產管理' }}</span><span class="environment">AIDC</span></header>
         <div v-if="!offlineMode" class="scenario-bar">
           <label>資料集
             <select :value="dataset" data-testid="dataset-select" aria-label="資料集" @change="switchDataset(($event.target as HTMLSelectElement).value)">
-              <option value="synthetic">合成資料</option>
-              <option value="snapshot">本地匯入快照（aidchulk03／映像）</option>
+              <option value="synthetic">資產目錄</option>
+              <option value="snapshot">匯入紀錄（aidchulk03／映像）</option>
             </select>
           </label>
-          <div><strong>展示情境</strong><small>不是使用者／權限登入，也不觸發任何操作</small></div>
-          <el-select v-model="scenario" :disabled="dataset === 'snapshot'" aria-label="展示情境" data-testid="scenario-select" style="width: 210px">
+          <div><strong>檢視情境</strong></div>
+          <el-select v-model="scenario" :disabled="dataset === 'snapshot'" aria-label="檢視情境" data-testid="scenario-select" style="width: 210px">
             <el-option v-for="item in scenarios" :key="item" :value="item" :label="item" />
           </el-select>
         </div>
         <main><router-view :key="route.fullPath + scenario + dataset" /></main>
-        <footer>{{ offlineMode ? '模擬目標與歷史快照分離；每階段獨立 plan／approval／job；未知不重送，沒有解除未知 fence 的按鈕' : dataset === 'snapshot' ? '歷史快照／欄位最小化擷取；未知欄位不補造；真實資料已包含在本地 bundle，不得沿用合成資料外送授權' : '合成參考時鐘：2026-10-13 10:00 Asia/Taipei · 四畫面唯讀 mock，不是正式 M1' }}</footer>
+        <footer>AIDC · 裸機管理平台</footer>
       </div>
     </div>
   </el-config-provider>
 </template>
+<style scoped>
+@media (max-width: 640px) {
+  .deployment-shell { flex-direction: column; }
+  .deployment-shell .rail { width: 100%; padding: 12px 16px; }
+  .deployment-shell .brand { font-size: 20px; }
+  .deployment-shell .rail-label, .deployment-shell .rail-foot { display: none; }
+  .deployment-shell nav { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; margin-top: 12px; }
+  .deployment-shell nav a { padding: 10px 8px; margin: 0; }
+  .deployment-shell main { padding: 16px; }
+  .deployment-shell .topbar { height: 48px; padding: 0 16px; }
+}
+</style>

@@ -1,0 +1,71 @@
+import type { ActionId, ActionPlan, Acceptance, AssetMetadata, BatchCloseRequest, BatchConfirmRequest, BatchConfirmResponse, BatchDeployBatch, BatchErasePlanRequest, BatchErasePlanResponse, BatchErasePreflightRequest, BatchErasePreflightResponse, BatchInspectPlanRequest, BatchInspectPlanResponse, BatchInspectPreflightRequest, BatchInspectPreflightResponse, BatchIpPlanRequest, BatchIpPlanResponse, BatchIpPreflightRequest, BatchIpPreflightResponse, BatchListResponse, BatchPlanRequest, BatchPlanResponse, BatchPreflightRequest, BatchPreflightResponse, BatchPreparePlanRequest, BatchPreparePlanResponse, BatchPreparePreflightRequest, BatchPreparePreflightResponse, BatchReadyPlanRequest, BatchReadyPlanResponse, BatchReadyPreflightRequest, BatchReadyPreflightResponse, ConfigDriveDocument, DemoState, PowerTarget, StorageMode, StorageTarget } from '../contracts/demo-api'
+let csrf = ''
+let selectedNode = ''
+let selectionRevision = 0
+export function operationId() {
+  const bytes=crypto.getRandomValues(new Uint8Array(16))
+  bytes[6]=(bytes[6]!&15)|64;bytes[8]=(bytes[8]!&63)|128
+  const hex=Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('')
+  return `${hex.slice(0,8)}-${hex.slice(8,12)}-${hex.slice(12,16)}-${hex.slice(16,20)}-${hex.slice(20)}`
+}
+// CSRF + selected-node headers for callers that need the raw Response (e.g. KVM status codes).
+export function demoHeaders(): Record<string,string> { return { 'Content-Type': 'application/json', 'X-Demo-CSRF': csrf,...(selectedNode?{'X-Demo-Node':selectedNode}:{}) } }
+async function request<T>(path: string, method = 'GET', body?: unknown, ignoreNodeSwitch = false): Promise<T> {
+  const nodeAtRequest=selectedNode
+  const revisionAtRequest=selectionRevision
+  const response = await fetch('/demo-api' + path, {
+    method, headers: demoHeaders(),
+    body: body === undefined ? undefined : JSON.stringify(body),
+  })
+  const value = await response.json()
+  if(!ignoreNodeSwitch && (nodeAtRequest!==selectedNode || revisionAtRequest!==selectionRevision))throw new Error('已切換機器，忽略前一台的回應；沒有自動重送')
+  // Batch endpoints answer 4xx with fixed text. Anything else is unexpected, so never display it verbatim.
+  if (ignoreNodeSwitch && response.status >= 500) throw new Error('批次服務發生錯誤；請查看目前狀態，不要重複送出。')
+  if (!response.ok) throw new Error(value.error ?? '操作失敗；請查看目前狀態，不要重複送出。')
+  return value as T
+}
+export const demoRequest=request
+export const demoApi = {
+  async bootstrap() { selectedNode='';++selectionRevision;const value = await request<{ csrf: string; state: DemoState }>('/bootstrap'); csrf = value.csrf;selectedNode=value.state.machine.id; return value.state },
+  async selectNode(id:string) {
+    const old=selectedNode, revision=++selectionRevision
+    selectedNode=id
+    try{return await request<DemoState>('/state')}
+    catch(error){if(selectionRevision===revision){selectedNode=old;++selectionRevision}throw error}
+  },
+  state: () => request<DemoState>('/state'),
+  refresh: () => request<DemoState>('/refresh', 'POST', {}),
+  images: () => request<DemoState>('/images', 'POST', {}),
+  prepare: (action: ActionId, imageId?: string, storageMode?: StorageMode,storageTarget?:StorageTarget) => request<ActionPlan>('/plans', 'POST', { action, ...(imageId ? { imageId } : {}), ...(storageMode ? { storageMode } : {}),...(storageTarget?{storageTarget}:{}) }),
+  // forceOffFallback: operator opt-in to a hard power off when the OS ignores the ACPI request.
+  execute: (plan: ActionPlan, confirmation: string, exclusiveWindow: boolean, overwriteDisks: boolean, forceOffFallback = false) =>
+    request<{ jobId: string }>('/execute', 'POST', { planId: plan.id, confirmation, exclusiveWindow, overwriteDisks, idempotencyKey: operationId(), ...(forceOffFallback ? { forceOffFallback: true } : {}) }),
+  saveAsset: (metadata: AssetMetadata) => request<DemoState>('/asset', 'POST', metadata),
+  accept: (value: Acceptance) => request<DemoState>('/acceptance', 'POST', value),
+  startCycle: (expectedCycleNumber:number) => request<DemoState>('/cycles','POST',{expectedCycleNumber,confirmed:true}),
+  readConfigDrive:(versionId?:string)=>request<ConfigDriveDocument>('/configdrive/read','POST',versionId?{versionId}:{}),
+  saveConfigDrive:(text:string,expectedVersionId:string,label?:string)=>request<DemoState>('/configdrive/save','POST',{text,expectedVersionId,...(label?{label}:{})}),
+  activateConfigDrive:(versionId:string,expectedVersionId:string)=>request<DemoState>('/configdrive/activate','POST',{versionId,expectedVersionId}),
+  renameConfigDrive:(versionId:string,label:string)=>request<DemoState>('/configdrive/rename','POST',{versionId,label}),
+  deleteConfigDrive:(versionId:string,expectedVersionId:string)=>request<DemoState>('/configdrive/delete','POST',{versionId,expectedVersionId}),
+  // One confirmed power job; a lost reply is never resent (state polling shows the outcome).
+  power:(target:PowerTarget,expectedPowerState:string|null)=>request<{jobId:string}>('/power','POST',{target,expectedPowerState,confirmed:true,idempotencyKey:operationId()}),
+  batchList:()=>request<BatchListResponse>('/batch-deploy/batches','GET',undefined,true),
+  batchGet:(id:string)=>request<BatchDeployBatch>('/batch-deploy/batches/'+encodeURIComponent(id),'GET',undefined,true),
+  batchPreflight:(input:BatchPreflightRequest)=>request<BatchPreflightResponse>('/batch-deploy/preflight','POST',input,true),
+  batchPlan:(input:BatchPlanRequest)=>request<BatchPlanResponse>('/batch-deploy/plans','POST',input,true),
+  batchInspectPreflight:(input:BatchInspectPreflightRequest)=>request<BatchInspectPreflightResponse>('/batch/inspect/preflight','POST',input,true),
+  batchInspectPlan:(input:BatchInspectPlanRequest)=>request<BatchInspectPlanResponse>('/batch/inspect/plans','POST',input,true),
+  batchErasePreflight:(input:BatchErasePreflightRequest)=>request<BatchErasePreflightResponse>('/batch/erase/preflight','POST',input,true),
+  batchErasePlan:(input:BatchErasePlanRequest)=>request<BatchErasePlanResponse>('/batch/erase/plans','POST',input,true),
+  batchIpPreflight:(input:BatchIpPreflightRequest)=>request<BatchIpPreflightResponse>('/batch/ip/preflight','POST',input,true),
+  batchIpPlan:(input:BatchIpPlanRequest)=>request<BatchIpPlanResponse>('/batch/ip/plans','POST',input,true),
+  batchReadyPreflight:(input:BatchReadyPreflightRequest)=>request<BatchReadyPreflightResponse>('/batch/ready/preflight','POST',input,true),
+  batchReadyPlan:(input:BatchReadyPlanRequest)=>request<BatchReadyPlanResponse>('/batch/ready/plans','POST',input,true),
+  batchPreparePreflight:(input:BatchPreparePreflightRequest)=>request<BatchPreparePreflightResponse>('/batch/prepare/preflight','POST',input,true),
+  batchPreparePlan:(input:BatchPreparePlanRequest)=>request<BatchPreparePlanResponse>('/batch/prepare/plans','POST',input,true),
+  batchConfirm:(input:BatchConfirmRequest)=>request<BatchConfirmResponse>('/batch-deploy/execute','POST',input,true),
+  batchCancel:(id:string)=>request<BatchDeployBatch>('/batch-deploy/batches/'+encodeURIComponent(id)+'/cancel','POST',{},true),
+  batchReconcile:(id:string)=>request<BatchDeployBatch>('/batch-deploy/batches/'+encodeURIComponent(id)+'/reconcile','POST',{},true),
+  batchClose:(id:string,input:BatchCloseRequest)=>request<BatchDeployBatch>('/batch-deploy/batches/'+encodeURIComponent(id)+'/close','POST',input,true),
+}

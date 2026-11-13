@@ -1,0 +1,16 @@
+<?xml version="1.0"?>
+<nvidia_smi_log>
+  <driver_version>580.105.08</driver_version><cuda_version>13.0</cuda_version>
+  <gpu id="00000000:1B:00.0">
+    <product_name>NVIDIA GeForce RTX 5090</product_name><serial>N/A</serial>
+    <uuid>GPU-SYNTHETIC-5090</uuid><minor_number>0</minor_number><vbios_version>SYN-5090-BIOS</vbios_version>
+    <ecc_mode><current_ecc>N/A</current_ecc></ecc_mode>
+    <mig_mode><current_mig>N/A</current_mig></mig_mode>
+    <pci><pci_bus_id>00000000:1B:00.0</pci_bus_id><pci_gpu_link_info>
+      <pcie_gen><current_link_gen>5</current_link_gen><max_link_gen>5</max_link_gen></pcie_gen>
+      <link_widths><current_link_width>16x</current_link_width><max_link_width>16x</max_link_width></link_widths>
+    </pci_gpu_link_info></pci>
+    <temperature><gpu_temp>35 C</gpu_temp></temperature>
+    <gpu_power_readings><power_limit>575.00 W</power_limit></gpu_power_readings>
+  </gpu>
+</nvidia_smi_log>

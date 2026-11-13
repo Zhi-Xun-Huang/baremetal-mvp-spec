@@ -1,0 +1,10 @@
+{
+  "name": "synthetic-burnin-live",
+  "version": "example-only",
+  "kernelImageId": "11111111-1111-4111-8111-111111111111",
+  "kernelSha512": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "initrdImageId": "22222222-2222-4222-8222-222222222222",
+  "initrdSha512": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "squashfsPath": "/opt/example-only/burnin.squashfs",
+  "squashfsSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+}

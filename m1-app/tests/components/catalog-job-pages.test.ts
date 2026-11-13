@@ -77,7 +77,7 @@ describe('S-03 catalog page', () => {
   it('shows image and template tabs with identity fields and separated purposes', async () => {
     const wrapper = await mountPage('catalog')
     expect(wrapper.find('[data-testid="catalog"]').exists()).toBe(true)
-    expect(wrapper.text()).toContain('未驗證（非 qualified）')
+    expect(wrapper.text()).toContain('資格：未驗證')
     const imageList = wrapper.find('[data-testid="catalog-image-list"]')
     expect(imageList.findAll('li')).toHaveLength(4)
     expect(imageList.text()).toContain('IPA kernel（部署代理核心）')
@@ -88,8 +88,7 @@ describe('S-03 catalog page', () => {
     await wrapper.find('[data-testid="catalog-tab-template"]').trigger('click')
     const templateList = wrapper.find('[data-testid="catalog-template-list"]')
     expect(templateList.findAll('li')).toHaveLength(2)
-    expect(templateList.text()).toContain('profile_publication=null')
-    expect(templateList.text()).toContain('狀態未知／未決')
+    expect(templateList.text()).toContain('發布狀態：未知／未決')
   })
 
   it('opens a summary drawer, shows no mutation entries, and closes', async () => {
@@ -128,7 +127,7 @@ describe('S-03 catalog page', () => {
       await router.push('/catalog')
       await router.isReady()
       const wrapper = mount(CatalogPage, { global: { plugins: [router], components: stubComponents } })
-      expect(wrapper.text()).toContain('載入合成目錄資料中…')
+      expect(wrapper.text()).toContain('載入目錄資料中…')
       await vi.advanceTimersByTimeAsync(1600)
       vi.useRealTimers()
       await flushPromises()
@@ -157,7 +156,7 @@ describe('S-03 catalog page', () => {
     scenario.value = 'renamed-image'
     const wrapper = await mountPage('catalog')
     const list = wrapper.find('[data-testid="catalog-image-list"]')
-    expect(list.text()).toContain('（展示改名）')
+    expect(list.text()).toContain('（已改名）')
     expect(list.text()).toContain('syn-glance-os-1')
     expect(list.text()).toContain('syn-digest-os-1')
   })

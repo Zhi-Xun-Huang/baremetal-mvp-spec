@@ -9,7 +9,7 @@ function freeze<T>(value: T): DeepReadonly<T> {
 }
 function ok<T>(data: T): Result<T> { return { ok: true, data: freeze(structuredClone(data)) } }
 function fail(kind: 'not-found' | 'denied' | 'scope-unknown' | 'read-error' | 'invalid-cursor'): Extract<Result<never>, { ok: false }> {
-  return { ok: false, kind, message: kind === 'not-found' ? '沒有可顯示的資料。' : kind === 'invalid-cursor' ? '合成 cursor 不適用／有缺口；請從清單起點讀取。' : kind === 'read-error' ? '合成資料讀取失敗。' : '無法確認讀取範圍；不提供明細。（模擬，非正式 RBAC）' }
+  return { ok: false, kind, message: kind === 'not-found' ? '沒有可顯示的資料。' : kind === 'invalid-cursor' ? '分頁 cursor 不適用／有缺口；請從清單起點讀取。' : kind === 'read-error' ? '資料讀取失敗。' : '無法確認讀取範圍；不提供明細。' }
 }
 export function createProvider(scenario: Scenario = 'normal', delayMs = scenario === 'loading' ? 1500 : 0, dataset: Dataset = 'synthetic'): ReadonlyProvider {
   const { assets, nodes, inventories, images, templates, jobs, events } = dataset === 'snapshot' ? snapshot : synthetic
@@ -54,9 +54,9 @@ export function createProvider(scenario: Scenario = 'normal', delayMs = scenario
       const projectFields = (fields: typeof node.hardware_fields) => fields.map(field => ({ ...field, observation: projectObservation(field.observation) }))
       return ok({ ...node, states: projectStates(node.states), power_sources, hardware_fields: projectFields(node.hardware_fields), network_fields: projectFields(node.network_fields) })
     }),
-    getEligibility: (nodeId: string) => read(() => nodes.some(n => n.node_id === nodeId) ? ok({ node_id: nodeId, operations: [{ operation_id: 'power_on', allowed: false, reason: 'CAPABILITY_UNVERIFIED／shared-domain unverified' }, { operation_id: 'inventory_inspect', allowed: dataset === 'synthetic', reason: dataset === 'snapshot' ? '歷史快照不授權實機盤點' : '合成 eligibility 提示；Mock 仍禁止執行' }], ui_execution_enabled: false as const }) : fail('not-found')),
+    getEligibility: (nodeId: string) => read(() => nodes.some(n => n.node_id === nodeId) ? ok({ node_id: nodeId, operations: [{ operation_id: 'power_on', allowed: false, reason: 'CAPABILITY_UNVERIFIED／shared-domain unverified' }, { operation_id: 'inventory_inspect', allowed: dataset === 'synthetic', reason: dataset === 'snapshot' ? '此資料集為唯讀' : '請至流程工作台建立操作計畫' }], ui_execution_enabled: false as const }) : fail('not-found')),
     getInventory: (nodeId: string) => read(() => { const item = inventories.find(i => i.node_id === nodeId); return item ? ok({ ...item, fields: item.fields.map(field => ({ ...field, observation: projectObservation(field.observation) })) }) : fail('not-found') }),
-    listImages: (query: ListQuery = {}) => read(() => page(images.map(i => scenario === 'renamed-image' ? { ...i, name: i.name + '（展示改名）' } : i), query, 'images')),
+    listImages: (query: ListQuery = {}) => read(() => page(images.map(i => scenario === 'renamed-image' ? { ...i, name: i.name + '（已改名）' } : i), query, 'images')),
     listTemplateVersions: (query: ListQuery = {}) => read(() => page(templates, query, 'templates')),
     getJob: (jobId: string) => read(() => { const job = jobs.find(j => j.job_id === jobId); return job ? ok({ ...job, job_state: scenario === 'awaiting-operator' && job.job_state === 'reconciling' ? 'awaiting_operator' as const : job.job_state }) : fail('not-found') }),
     getJobEvents: (jobId: string, cursor: number | null = null) => read(() => {

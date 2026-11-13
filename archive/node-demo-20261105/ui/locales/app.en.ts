@@ -1,0 +1,247 @@
+// App.vue strings: key = original Traditional Chinese UI text, value = English.
+// {name} placeholders must match the named params passed to tr().
+const messages: Record<string, string> = {
+  // header / language / refresh
+  'AIDC 裸機管理平台': 'AIDC Bare-Metal Management Platform',
+  '資料更新時間：{time} · 每 30 秒自動更新': 'Data updated: {time} · auto-refresh every 30 s',
+  '介面語言': 'Interface language',
+  '切換深色／淺色主題': 'Switch dark/light theme',
+  '深色': 'Dark',
+  '淺色': 'Light',
+  '狀態每 30 秒自動更新；也可手動重新查詢': 'Status refreshes automatically every 30 s; you can also re-query manually',
+  '重新查詢最新狀態': 'Re-query latest status',
+  '無法取得平台資料': 'Unable to load platform data',
+  '重新嘗試載入': 'Retry loading',
+  '正在載入平台資料…': 'Loading platform data…',
+
+  // tabs
+  '生命週期流程': 'Lifecycle flow',
+  'KVM 主控台': 'KVM console',
+  '機器入庫資訊': 'Machine enrollment info',
+
+  // fleet / machine actions
+  '操作機器': 'Operated machine',
+  '編輯入庫設定': 'Edit enrollment settings',
+  '查詢入庫設定更新': 'Check enrollment settings update',
+  '刪除機器': 'Delete machine',
+  '查詢機器刪除結果': 'Check machine deletion result',
+  '新增機器入庫': 'Enroll new machine',
+  '有入庫設定更新待確認，請切換至機器 {node} 查詢原工作。': 'An enrollment settings update is pending confirmation; switch to machine {node} to check the original job.',
+  '查詢 {name} 入庫結果': 'Check enrollment result for {name}',
+  '新增機器會傳送 BMC 帳密，請在 Demo 主機使用 localhost 操作入庫。': 'Enrolling a machine sends BMC credentials; enroll from the Demo host via localhost.',
+  '結果待核對': 'result pending verification',
+  '進行中': 'in progress',
+  '；目前機器可獨立操作。': '; the current machine can be operated independently.',
+  '查看 {name} 工作': 'View {name} job',
+  '準備機器': 'Prepare machine',
+  '硬體盤點': 'Hardware inventory',
+  '磁碟擦除與儲存配置': 'Disk erase and storage configuration',
+  '網路與部署準備': 'Network and deployment preparation',
+  '部署作業系統': 'Deploy operating system',
+  '退役回收': 'Retire and recycle',
+  '入庫建檔': 'Enrollment record',
+
+  // machine card
+  '序號': 'Serial',
+  '連線正常': 'Connected',
+  '無連線': 'Disconnected',
+  '未檢查': 'Not checked',
+  '待更新': 'Needs update',
+  '操作服務未啟用': 'Operation service disabled',
+  '上次操作未完成': 'Last operation incomplete',
+  '已入庫': 'Enrolled',
+  '未入庫': 'Not enrolled',
+  '部署後採重啟': 'Reboot after deploy',
+  '佈建狀態：': 'Provision state: ',
+  '電源：': 'Power: ',
+  '工作執行中（自動輪詢）': 'Job running (auto-polling)',
+  '（{count} 執行緒）': ' ({count} threads)',
+  '記憶體': 'Memory',
+  '未提供盤點': 'No inventory provided',
+  '待盤點': 'Pending inventory',
+  '無': 'None',
+  'BMC 管理 IP': 'BMC management IP',
+  '部署 IP': 'Deployment IP',
+  '未取得': 'Not available',
+  '節點 ID：': 'Node ID: ',
+  '最後錯誤：': 'Last error: ',
+  '待盤點／核定，不沿用舊機配置': 'Pending inventory/approval; previous machine configuration is not reused',
+  '未建立（單碟部署；擦除時可選 OS RAID1）': 'Not created (single-disk deploy; OS RAID1 can be chosen at erase)',
+  '未啟用（{reason}）': 'Disabled ({reason})',
+
+  // alerts
+  '操作未完成': 'Operation not completed',
+  '操作節點（{name}）：上次操作未完成': 'Operated node ({name}): last operation incomplete',
+  '（工作 {id}：{title}）': ' (job {id}: {title})',
+  '上次操作{jobNote}的結果為失敗或未知，系統不會自動重送。原紀錄與已發生的部分效果會保留；若伺服器允許，可在下方生命週期流程中該步驟按「重新嘗試」重新準備，產生新計畫並再次完成確認後才會執行。':
+    'The last operation{jobNote} failed or has an unknown result; the system will not resend it automatically. The original record and any partial effects are kept. If the server allows, press "Retry" on that step in the lifecycle flow below to prepare again; it runs only after a new plan is created and confirmed again.',
+
+  // registration recovery
+  '{step}未完成：修正設定後可重新核對，建立新的重試工作。': '{step} not completed: after fixing the settings you can re-verify and create a new retry job.',
+  '若已在 CLI 修正，請先開啟「編輯／同步 Ironic 設定」並儲存。原工作不會被清除，也不會自動重送。':
+    'If you already fixed it in the CLI, open "Edit / sync Ironic settings" and save first. The original job is neither cleared nor resent automatically.',
+  'CLI_FAILED_OR_UNCERTAIN_NO_RETRY 是舊版通用錯誤碼，不是永久禁止重試；需先核對目前狀態。':
+    'CLI_FAILED_OR_UNCERTAIN_NO_RETRY is a legacy generic error code, not a permanent retry ban; verify the current state first.',
+  '編輯／同步 Ironic 設定': 'Edit / sync Ironic settings',
+  '重新核對並準備重試': 'Re-verify and prepare retry',
+  '目前核對結果：': 'Current verification result: ',
+  '尚無最新閒置狀態，請先核對 Ironic 與 Redfish 設定。': 'No up-to-date idle state yet; check the Ironic and Redfish settings first.',
+  '入庫設定已更新；若有未完成的步驟，請重新準備。': 'Enrollment settings updated; prepare again for any unfinished step.',
+  '請重新讀取更新狀態': 'Please reload the update status',
+  '無法切換節點': 'Unable to switch node',
+  '新機已登記，請另行確認「準備機器」與「開始盤點」。': 'New machine registered; confirm "Prepare machine" and "Start inventory" separately.',
+  '已確認機器刪除。': 'Machine deletion confirmed.',
+  '結果尚未確認；沒有重新刪除': 'Result not yet confirmed; deletion was not resent',
+  '刪除 {name} 的 Ironic 節點及網卡登錄，並移除機器卡片；不擦除實機，歷史工作保留。UUID：{uuid}。':
+    'Delete the Ironic node and NIC records of {name} and remove the machine card; the physical machine is not erased and job history is kept. UUID: {uuid}.',
+  '取消': 'Cancel',
+  '機器已刪除，歷史工作保留。': 'Machine deleted; job history kept.',
+  '前置核對停止；沒有送出刪除命令，可重新準備。': 'Pre-check stopped; no delete command was sent. You can prepare again.',
+  '結果待確認，請查詢原移除工作': 'Result pending; check the original removal job',
+  '入庫結果待確認，不會自動重送': 'Enrollment result pending; it will not be resent automatically',
+  '無法確認入庫結果': 'Unable to confirm the enrollment result',
+
+  // storage approval
+  '核定此機器的磁碟': "Approve this machine's disks",
+  '擦除、RAID 與部署只會使用這台機器本次盤點回報的完整磁碟集合；核定後才開放第 4 步。擦除永遠涵蓋全部已核定磁碟，RAID／部署目標在各步驟另行選擇。':
+    'Erase, RAID and deploy only use the complete disk set reported by this inventory of this machine; step 4 opens after approval. Erase always covers all approved disks; RAID/deploy targets are chosen in each step.',
+  '盤點時間：{time}　·　共 {count} 顆磁碟': 'Inventory time: {time} · {count} disks',
+  '型號': 'Model',
+  '介面': 'Interface',
+  '容量': 'Capacity',
+  '角色': 'Role',
+  '目前無法核定磁碟。': 'Disks cannot be approved right now.',
+  '核定磁碟並開放第 4 步': 'Approve disks and open step 4',
+  '已於 {time} 核定 {count} 顆磁碟': 'Approved {count} disks at {time}',
+  '撤銷核定（磁碟更換後重新核定）': 'Revoke approval (re-approve after a disk change)',
+  '核定 {count} 顆磁碟為此機器的完整磁碟集合；不擦除、不開關機。': 'Approve {count} disks as the complete disk set of this machine; no erase and no power change.',
+  '核定磁碟': 'Approve disks',
+  '核定計畫已到期，請重新核定。': 'The approval plan expired; approve again.',
+  '已核定磁碟；第 4 步可設定擦除與 RAID。': 'Disks approved; step 4 can now configure erase and RAID.',
+  '核定結果待確認，請重新查詢最新狀態': 'Approval result pending; re-query the latest status',
+  '撤銷這台機器的磁碟核定後，第 4 步以後會停用，需重新盤點並重新核定。不會擦除或寫入 Ironic。已完成擦除／儲存配置時須先回收入池。':
+    "Revoking this machine's disk approval disables step 4 onward; inventory and approval must be redone. Nothing is erased or written to Ironic. If erase/storage configuration is complete, recycle to the pool first.",
+  '撤銷磁碟核定': 'Revoke disk approval',
+  '撤銷核定': 'Revoke approval',
+  '已撤銷磁碟核定；請重新盤點後再核定。': 'Disk approval revoked; run inventory again before approving.',
+  '撤銷結果待確認，請重新查詢最新狀態': 'Revoke result pending; re-query the latest status',
+  '磁碟盤點已過期，請在第 3 步按「重新盤點」。不需重做擦除或 RAID。': 'The disk inventory has expired; press "Re-inventory" in step 3. Erase or RAID does not need to be redone.',
+
+  // cycles
+  '第 {number} 輪生命週期': 'Lifecycle cycle {number}',
+  '本輪已完成退役回收入池，可以開始下一輪。': 'This cycle has been retired and recycled to the pool; the next cycle can start.',
+  '開始新一輪生命週期': 'Start a new lifecycle cycle',
+  '開始新一輪': 'Start new cycle',
+  '保留本輪工作與驗收紀錄，建立新的生命週期。這個動作不會擦除磁碟、部署或開關機。':
+    "Keep this cycle's job and acceptance records and create a new lifecycle. This does not erase disks, deploy, or change power.",
+  '已開始第 {number} 輪，請從準備機器開始。': 'Cycle {number} started; begin with Prepare machine.',
+  '系統已部署；開始下一輪前，需先完成第 8 步「退役與回收入池」，不能直接清空本輪紀錄。':
+    'The system is deployed; before the next cycle, complete step 8 "Retire and recycle to pool". This cycle\'s records cannot simply be cleared.',
+  '準備下一輪：先退役回收': 'Prepare next cycle: retire and recycle first',
+  '新機尚在入庫／盤點階段；先修正連線設定並重試準備機器，不會以「開始下一輪」跳過失敗工作。':
+    'The new machine is still in enrollment/inventory; fix the connection settings and retry Prepare machine. "Start next cycle" will not skip the failed job.',
+  '已完成的生命週期（{count}）': 'Completed lifecycle cycles ({count})',
+  '第 {number} 輪 · {time} · 回收工作 {job}': 'Cycle {number} · {time} · recycle job {job}',
+  '此機器尚未接入操作服務。': 'This machine is not connected to the operation service.',
+
+  // job history
+  '工作紀錄（{count}）': 'Job history ({count})',
+  '第 {number} 輪': 'Cycle {number}',
+  '重新嘗試來源：': 'Retry of: ',
+  '已另建新嘗試：': 'Superseded by retry: ',
+  '操作紀錄': 'Operation log',
+
+  // KVM tab / assets
+  '這台機器在本輪尚無工作紀錄。': 'This machine has no job in the current cycle.',
+  '預覽中的機器不顯示工作日誌；請先切換到此機器。': 'Job logs are not shown for a previewed machine; switch to this machine first.',
+  '機器資產（{count} 台）': 'Machine assets ({count})',
+  '已調走': 'Reassigned',
+  '操作節點': 'Operated node',
+  '此機器未接入操作服務；資產資訊僅能在已接入的節點上儲存。': 'This machine is not connected to the operation service; asset info can only be saved on a connected node.',
+  '請先更新節點狀態，再儲存資產資訊。': 'Update the node status before saving asset info.',
+  '入庫資訊已儲存': 'Enrollment info saved',
+  'ConfigDrive 新版本已儲存，部署前請重新準備計畫。': 'New ConfigDrive version saved; prepare the plan again before deploying.',
+
+  // confirm dialog
+  '請先更新節點狀態，再送出操作。': 'Update the node status before submitting an operation.',
+  '計畫已到期，請重新準備。': 'The plan expired; prepare again.',
+  '確認執行：{title}': 'Confirm execution: {title}',
+  '（重新嘗試）': ' (retry)',
+  '全機擦除 · 選擇儲存模式': 'Full-machine erase · choose storage mode',
+  '部署作業系統 · 選擇映像': 'Deploy operating system · choose image',
+  '全機擦除，不建立 RAID（單碟部署）': 'Erase all disks, no RAID (single-disk deploy)',
+  '全機擦除後建立 OS RAID1（選兩顆 OS 成員、無 data RAID）': 'Erase all disks, then build OS RAID1 (two OS members, no data RAID)',
+  '目前無法準備擦除計畫。': 'An erase plan cannot be prepared right now.',
+  '請先完成部署準備。': 'Complete deployment preparation first.',
+  '目標節點：': 'Target node: ',
+  '計畫 ID：': 'Plan ID: ',
+  'OS 部署目標（選擇實體磁碟或已建立的 RAID）': 'OS deploy target (physical disk or existing RAID)',
+  '請選擇 OS 部署目標': 'Choose the OS deploy target',
+  '重新盤點（不重擦）': 'Re-inventory (no re-erase)',
+  '部署映像（更換映像會使此計畫失效，需重新產生）': 'Deploy image (changing the image invalidates this plan; regenerate it)',
+  '選擇部署映像': 'Choose deploy image',
+  '選擇核准清單內的作業系統映像': 'Choose an OS image from the approved list',
+  '重新讀取映像目錄': 'Reload image catalog',
+  '映像選用規則': 'Image selection rules',
+  '不含 IPA；核准選用不代表量產認證。目錄更新：{time}。': 'IPA excluded; approval for selection is not production certification. Catalog updated: {time}.',
+  '目前沒有可選映像，請重新讀取映像目錄；不會以舊快照代替認證。': 'No selectable images; reload the image catalog. An old snapshot is never used in place of certification.',
+  '架構來源：': 'Architecture source: ',
+  '未核對': 'Not verified',
+  '；純 OS 不保證包含 GPU／DOCA 驅動。': '; a plain OS image does not guarantee GPU/DOCA drivers.',
+  '儲存模式（依最近一次成功擦除凍結，部署時不可變更）': 'Storage mode (frozen by the last successful erase; cannot change at deploy)',
+  '計畫儲存模式：': 'Plan storage mode: ',
+  '計畫的儲存模式與目前凍結的儲存模式不一致，無法執行；請重新查詢狀態後重新準備。':
+    "The plan's storage mode differs from the currently frozen storage mode and cannot run; re-query the status and prepare again.",
+  'OS RAID1：RAID 建立完成不等於同步已驗證': 'OS RAID1: RAID creation does not mean sync is verified',
+  '部署後仍需人工確認 md 成員、非降級、同步完成與重啟後狀態，並於驗收時記錄證據。':
+    'After deploy, manually confirm md members, non-degraded state, completed sync and post-reboot state, and record evidence at acceptance.',
+  '此映像未標示可用於 RAID1：{reason}': 'This image is not marked RAID1-ready: {reason}',
+  '未提供原因': 'no reason given',
+  '儲存狀態摘要：': 'Storage status summary: ',
+  '儲存模式（更換模式會使此計畫失效，需重新產生）': 'Storage mode (changing it invalidates this plan; regenerate it)',
+  '選擇擦除後的儲存模式': 'Choose the storage mode after erase',
+  '請明確選擇儲存模式': 'Explicitly choose a storage mode',
+  '選擇 OS RAID1 的兩顆成員磁碟': 'Choose the two OS RAID1 member disks',
+  '選擇兩顆實體磁碟': 'Choose two physical disks',
+  '擦除範圍仍為全機已核定的所有磁碟；這裡選擇的是 RAID 成員，不會縮小擦除範圍。':
+    'The erase scope remains all approved disks of the machine; this only selects RAID members and does not narrow the erase scope.',
+  'RAID1 建立完成不等於同步已驗證': 'RAID1 creation does not mean sync is verified',
+  '擦除後建立的 OS RAID1 需在部署驗收時，人工確認 md 成員、非降級、同步完成與重啟後狀態。不建立 data RAID。':
+    'For the OS RAID1 built after erase, manually confirm md members, non-degraded state, completed sync and post-reboot state at deploy acceptance. No data RAID is created.',
+  '本次為重新嘗試：將建立新的工作': 'This is a retry: a new job will be created',
+  '原工作 ID：{id}。原工作紀錄與已發生的部分效果會保留，不會自動重送；本計畫可能重新處理先前已成功處理的磁碟，請再次核對下方磁碟與效果。':
+    'Original job ID: {id}. The original record and any partial effects are kept and not resent automatically; this plan may reprocess disks that already succeeded, so re-check the disks and effects below.',
+  '此重新嘗試計畫與伺服器目前提供的重新嘗試不一致，無法執行；請重新查詢狀態後重新準備。':
+    'This retry plan differs from the retry the server currently offers and cannot run; re-query the status and prepare again.',
+  '部署映像：{name}': 'Deploy image: {name}',
+  'UUID：{id}；{variant}；確認後不允許替換映像。': 'UUID: {id}; {variant}; the image cannot be replaced after confirmation.',
+  '核對磁碟與角色（{count} 顆；實際影響以以下效果為準）': 'Check disks and roles ({count}; actual impact follows the effects below)',
+  '效果': 'Effects',
+  '我了解此操作在獨佔維護時段內執行，時段結束前會失效（到期：{time}）。': 'I understand this runs in an exclusive maintenance window and expires when the window ends (expires: {time}).',
+  '我同意上述計畫的退役／資料變更；涉及磁碟覆寫時，資料將無法復原。': 'I agree to the retirement/data changes in this plan; overwritten disk data cannot be recovered.',
+  '計畫到期時間：{time}；到期後需重新 prepare，不會自動重試。': 'Plan expires: {time}; after that, prepare again. Nothing retries automatically.',
+  '選定儲存模式後按下「產生凍結執行計畫」；計畫產生後仍需勾選獨佔維護時段與同意聲明才會執行。系統不會自動選擇模式或送出操作。':
+    'After choosing a storage mode, press "Generate frozen execution plan"; the plan runs only after you also tick the exclusive window and consent boxes. The system never picks a mode or submits on its own.',
+  '選定映像後按下「產生凍結執行計畫」；計畫產生後仍需勾選獨佔維護時段與同意聲明才會執行。系統不會自動選擇映像或送出操作。':
+    'After choosing an image, press "Generate frozen execution plan"; the plan runs only after you also tick the exclusive window and consent boxes. The system never picks an image or submits on its own.',
+  '執行': 'Execute',
+  '產生凍結執行計畫': 'Generate frozen execution plan',
+
+  // acceptance dialog
+  '部署驗收（人工查證聲明）': 'Deployment acceptance (manual verification statement)',
+  '這是人工驗收聲明，不是自動化證明': 'This is a manual acceptance statement, not automated proof',
+  '以下每一項都必須由人員實際確認後勾選。勾選後送出的內容代表您的查證結果，系統不會代替您驗證。':
+    'Tick each item only after a person has actually confirmed it. What you submit represents your verification; the system does not verify on your behalf.',
+  '開機：節點可完成開機自我測試並進入預期狀態，無致命錯誤。': 'Boot: the node completes POST and reaches the expected state without fatal errors.',
+  '網路：管理網路與部署網路連線正常，可達預期端點。': 'Network: management and deployment networks work and reach the expected endpoints.',
+  '系統碟：由預期的系統碟（root disk）開機，非其他磁碟。': 'System disk: boots from the expected root disk, not another disk.',
+  'GPU：所有預期 GPU 已被作業系統列舉且無錯誤。': 'GPU: all expected GPUs are enumerated by the OS without errors.',
+  '磁碟角色（RAID1）：所選兩顆為預期的 OS RAID1 成員，沒有任何資料碟或 data RAID。': 'Disk roles (RAID1): the two selected disks are the expected OS RAID1 members, with no data disk or data RAID.',
+  '排除磁碟：另一顆盤仍可列舉，但沒有被當成根磁碟，也沒有被本次 OS 部署寫入。': 'Excluded disk: the other disk is still enumerated, but was not used as root and was not written by this OS deploy.',
+  'RAID1：已人工確認 md 成員正確、陣列非降級、同步已完成，且重啟後仍維持；相關證據已記錄於備註。':
+    'RAID1: manually confirmed correct md members, non-degraded array, completed sync, retained after reboot; evidence recorded in the notes.',
+  '必填（至少 3 字）：請記錄觀察到的現象及證據': 'Required (at least 3 characters): record what you observed and the evidence',
+  '送出人工驗收': 'Submit manual acceptance',
+}
+
+export default messages

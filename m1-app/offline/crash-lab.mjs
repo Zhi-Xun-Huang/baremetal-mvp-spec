@@ -44,8 +44,8 @@ class PlatformStore {
     const row = rows[stepsBack]
     return row ? JSON.parse(row.body) : null
   }
-  // Simulates a restart that only recovers up to an earlier durable checkpoint (crash lost later commits),
-  // or recovers nothing at all when stepsBack runs past every checkpoint.
+  // Explicit backup/checkpoint rollback model, NOT loss of committed SQLite writes on a normal restart.
+  // The independent registry is populated by the controlled restore event, not recovered job rows.
   restoreTo(stepsBack) {
     const snapshot = this.checkpointBehind(stepsBack)
     this.db.exec('BEGIN IMMEDIATE')

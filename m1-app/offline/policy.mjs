@@ -1,10 +1,11 @@
 // Offline-only candidate policy; never a real hardware capability registry.
+import { acceptanceScenarios } from './acceptance-cases.mjs'
 export const actors = Object.freeze({
   viewer: { id: 'sim-viewer', role: 'viewer' },
   operator: { id: 'sim-operator', role: 'operator' },
   approver: { id: 'sim-approver', role: 'approver' },
 })
-export const faults = ['success', 'partial-erase', 'unknown-submit', 'boot-failed', 'acceptance-failed', 'raid-pending', 'inspect-failed']
+export const faults = Object.freeze(['success', 'partial-erase', 'unknown-submit', 'boot-failed', 'acceptance-failed', 'raid-pending', 'inspect-failed', ...acceptanceScenarios.map(scenario => scenario.id)])
 export const operations = Object.freeze({
   asset_register: { label: '入庫／綁定', states: [], steps: ['identity_binding'] },
   node_manage: { label: '納入管理', states: ['enroll', 'available'], steps: ['verify_management'] },

@@ -39,12 +39,12 @@ onMounted(async () => {
 </script>
 <template>
   <div class="page-heading">
-    <div><div class="eyebrow">NODE / SYSTEM / CONTROL-DOMAIN</div><h1>機器詳情</h1><p>{{ dataset === 'snapshot' ? '歷史欄位投影；本地 asset／system 參考不是權威綁定；未知不補造，觀察時間按來源保留。' : 'asset → node → system → control-domain 的合成投影；raw／normalized 與來源、觀察／接收時間分開顯示。' }}</p></div>
-    <el-tag type="info">B · S-02</el-tag>
+    <div><div class="eyebrow">NODE / SYSTEM / CONTROL-DOMAIN</div><h1>機器詳情</h1><p>資產、節點、系統與控制域；查看狀態、盤點及來源紀錄。</p></div>
+    <el-tag type="info">節點檢視</el-tag>
   </div>
-  <el-alert :title="dataset === 'snapshot' ? '歷史快照：OS 資料為 2026-09-30、BMC 為 2026-10-07，不代表今日狀態；maintenance／CPU／GPU／目前部署與任務未知。' : '這是 M1 mock UI 的 S-02 機器詳情；資料為本地合成投影，不是真實資產或後端讀取，也不是正式 RBAC。'" type="info" :closable="false" />
+  <el-alert v-if="dataset === 'snapshot'" title="資料觀察時間：OS 2026-09-30、BMC 2026-10-07；未提供的欄位顯示 unknown。" type="info" :closable="false" />
 
-  <div v-if="!assetsResult" role="status" class="state-message">載入合成資料中…</div>
+  <div v-if="!assetsResult" role="status" class="state-message">載入資料中…</div>
 
   <el-alert
     v-else-if="!assetsResult.ok"
@@ -106,33 +106,33 @@ onMounted(async () => {
             </ul>
           </section>
           <section class="panel" style="padding: 16px">
-            <strong>Eligibility（展示提示，不授權執行）</strong>
+            <strong>操作可用性</strong>
             <div v-if="eligibilityResult && eligibilityResult.ok">
               <ul>
                 <li v-for="op in eligibilityResult.data.operations" :key="op.operation_id">
                   {{ op.operation_id }} · allowed={{ op.allowed }} · {{ op.reason }}
-                  <el-tag type="info" size="small">Mock 不執行</el-tag>
+                  <el-tag type="info" size="small">唯讀</el-tag>
                 </li>
               </ul>
-              <p>ui_execution_enabled={{ eligibilityResult.data.ui_execution_enabled }}：即使 allowed=true 仍不提供任何執行入口。</p>
+              <p>本頁為唯讀檢視；請至流程工作台建立操作計畫。</p>
             </div>
             <el-alert v-else-if="eligibilityResult && !eligibilityResult.ok" :title="eligibilityResult.message" type="warning" :closable="false" />
             <div v-else role="status">載入 eligibility 中…</div>
           </section>
           <section class="panel" style="padding: 16px">
             <strong>Console／KVM</strong>
-            <el-alert title="Console 已停用：本版不開任何真實 URL，也不建立 console session。需 Q-02 入口／授權設計與版本化 adapter 證據後才能啟用。" type="info" :closable="false" />
+            <el-alert title="Console 已停用：尚未設定存取入口。" type="info" :closable="false" />
           </section>
           <section class="panel" style="padding: 16px">
             <strong>歷史任務連結</strong>
-            <p v-if="nodeResult.data.historical_job_ids.length === 0">{{ dataset === 'snapshot' ? '未匯入可信版本化任務紀錄；不把驗證報告編造成任務。' : '沒有合成歷史任務。' }}</p>
+            <p v-if="nodeResult.data.historical_job_ids.length === 0">{{ dataset === 'snapshot' ? '未匯入任務紀錄。' : '沒有歷史任務。' }}</p>
             <ul v-else>
               <li v-for="jobId in nodeResult.data.historical_job_ids" :key="jobId">
                 <router-link :to="{ path: '/jobs/' + jobId, query: route.query }">{{ jobId }}</router-link>
               </li>
             </ul>
           </section>
-          <p>唯讀 audit 缺口：未提供 actor/action 清單；此處僅顯示來源關聯，不是完整稽核紀錄。</p>
+          <p>來源紀錄與驗收證據</p>
           <EvidencePanel :items="nodeResult.data.evidence" :synthetic="dataset !== 'snapshot'" />
         </el-tab-pane>
 
@@ -148,7 +148,7 @@ onMounted(async () => {
           <el-alert v-else-if="!inventoryResult.ok" :title="inventoryResult.message" type="warning" :closable="false" />
           <template v-else>
             <section class="panel" style="padding: 16px">
-              <strong>{{ dataset === 'snapshot' ? '歷史 inventory（不是目前盤點）' : 'current_inventory（目前盤點）' }}</strong>
+              <strong>{{ dataset === 'snapshot' ? '匯入盤點紀錄' : 'current_inventory（目前盤點）' }}</strong>
               <p>{{ inventoryResult.data.current_inventory }}</p>
             </section>
             <section class="panel" style="padding: 16px">
@@ -156,7 +156,7 @@ onMounted(async () => {
               <p>{{ inventoryResult.data.target_raid }}</p>
             </section>
             <section class="panel" style="padding: 16px">
-              <strong>{{ dataset === 'snapshot' ? '歷史 RAID／同步觀察（不是今天的狀態）' : 'current_raid（目前 RAID，不由其他來源推定完成）' }}</strong>
+              <strong>{{ dataset === 'snapshot' ? 'RAID／同步觀察紀錄' : 'current_raid（目前 RAID，不由其他來源推定完成）' }}</strong>
               <p>{{ inventoryResult.data.current_raid }}</p>
             </section>
             <section class="panel" style="padding: 16px">

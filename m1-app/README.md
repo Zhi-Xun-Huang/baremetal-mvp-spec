@@ -1,10 +1,26 @@
 # AIDC 本地工作台
 
+2026-10-22 新增「機器生命週期」：Demo 風格八步驟、目前工作提示、獨立核准、重新盤點、退役與下一輪，歷史紀錄保留。重新啟動自己的 `pnpm offline` 後開啟 [生命週期](http://127.0.0.1:5173/lifecycles)。[操作及移植界線](docs/LIFECYCLE-GUIDE.md)。本輪先移植本地流程，不搬入 Demo 實機控制、指定磁碟、自由 ConfigDrive 或 KVM。
+
+2026-10-20新增「交付驗收與證據中心」：從部署工作單查看八項證據、RAID 同步中／GPU 僅辨識等情境、獨立簽核及不可變歷史報告。原流程完成不再等同交付證據已簽核。重新啟動自己的 `pnpm offline` 後開啟 http://127.0.0.1:5173/evidence 。[操作指南](docs/DELIVERY-EVIDENCE-GUIDE.md)／[驗證紀錄](docs/DELIVERY-EVIDENCE-VALIDATION.md)；243 後端／63 前端單元／37 瀏覽器流程及 typecheck/build 通過。此功能使用合成 simulator，不操作正在測試的單機 Demo。
+
+2026-10-14第八切片完成「批次部署中心」：客戶／機櫃多選、同一固定配方、每櫃試跑、審查放行、分輪交付與個別故障處理。重啟自己的 `pnpm offline` 後開啟 http://127.0.0.1:5173/batches 。[試用指南](docs/BATCH-CENTER-GUIDE.md)／[驗證與界線](docs/BATCH-CENTER-VALIDATION.md)；216 native／58 unit／34流程browser通過。不是正式FR-14/M4或真正並行／實機資格。
+
+2026-10-14第七切片完成「部署配方中心」：建立草稿、審查發布、帶入部署、複製新版與停用舊版，既有工作單仍固定原版本。重啟自己的 `pnpm offline` 後開啟 http://127.0.0.1:5173/recipes 。[操作指南與驗證](docs/RECIPE-CENTER-VALIDATION.md)；本輪 native 188／unit 58／流程 browser 28／展示 browser 13 通過，BUILD11 保存 85 個本地 source 雜湊。
+
+2026-10-14第六切片已補部署中心的「開機失敗復原 → 新核准 → 新驗收 → 重新交付」，原失敗證據保留；未知復原保持隔離。需要重啟自己的 pnpm offline 載入新API，詳見 [復原操作指南](docs/DEPLOYMENT-RECOVERY-VALIDATION.md)。
+
+2026-10-14新增「部署中心」：建立部署工作單後，在同一頁完成九階段、12項交付驗收，以及告警送出／補送／回執查詢。每階段仍獨立準備、核准與執行，不自動串派。請重新啟動自己原有的 `pnpm offline`，開啟 http://127.0.0.1:5173/deployments 。操作指南與本輪驗證見 [部署中心](docs/DEPLOYMENT-CENTER-VALIDATION.md)。
+
+2026-10-14第四切片新增AX-01～12逐項失敗／未知情境與驗收矩陣明細；在「流程工作台」選基本驗收／正常重開，再選對應AX故障。每次新plan/approval/job保留舊結果；詳見[驗收矩陣](docs/ACCEPTANCE-MATRIX-VALIDATION.md)。
+
 Vue＋TypeScript＋Vite＋Element Plus，保留四畫面本地唯讀展示（合成資料／aidchulk03歷史快照），另有 [W-06 離線流程工作台](docs/OFFLINE-IMPLEMENTATION.md) 和本地 Node／SQLite simulator。歷史匯入驗證見 docs/LOCAL-IMPORT-REPORT.md；BUILD01/BUILD02 為前兩批歷史版本。**不是正式 M1–M3／實機資格。**
 
 W-06 第二切片新增凍結 profile 與時鐘／資料保存故障的唯讀保護、重啟 regression。結果見 [可靠性驗證](docs/OFFLINE-RELIABILITY-VALIDATION.md)，完整基準差距見 [T/AC 覆蓋表](docs/OFFLINE-COVERAGE-GAPS.md)。不提供清除 fault／force unlock／DB restore 的捷徑。
 
 後續依使用者要求，離線模擬已移除節點狀態／觀測过期的禁止，見 [sandbox gate調整](docs/OFFLINE-SANDBOX-GATES.md)。仍保留必要輸入、fence、approval與未知job隔離；重新啟動pnpm offline套用API更新。
+
+新增[隔離故障實驗室](docs/OFFLINE-CRASH-LAB.md)：C1～C8共14個memory模型，展示unknown／DBrollback／晚到sender與不重送／不解除隔離，不回復真實DB。重新開網頁只重讀報告，不重跑。離線browser測試現使用5193/4183，不需要停止正常5173/5180服務。
 
 ## 本地命令
 

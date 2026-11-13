@@ -78,7 +78,7 @@ async function load() {
   }
   images.value = imageRead.items
   templates.value = templateRead.items
-  partialNote.value = imageRead.partial || templateRead.partial ? '已達本地分頁讀取上限（100 頁）；以下僅為已載入部分，可能不完整。' : ''
+  partialNote.value = imageRead.partial || templateRead.partial ? '已達分頁讀取上限（100 頁）；以下僅為已載入部分，可能不完整。' : ''
   status.value = 'ready'
 }
 
@@ -121,12 +121,12 @@ function drawerKeydown(event: KeyboardEvent) {
       <div>
         <div class="eyebrow">IMAGE &amp; TEMPLATE CATALOG</div>
         <h1>映像／範本目錄</h1>
-        <p>唯讀展示固定版本；顯示名稱改變不影響 UUID／固定版本／digest 身分欄位。沒有上傳、下載、發布或編輯入口。</p>
+        <p>管理映像與範本版本；以 UUID、版本及 digest 辨識固定內容。</p>
       </div>
-      <el-tag type="info">C · S-03</el-tag>
+      <el-tag type="info">版本目錄</el-tag>
     </div>
 
-    <div v-if="status === 'loading'" role="status" class="state-message">載入合成目錄資料中…</div>
+    <div v-if="status === 'loading'" role="status" class="state-message">載入目錄資料中…</div>
     <el-alert v-else-if="status === 'error' && failure" data-testid="read-error" :title="failure.message" type="warning" :closable="false" />
     <template v-else>
       <p v-if="partialNote" class="catalog-note">{{ partialNote }}</p>
@@ -159,31 +159,31 @@ function drawerKeydown(event: KeyboardEvent) {
               <small class="block">UUID：{{ image.uuid }} · 固定版本 version={{ image.version ?? 'unknown（Glance 未提供）' }} · arch={{ image.arch }}</small>
               <small class="block">digest：{{ image.digest }}</small>
               <small class="block">qualification_source：{{ image.qualification_source }}</small>
-              <small v-if="image.snapshot" class="block">歷史快照：{{ formatTime(image.snapshot.source_observed_at) }} · {{ image.snapshot.disk_format }} · {{ formatCapacity(image.snapshot.size_bytes) }} · Glance status={{ image.snapshot.status }}（非今日／非 qualified）</small>
-              <span class="catalog-badge">資格：未驗證（非 qualified）</span>
+              <small v-if="image.snapshot" class="block">歷史快照：{{ formatTime(image.snapshot.source_observed_at) }} · {{ image.snapshot.disk_format }} · {{ formatCapacity(image.snapshot.size_bytes) }} · Glance status={{ image.snapshot.status }}</small>
+              <span class="catalog-badge">資格：未驗證</span>
             </div>
             <button type="button" class="catalog-open" @click="openImage(image)">檢視摘要</button>
           </li>
         </ul>
-        <p class="catalog-note">OS 映像與 IPA kernel／ramdisk 用途分開；IPA 成品資格未驗證，不代表可執行。映像身分以 UUID／固定版本／digest 為準。</p>
+        <p class="catalog-note">OS 映像與 IPA kernel／ramdisk 依用途分類；資格：未驗證。</p>
       </section>
 
       <section v-else role="tabpanel" aria-label="範本版本清單">
-        <p v-if="filteredTemplates.length === 0" class="state-message">{{ dataset === 'snapshot' ? '未匯入版本化範本；歷史 ConfigDrive 可能含敏感內容，不直接展示或轉作範本。' : '沒有符合條件的範本版本（空清單或篩選無結果）。' }}</p>
+        <p v-if="filteredTemplates.length === 0" class="state-message">{{ dataset === 'snapshot' ? '未匯入版本化範本。' : '沒有符合條件的範本版本（空清單或篩選無結果）。' }}</p>
         <ul v-else class="catalog-list" data-testid="catalog-template-list">
           <li v-for="template in filteredTemplates" :key="template.template_id + ':' + template.version" class="catalog-row" :data-template-id="template.template_id" :data-version="template.version">
             <div class="catalog-row-main">
               <strong>{{ template.name }}</strong>
               <small class="block">template_id：{{ template.template_id }} · 固定版本 version={{ template.version }}</small>
               <small class="block">digest：{{ template.digest }}</small>
-              <small class="block">kind：{{ template.kind }}（僅供參考的合成 kind）</small>
-              <small class="block">profile_publication=null：schema 缺欄位 → 狀態未知／未決，不可視為 published／qualified。</small>
-              <span class="catalog-badge">資格：未驗證（非 qualified）</span>
+              <small class="block">kind：{{ template.kind }}</small>
+              <small class="block">發布狀態：未知／未決</small>
+              <span class="catalog-badge">資格：未驗證</span>
             </div>
             <button type="button" class="catalog-open" @click="openTemplate(template)">檢視摘要</button>
           </li>
         </ul>
-        <p class="catalog-note">只顯示固定版本；本頁不新增 publication status 欄位，也不提供 draft／publish／編輯入口。</p>
+        <p class="catalog-note">範本依固定版本顯示。</p>
       </section>
 
       <div v-if="drawerOpen && (selectedImage || selectedTemplate)" class="drawer-backdrop" @click.self="closeDrawer">
@@ -201,21 +201,21 @@ function drawerKeydown(event: KeyboardEvent) {
             <p>用途：{{ purposeLabels[selectedImage.purpose] }}（{{ selectedImage.purpose }}）</p>
             <p>qualification_source：{{ selectedImage.qualification_source }}</p>
             <template v-if="selectedImage.snapshot">
-              <p>來源：{{ selectedImage.snapshot.source }} · 歷史／未重新驗證</p>
+              <p>來源：{{ selectedImage.snapshot.source }}</p>
               <p>快照收集：{{ formatTime(selectedImage.snapshot.source_observed_at) }}</p>
               <p>Glance updated_at：{{ formatTime(selectedImage.snapshot.updated_at) }}（不是快照收集時間）</p>
               <p>格式／大小：{{ selectedImage.snapshot.disk_format }} · {{ formatCapacity(selectedImage.snapshot.size_bytes) }}</p>
-              <p>當時 Glance status：{{ selectedImage.snapshot.status }}；未讀取映像本體，未提供下載／部署</p>
+              <p>Glance status：{{ selectedImage.snapshot.status }}</p>
             </template>
-            <p class="catalog-note">資格未驗證：本摘要不是 qualification 宣告。名稱改變不會改變 UUID／固定版本／digest；沒有 upload／download／publish 入口。</p>
+            <p class="catalog-note">資格未驗證；名稱變更不影響 UUID、版本與 digest。</p>
           </template>
           <template v-else-if="selectedTemplate">
             <p>範本：{{ selectedTemplate.name }}（{{ selectedTemplate.template_id }}）</p>
             <p>固定版本：version={{ selectedTemplate.version }}</p>
             <p>digest：{{ selectedTemplate.digest }}</p>
             <p>kind：{{ selectedTemplate.kind }}</p>
-            <p>profile publication：缺欄位（profile_publication=null；schema 未承載）→ 狀態未知／未決，不可視為 published。</p>
-            <p class="catalog-note">僅固定版本展示；沒有 draft／publish／編輯入口，也不新增 publication status 欄位。</p>
+            <p>發布狀態：未知／未決</p>
+            <p class="catalog-note">固定版本摘要。</p>
           </template>
         </section>
       </div>

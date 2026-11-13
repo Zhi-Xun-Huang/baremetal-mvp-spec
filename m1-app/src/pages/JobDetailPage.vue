@@ -38,7 +38,7 @@ const outcomeTexts: Record<JobView['outcome'], string> = {
 const fenceTexts: Record<JobView['fence'], string> = {
   held: 'held：fence 保留中',
   quarantined: 'quarantined：隔離保留',
-  released: 'released：已釋放（僅本筆合成紀錄）',
+  released: 'released：已釋放',
 }
 
 // events mutate per-page; timeline needs a plain array copy (readonly records stay untouched).
@@ -57,7 +57,7 @@ async function readAllEvents(current: ReturnType<typeof readProvider>, jobId: st
     if (!result.ok) return result
     collected.push(...result.data.items)
     if (result.data.next_after === null) { events.value = collected; eventsTruncated.value = false; return { ok: true as const } }
-    if (result.data.items.length === 0 || (previous !== null && result.data.next_after <= previous)) return { ok: false as const, kind: 'invalid-cursor' as const, message: '合成事件 cursor 未前進；停止讀取以避免無界迴圈。' }
+    if (result.data.items.length === 0 || (previous !== null && result.data.next_after <= previous)) return { ok: false as const, kind: 'invalid-cursor' as const, message: '事件 cursor 未前進；停止讀取以避免無界迴圈。' }
     cursor = result.data.next_after
   }
   truncated = true
@@ -106,13 +106,13 @@ function backToMachines() {
         <h1>歷史任務詳情</h1>
         <p>唯讀歷史檢視；沒有送出、停止、重試、對帳或恢復任務的入口。</p>
       </div>
-      <el-tag type="info">C · S-04</el-tag>
+      <el-tag type="info">任務紀錄</el-tag>
     </div>
 
-    <div v-if="status === 'loading'" role="status" class="state-message">載入合成任務資料中…</div>
+    <div v-if="status === 'loading'" role="status" class="state-message">載入任務資料中…</div>
     <el-alert v-else-if="status === 'error' && failure" data-testid="read-error" :title="failure.message" type="warning" :closable="false" />
     <template v-else-if="status === 'not-found'">
-      <el-empty description="找不到這個任務（合成資料沒有此 job ID）；未顯示其他任務的資料。" />
+      <el-empty description="找不到這個任務。" />
       <p class="job-actions-bar"><button type="button" class="job-back" @click="backToMachines">返回機器列表（保留篩選）</button></p>
     </template>
     <template v-else-if="job">
@@ -128,26 +128,26 @@ function backToMachines() {
         <p><strong>job_state：</strong>{{ stateLabels[job.job_state] }}</p>
         <p><strong>original_result：</strong>{{ job.original_result }}</p>
         <p><strong>job outcome：</strong>{{ outcomeTexts[job.outcome] }}（outcome 與 step／result 分開顯示）</p>
-        <p><strong>fence：</strong>{{ fenceTexts[job.fence] }}（合成 fence 摘要，不替代正式 fence_ids[]）</p>
+        <p><strong>fence：</strong>{{ fenceTexts[job.fence] }}</p>
         <p v-if="job.linked_original_job_id"><strong>linked original job：</strong><router-link :to="{ path: '/jobs/' + job.linked_original_job_id, query: route.query }">{{ job.linked_original_job_id }}</router-link></p>
         <p v-if="job.linked_recovery_job_ids.length > 0"><strong>linked recovery jobs：</strong><template v-for="(recoveryId, index) in job.linked_recovery_job_ids" :key="recoveryId"><router-link :to="{ path: '/jobs/' + recoveryId, query: route.query }">{{ recoveryId }}</router-link><template v-if="index + 1 < job.linked_recovery_job_ids.length">、</template></template></p>
         <p v-if="job.job_state === 'failed'" class="job-note">原任務失敗永久保留為 failed；linked power recovery 成功不會改寫本任務，也不代表部署完成（OPS §5.2）。</p>
         <p v-else-if="job.job_state === 'succeeded' && job.linked_original_job_id" class="job-note">本任務是 linked recovery（power_on）；其成功只表示電源恢復動作完成，原任務仍保持 failed。</p>
-        <p v-else-if="job.outcome === 'unknown'" class="job-note">本任務結果未知（unknown／reconciling／awaiting_operator 展示情境）；fence 維持保留，不自動轉為成功。</p>
+        <p v-else-if="job.outcome === 'unknown'" class="job-note">本任務結果未知；fence 維持保留，不自動轉為成功。</p>
       </section>
 
       <section class="panel" style="padding: 18px 20px; margin-top: 24px">
         <h2 class="job-section-title">Step／事件時間軸</h2>
-        <p v-if="eventsTruncated" class="job-note" data-testid="job-events-truncated">已達本地事件分頁讀取上限（{{ maxEventLoops }} 頁）；以下僅為已載入部分，可能不完整。</p>
-        <p v-else-if="events.length === 0" class="job-note">目前讀到 0 筆合成事件（events 為空）。</p>
+        <p v-if="eventsTruncated" class="job-note" data-testid="job-events-truncated">已達事件分頁讀取上限（{{ maxEventLoops }} 頁）；以下僅為已載入部分，可能不完整。</p>
+        <p v-else-if="events.length === 0" class="job-note">目前沒有事件。</p>
         <JobTimeline :steps="job.steps" :events="timelineEvents()" />
-        <p class="job-note">事件按 event_seq 完整排序顯示；「來源觀察」與「接收時間」分開呈現。事件訊息為遮罩後文字（合成 sentinel 已 [REDACTED]），以文字插值渲染，不用 v-html。</p>
+        <p class="job-note">事件按順序顯示；來源觀察與接收時間分開記錄，敏感內容已遮罩。</p>
       </section>
 
       <section class="panel" style="padding: 18px 20px; margin-top: 24px">
         <h2 class="job-section-title">證據／audit 摘要</h2>
         <EvidencePanel :items="job.evidence" />
-        <p class="job-note">unresolved artifact 明示「證據缺失」；resolved=true 只表示合成內容可展示，不是持久 artifact 或完成宣告。</p>
+        <p class="job-note">證據解析狀態與任務結果分開呈現。</p>
       </section>
     </template>
   </div>

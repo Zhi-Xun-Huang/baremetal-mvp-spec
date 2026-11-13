@@ -1,0 +1,32 @@
+{
+  "url": "https://pci-ids.ucw.cz/v2.2/pci.ids.gz",
+  "retrieved_at": "2026-10-29T02:04:03.595711+00:00",
+  "sha256": "41f814a415007b1d3f48230b4adcfc5299adca25a3d8ce2be7753287626afe87",
+  "size_bytes": 1676725,
+  "header": [
+    "#",
+    "#\tList of PCI IDs",
+    "#",
+    "#\tVersion: 2026.10.28",
+    "#\tDate:    2026-10-28 03:15:02",
+    "#",
+    "#\tMaintained by Albert Pool, Martin Mares, and other volunteers from",
+    "#\tthe PCI ID Project at https://pci-ids.ucw.cz/.",
+    "#",
+    "#\tNew data are always welcome, especially if they are accurate. If you have",
+    "#\tanything to contribute, please follow the instructions at the web site.",
+    "#",
+    "#\tThis file can be distributed under either the GNU General Public License",
+    "#\t(version 2 or higher) or the 3-clause BSD License.",
+    "#",
+    "#\tThe database is a compilation of factual data, and as such the copyright",
+    "#\tonly covers the aggregation and formatting. The copyright is held by",
+    "#\tMartin Mares and Albert Pool.",
+    "#",
+    "",
+    "# Vendors, devices and subsystems. Please keep sorted.",
+    "",
+    "# Syntax:",
+    "# vendor  vendor_name"
+  ]
+}

@@ -50,7 +50,7 @@ describe('MachinesListPage (S-01)', () => {
   it('shows a loading message before the delayed provider resolves, no table yet', async () => {
     scenario.value = 'loading'
     const { wrapper } = await mountAt('/machines', MachinesListPage)
-    expect(wrapper.text()).toContain('載入合成資料中')
+    expect(wrapper.text()).toContain('載入資料中')
     expect(wrapper.find('[data-testid="machine-table"]').exists()).toBe(false)
   })
 

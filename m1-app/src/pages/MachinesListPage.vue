@@ -81,12 +81,12 @@ onMounted(async () => {
 <template>
   <div class="page-heading">
     <div><div class="eyebrow">ASSET OBSERVATIONS</div><h1>機器列表</h1><p>分開查看各來源的觀察，不以單一狀態推定就緒；篩選與分頁會保留在網址查詢字串中。</p></div>
-    <el-tag type="info">B · S-01</el-tag>
+    <el-tag type="info">資產檢視</el-tag>
   </div>
-  <el-alert :title="dataset === 'snapshot' ? '歷史匯入：asset_id 是本地展示 ID，不是權威資產 ID；Ironic node UUID 來自既有紀錄。未讀取目前實機狀態。' : '這是 M1 mock UI 的 S-01 機器列表；資料為本地合成投影，不是真實資產或後端讀取。'" type="info" :closable="false" />
+  <el-alert v-if="dataset === 'snapshot'" title="匯入紀錄：請依各欄位的來源與觀察時間確認資料新鮮度。" type="info" :closable="false" />
   <div class="panel">
     <div class="panel-toolbar">
-      <strong>{{ dataset === 'snapshot' ? '本地匯入資產快照' : '合成資產列表' }}</strong>
+      <strong>{{ dataset === 'snapshot' ? '匯入資產紀錄' : '資產列表' }}</strong>
       <el-select
         :model-value="location"
         placeholder="全部位置"
@@ -122,7 +122,7 @@ onMounted(async () => {
     </div>
     <p style="padding: 0 20px">較窄視窗（例如 1024×768）可橫向捲動表格查看完整六維觀察；位置／原狀態／需處理篩選會保留在查詢字串中，返回列表時沿用。</p>
 
-    <div v-if="!result" role="status" class="state-message">載入合成資料中…</div>
+    <div v-if="!result" role="status" class="state-message">載入資料中…</div>
 
     <template v-else-if="!result.ok">
       <el-alert
@@ -136,10 +136,10 @@ onMounted(async () => {
       </p>
     </template>
 
-    <el-empty v-else-if="result.data.items.length === 0" description="沒有符合篩選條件的合成資產（或此情境刻意回傳空清單）" />
+    <el-empty v-else-if="result.data.items.length === 0" description="沒有符合篩選條件的資產" />
 
     <template v-else>
-      <el-table :data="[...result.data.items]" stripe aria-label="六維合成機器列表" data-testid="machine-table">
+      <el-table :data="[...result.data.items]" stripe aria-label="機器狀態列表" data-testid="machine-table">
         <el-table-column label="機器／位置" min-width="230">
           <template #default="{ row }">
             <router-link :to="{ path: '/machines/' + row.asset_id, query: route.query }">{{ row.name }}</router-link>
@@ -160,7 +160,7 @@ onMounted(async () => {
       <div class="panel-toolbar">
         <el-button :disabled="trailArray().length === 0" @click="goPrevPage">上一頁</el-button>
         <el-button :disabled="!result.data.next_after" @click="goNextPage">下一頁</el-button>
-        <small>{{ dataset === 'snapshot' ? '單頁上限 2 筆；目前匯入 1 台歷史快照。' : '單頁合成上限 2 筆；本版資料總數固定為 3 台合成機器。' }}</small>
+        <small>{{ dataset === 'snapshot' ? '每頁 2 筆' : '每頁 2 筆' }}</small>
       </div>
     </template>
   </div>

@@ -1,8 +1,20 @@
 # W-06 本地離線平台
 
-狀態：有界離線實作，驗證結果另見 OFFLINE-VALIDATION.md。不是完整量產 MVP／正式 M0–M3 sign-off。
+第八切片加入「批次部署中心」，入口 /batches；同客戶機櫃多選、固定配方、每櫃試跑／手動放行、有限同階段輪次與逐機結果，保留復原／新驗收／unknown隔離。操作見 [批次指南](BATCH-CENTER-GUIDE.md)，實測與worker timeout接手見 [驗證報告](BATCH-CENTER-VALIDATION.md)。仍同步逐台，限制是輪次寬度；不是NetBox/真正並行/實機/正式M4。需重啟自己pnpm offline，不刪DB。
+
+第七切片加入完整「部署配方中心」，入口 /recipes；operator 建立／複製版本草稿、approver 以 revision/digest 發布，選配方建立固定版本的部署工作單，仍走原九階段。配方停用阻止新建，不改原工作單；底層輸入失效仍受原 gate 保護。操作及本輪 188／58／28／13 驗證見 [部署配方指南](RECIPE-CENTER-VALIDATION.md)。需要重啟自己的 pnpm offline，不刪 DB；無映像 bytes 或實機接入。
+
+第六切片在部署中心加入開機失敗復原：operator提出新獨立power_on計畫、approver核准後operator執行；原failed不覆寫，power_on只改電源。另做新核准的第9驗收，本地collector保存matching original/recovery/generation/recipe的boot-recovery-observation且12AX全pass才更新active/ready。未知/stop/restart不重送、不force unlock，詳見[復原指南](DEPLOYMENT-RECOVERY-VALIDATION.md)；非實機collector資格。
+
+第五切片新增整體「部署中心」，入口 /deployments；同一部署工作單串接九個各自核准的子任務，附失敗原因、12AX驗收、有限次重新驗收、告警已讀／首次投遞／補送／回執查詢。通知 receiver 是固定本地模型，receipt/outbox 分短交易保存，但仍共用同一 SQLite，不是正式外部通路或獨立故障域。詳細操作與界線見 [DEPLOYMENT-CENTER-VALIDATION.md](DEPLOYMENT-CENTER-VALIDATION.md)。部署中心需要重啟自己的 pnpm offline 載入新 API；不刪既有 DB。
+
+狀態：有界離線實作，驗證結果另見 OFFLINE-VALIDATION.md。不是完整量產 MVP／正式 M0–M3 sign-off。最新平台文案與上輪收尾见[續作驗證](PLATFORM-PRESENTATION-VALIDATION.md)；畫面入口為「流程工作台」與「故障驗證」。
+
+2026-10-14第四切片已補[12AX驗收矩陣](ACCEPTANCE-MATRIX-VALIDATION.md)：基本驗收／正常重開可選24個逐項fail/unknown故障，凍結於原plan fault/digest。驗收明細顯示名稱、required、result、waiting、reason與generation；觀察未知不標ready，後續新核准job保留舊報告。
 
 第二切片補 profile／clock／storage／restart；本轮結果見 [OFFLINE-RELIABILITY-VALIDATION.md](OFFLINE-RELIABILITY-VALIDATION.md)，逐T/AC差距見 [OFFLINE-COVERAGE-GAPS.md](OFFLINE-COVERAGE-GAPS.md)。第一輪報告保留為歷史，不用新數字覆寫。
+
+第三切片新增「故障實驗室」C1～C8／14情境，見[使用與界線](OFFLINE-CRASH-LAB.md)及[驗證結果](OFFLINE-CRASH-VALIDATION.md)。其memory checkpoint模型不接既有platform.sqlite，報告不能解鎖工作台job。新API須重新啟動自己的pnpm offline。瀏覽器測試現在用獨立5193/4183，不接管既有5173/5180。
 
 後續使用者要求離線操作取消 STATE_NOT_ALLOWED／OBSERVATION_STALE：simulator 的 eligibility、freeze與preflight不再限制 node provision／電源目標狀態或 observation TTL；不只是把字藏起來。詳見 [離線 gate 調整](OFFLINE-SANDBOX-GATES.md)。job本身的state／未知隔離、clock/storage、fence、必需inventory/erase/RAID/VIF/recovery證據、approval/plan TTL仍保留。profile v1的state_max_age_ms作歷史候選欄位保留，不再於離線sandbox執行；不改正式契約或實機門檻。
 
@@ -72,4 +84,4 @@ pnpm exec playwright test
 pnpm exec playwright test -c playwright.offline.config.ts
 ```
 
-offline browser config自建test-db記憶體API及4173，無法復用已啟動的5180/4173。測試前停止自己服務；不殺其他程序。主agent的測試服務會收尾，不留背景部署。
+offline browser config自建獨立memory API5193及preview4183（mode offline-test），不復用其他服務；固定測試埠被占用即退出，不殺其他程序。正常app仍用5173/5180，pnpm preview仍是4173。三套Playwright結果各存test-results/offline、display、reopen；build/browser命令仍建議序列執行以免dist重建競爭。主agent的測試服務會收尾，不留背景部署。

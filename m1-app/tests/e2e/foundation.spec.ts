@@ -12,7 +12,8 @@ test('four mock routes refresh with no runtime external requests', async ({ page
     await page.reload()
     await expect(page.locator('main')).toContainText(readyText)
     await page.screenshot({ path: 'docs/evidence/m1-' + filename + '-1440.png', fullPage: true })
-    await expect(page.getByText('Mock／合成資料 ·')).toBeVisible()
+    await expect(page.locator('.topbar')).toContainText('AIDC')
+    await expect(page.locator('body')).not.toContainText(/Mock／合成資料|M1 mock UI/)
   }
   expect(requests.filter(url => !url.startsWith('http://127.0.0.1:4173/'))).toEqual([])
   await page.setViewportSize({ width: 1024, height: 768 })

@@ -11,9 +11,9 @@ describe('offline client guard and explicit dispatch', () => {
   it('rejects a non-simulator server and no JSON preview reply', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({ mode: 'LIVE', nonce: 'not-real' }))))
     const { offlineApi } = await import('../../src/offline/client')
-    await expect(offlineApi.connect()).rejects.toThrow('非離線服務')
+    await expect(offlineApi.connect()).rejects.toThrow('服務模式不符')
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('<html>static preview</html>')))
-    await expect(offlineApi.connect()).rejects.toThrow('不是 JSON')
+    await expect(offlineApi.connect()).rejects.toThrow('回覆格式異常')
   })
   it('network outcome unknown never automatically resubmits with a new key', async () => {
     const fetchMock = vi.fn().mockResolvedValueOnce(new Response(JSON.stringify({ mode: 'OFFLINE_SIMULATOR_ONLY', nonce: 'synthetic-local-nonce' }))).mockRejectedValueOnce(new Error('synthetic timeout'))

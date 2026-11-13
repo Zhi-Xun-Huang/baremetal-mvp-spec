@@ -5,6 +5,7 @@ import { operations, faults, templateDefaults, validateTemplate, requireRole, sh
 import { profileDefaults, validateProfile } from './profiles.mjs'
 import { getCrashCase } from './crash-cases.mjs'
 import { runCrashCase } from './crash-lab.mjs'
+import { acceptanceChecks, acceptanceScenarios, acceptanceFault } from './acceptance-cases.mjs'
 const clone = value => structuredClone(value)
 // Restricted JSON types; sorted object keys, ordered arrays. Candidate offline digest, NOT RFC8785 sign-off.
 function stable(value) {
@@ -299,6 +300,7 @@ export class Engine {
     const actor = requireRole(actorName, 'operator')
     shape(input, ['node_id', 'operation', 'fault', 'image_id', 'template_ids', 'original_job_id', 'timeout_profile_id', 'acceptance_profile_id'], ['node_id', 'operation', 'fault', 'image_id', 'template_ids'])
     if (!faults.includes(input.fault) || typeof input.operation !== 'string' || !Object.hasOwn(operations, input.operation)) throw new DomainError('SCHEMA_INVALID')
+    if (acceptanceFault(input.fault) && !['acceptance_check', 'reboot_graceful'].includes(input.operation)) throw new DomainError('SCENARIO_OPERATION_MISMATCH')
     return this.tx(() => {
       const node = this.must('node', input.node_id)
       const originalJobId = input.original_job_id ?? (input.operation === 'failure_manage' ? node.recovery_evidence?.job_id : null)
@@ -403,33 +405,75 @@ export class Engine {
       case 'verify_management': node.provision = 'manageable'; break
       case 'recovery_management': node.provision = 'manageable'; node.recovery_evidence = null; break
       case 'collect_inventory': node.inventory = { collected_at: this.time(), generation: node.generation, node_revision: node.revision, disk_ids: Array.from({ length: 6 }, (_, i) => 'sim-disk-' + (i + 1)), qualification: 'simulator-only', digest: digest({ node: node.id, generation: node.generation, disks: 6 }) }; break
-      case 'delete_raid': node.raid = null; node.erase_proof = null; node.recovery_evidence = null; node.write_completed = false; node.workload_ready = false; node.readiness = 'not_assessed'; break
+      case 'delete_raid': node.raid = null; node.erase_proof = null; node.recovery_evidence = null; node.write_completed = false; node.workload_ready = false; node.readiness = 'not_assessed'; node.checks = []; break
       case 'collect_erase_proof': node.erase_proof = { generation: node.generation, completed: 6, job_id: job.id, node_revision: node.revision }; this.artifact(job, 'erase', node.erase_proof); break
       case 'create_raid': node.raid = { layout: 'sim-' + templates.raid.root_level.toUpperCase() + '+' + templates.raid.data_level.toUpperCase() + '+EFI' + (templates.raid.efi_mib / 1024) + 'GiB', sync: job.fault === 'raid-pending' ? 'pending' : 'completed' }; break
       case 'provide': node.provision = 'available'; break
       case 'attach_simulated_vif': node.vif = true; break
       case 'write_image':
-        node.write_completed = true; node.generation++; node.erase_proof = null; node.readiness = 'not_assessed'; node.workload_ready = false
+        node.write_completed = true; node.generation++; node.erase_proof = null; node.readiness = 'not_assessed'; node.workload_ready = false; node.checks = []
         node.recipe = { image_id: plan.refs.image.id, image_digest: plan.refs.image.digest, hostname: templates.configdrive.hostname, write_job_id: job.id, plan_digest: plan.digest, generation: node.generation }
         this.artifact(job, 'simulated-write', node.recipe)
         break
       case 'boot_instance': node.power = 'on'; node.provision = 'active'; break
-      case 'undeploy': node.provision = 'available'; node.write_completed = false; node.vif = false; node.workload_ready = false; node.readiness = 'not_assessed'; break
+      case 'undeploy': node.provision = 'available'; node.write_completed = false; node.vif = false; node.workload_ready = false; node.readiness = 'not_assessed'; node.checks = []; break
       case 'power_on': node.power = 'on'; break
       case 'graceful_shutdown': case 'force_power': case 'drain_and_graceful_shutdown': node.power = 'off'; node.workload_ready = false; node.readiness = 'not_assessed'; break
       case 'maintenance_set': node.maintenance = true; node.workload_ready = false; node.readiness = 'not_assessed'; break
       case 'maintenance_clear': node.maintenance = false; break
-      case 'graceful_restart': node.power = 'on'; node.workload_ready = false; break
+      case 'graceful_restart': node.power = 'on'; node.workload_ready = false; node.readiness = 'validating'; node.checks = []; break
       case 'collect_fixed_ax_checks': case 'acceptance': {
-        const checks = acceptanceProfile.mandatory_checks.map(check_id => ({
-          check_id,
-          result: (job.fault === 'acceptance-failed' && check_id === 'AX-04') || (check_id === 'AX-02' && (node.recipe?.image_id !== plan.refs.image.id || node.recipe?.image_digest !== plan.refs.image.digest)) || (check_id === 'AX-05' && node.recipe?.hostname !== templates.configdrive.hostname) ? 'fail' : check_id === 'AX-08' && node.raid?.sync !== 'completed' ? 'unknown' : 'pass',
-          waiting: check_id === 'AX-08' && node.raid?.sync !== 'completed', source: 'simulator-frozen-profile', template_digest: plan.refs.templates.find(ref => ref.kind === 'acceptance').digest, profile_id: plan.refs.profiles.acceptance.id, profile_digest: plan.refs.profiles.acceptance.digest,
-        }))
+        const selectedFault = acceptanceFault(plan.fault)
+        const checks = acceptanceProfile.mandatory_checks.map(check_id => {
+          const waiting = check_id === 'AX-08' && node.raid?.sync !== 'completed'
+          let result = 'pass', reason_code = null
+          // Existing observed failures and missing storage evidence take priority over an injected case.
+          if (check_id === 'AX-02' && (node.recipe?.image_id !== plan.refs.image.id || node.recipe?.image_digest !== plan.refs.image.digest || node.recipe?.generation !== node.generation)) {
+            result = 'fail'; reason_code = 'IMAGE_RECIPE_MISMATCH'
+          } else if (check_id === 'AX-05' && node.recipe?.hostname !== templates.configdrive.hostname) {
+            result = 'fail'; reason_code = 'HOST_ACCESS_MISMATCH'
+          } else if (waiting) {
+            result = 'unknown'; reason_code = 'STORAGE_SYNC_PENDING'
+          } else if ((plan.fault === 'acceptance-failed' && check_id === 'AX-04') || (selectedFault?.check_id === check_id && selectedFault.result === 'fail')) {
+            result = 'fail'; reason_code = 'ACCEPTANCE_CHECK_FAILED'
+          } else if (selectedFault?.check_id === check_id && selectedFault.result === 'unknown') {
+            result = 'unknown'; reason_code = 'ACCEPTANCE_CHECK_UNKNOWN'
+          }
+          return { check_id, label: acceptanceChecks.find(check => check.check_id === check_id).label, required: true, result, waiting, reason_code,
+            deployment_generation: node.generation, received_at_utc: this.time(), source: 'simulator-frozen-profile',
+            template_digest: plan.refs.templates.find(ref => ref.kind === 'acceptance').digest, profile_id: plan.refs.profiles.acceptance.id, profile_digest: plan.refs.profiles.acceptance.digest }
+        })
+        // Power acknowledgement alone never repairs deploy-failed or marks ready.
+        // The fixed local collector may observe boot only during a NEW approved acceptance,
+        // correlated to a completed recovery and the original write at the current generation.
+        if (node.provision === 'deploy failed' && node.power === 'on' && !node.maintenance && node.write_completed && checks.every(c => c.result === 'pass')) {
+          const original = node.recipe?.write_job_id ? this.get('job', node.recipe.write_job_id) : null
+          const recovery = original?.state === 'failed' && original.reason === 'BOOT_FAILED_AFTER_WRITE' && original.fence === 'released' &&
+            original.node_id === node.id && original.steps.length === 3 &&
+            original.steps.find(s => s.name === 'write_image')?.status === 'succeeded' && original.steps.find(s => s.name === 'boot_instance')?.status === 'failed' &&
+            original.steps.every(s => s.completed_at && s.submission_count === 1 && s.intent !== 'outcome_unknown') &&
+            this.details(original.id).artifacts.some(a => a.kind === 'boot-after-write' && a.node_id === node.id && a.plan_digest === original.plan_digest &&
+              a.digest === digest(a.payload) && a.payload.boot === 'failed' && a.payload.generation === node.generation && a.payload.hardware_idle === true && a.payload.sender_stopped === true) &&
+            node.recipe.plan_digest === original.plan_digest && node.recipe.generation === node.generation
+            ? this.all('job').find(r => {
+              const p = this.must('plan', r.plan_id)
+              return r.operation === 'power_on' && r.original_job_id === original.id && r.node_id === node.id &&
+                original.recovery_job_ids.includes(r.id) && r.state === 'succeeded' && r.fence === 'released' &&
+                r.plan_digest === p.digest && p.original_job_id === original.id && p.generation === node.generation &&
+                digest(p.refs) === digest(plan.refs) && r.steps.length === 1 && r.steps[0].name === 'power_on' &&
+                r.steps.every(s => s.status === 'succeeded' && s.completed_at && s.submission_count === 1 && s.intent !== 'outcome_unknown')
+            }) : null
+          if (recovery) {
+            this.artifact(job, 'boot-recovery-observation', { original_job_id: original.id, recovery_job_id: recovery.id,
+              acceptance_job_id: job.id, generation: node.generation, recipe_plan_digest: node.recipe.plan_digest,
+              source: 'fixed-simulator-post-recovery-collector', boot: 'observed' })
+            node.provision = 'active'
+          }
+        }
         node.checks = checks; node.workload_ready = node.provision === 'active' && node.power === 'on' && !node.maintenance && checks.every(c => c.result === 'pass')
         node.readiness = node.workload_ready ? 'passed' : checks.some(c => c.result === 'fail') ? 'failed' : 'validating'
-        this.artifact(job, 'acceptance', { generation: node.generation, checks, profile: plan.refs.profiles.acceptance, trust: 'simulated-only-no-SSH' })
-        if (!node.workload_ready) return checks.some(c => c.result === 'fail') ? 'OS_ACCEPTANCE_FAILED' : 'STORAGE_SYNC_PENDING'
+        this.artifact(job, 'acceptance', { generation: node.generation, fault: plan.fault, checks, profile: plan.refs.profiles.acceptance, trust: 'simulated-only-no-SSH' })
+        if (!node.workload_ready) return checks.some(c => c.result === 'fail') ? 'OS_ACCEPTANCE_FAILED' : checks.some(c => c.reason_code === 'STORAGE_SYNC_PENDING') ? 'STORAGE_SYNC_PENDING' : 'OS_ACCEPTANCE_UNKNOWN'
         break
       }
     }
@@ -555,7 +599,7 @@ export class Engine {
     })
   }
   dashboard() {
-    return { mode: 'OFFLINE_SIMULATOR_ONLY', runtime: this.runtimeStatus(), profiles: this.all('profile'), nodes: this.all('node'), images: this.all('image'), templates: this.templates(), drafts: this.all('draft'), plans: this.all('plan'), approvals: this.all('approval'), jobs: this.all('job'), alerts: this.all('alert'), audit: this.auditList(), operations: Object.entries(operations).map(([operation, p]) => ({ operation, label: p.label })), templateDefaults, faults }
+    return { mode: 'OFFLINE_SIMULATOR_ONLY', runtime: this.runtimeStatus(), profiles: this.all('profile'), acceptance_checks: acceptanceChecks, acceptance_scenarios: acceptanceScenarios, nodes: this.all('node'), images: this.all('image'), templates: this.templates(), drafts: this.all('draft'), plans: this.all('plan'), approvals: this.all('approval'), jobs: this.all('job'), alerts: this.all('alert'), audit: this.auditList(), operations: Object.entries(operations).map(([operation, p]) => ({ operation, label: p.label })), templateDefaults, faults }
   }
   details(jobId) {
     const job = this.must('job', jobId)

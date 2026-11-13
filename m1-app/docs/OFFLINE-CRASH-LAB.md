@@ -20,10 +20,10 @@ run報告保存於主Engine專屬 `crash_run` kind，不是job/artifact/FenceRel
 
 ## 使用
 
-重新啟動自己的pnpm offline載入新增API後，開/offline →「故障實驗室」→選固定情境→operator「執行隔離模型」。viewer可重讀歷史但不能run；任務pane的真sim jobs仍是另一套流程。重新整理／重開只重讀，不自動重跑。舊API尚未支援會提示重啟，不刪DB。
+重新啟動自己的pnpm offline載入新增API後，開/offline →「故障驗證」→選固定情境→operator「執行故障驗證」。viewer可重讀歷史但不能run；任務pane的sim jobs仍是另一套流程。重新整理／重開只重讀，不自動重跑。舊API尚未支援會提示重啟，不刪DB。後續使用者要求的正常平台文案已套用，見[文案續作驗證](PLATFORM-PRESENTATION-VALIDATION.md)；路由與內部資料模式保持原值。
 
 ## Cowork與驗證
 
 Codex工作包只做catalog+5測試；Claude只做harness+tests；claude_ubi只讀候選模型設計，快照未含尚在實作的harness，因此不宣稱code已review。沿用原WSL config/state與4個snapshot_paths，沒有把live-page資料、真正快照／tests／screenshots／dist外送。
 
-主agent逐份看diff/drift並手動納入，執行native/HTTP/Vue/瀏覽器驗證。最終結果和模型審查F1～F6對帳將於交付報告列明，這份操作文件不宣稱全面44T/21AC完成。
+主agent逐份看diff/drift並手動納入，執行native/HTTP/Vue/瀏覽器驗證。結果和模型審查F1～F6對帳見[交付報告](OFFLINE-CRASH-VALIDATION.md)；這份操作文件不宣稱全面44T/21AC完成。

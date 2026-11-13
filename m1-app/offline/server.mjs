@@ -6,10 +6,23 @@ import { pathToFileURL, fileURLToPath } from 'node:url'
 import { Engine } from './engine.mjs'
 import { actors, requireRole, shape, DomainError } from './policy.mjs'
 import { crashCases } from './crash-cases.mjs'
+import { DeploymentCenter } from './deployments.mjs'
+import { RecipeService } from './recipes.mjs'
+import { BatchAssets } from './batch-assets.mjs'
+import { BatchCenter } from './batches.mjs'
+import { assertNotBatchNode } from './batch-policy.mjs'
+import { EvidenceCenter } from './evidence.mjs'
+import { LifecycleCenter } from './lifecycle.mjs'
+import { assertNotLifecycleNode } from './lifecycle-policy.mjs'
 export const apiPrefix = '/offline-api/v1'
 export function createOfflineServer(engine, { port = 5180, isReady = () => true, isolatedTest = false } = {}) {
   if (isolatedTest && port !== 5193) throw new DomainError('SCHEMA_INVALID')
   const nonce = randomBytes(32).toString('hex')
+  const deployments = new DeploymentCenter(engine)
+  const lifecycles = new LifecycleCenter(engine)
+  const evidence = new EvidenceCenter(engine)
+  const recipes = new RecipeService(engine)
+  const batchAssets = new BatchAssets(engine), batches = new BatchCenter(engine)
   const origins = new Set(['http://127.0.0.1:5173', 'http://127.0.0.1:4173', 'http://127.0.0.1:' + port])
   if (isolatedTest) origins.add('http://127.0.0.1:4183')
   const send = (response, status, data) => {
@@ -31,6 +44,24 @@ export function createOfflineServer(engine, { port = 5180, isReady = () => true,
       actor = request.headers['x-offline-actor'] ?? 'viewer'
       requireRole(actor, 'viewer', 'operator', 'approver')
       if (request.method === 'GET') {
+        if (path === '/lifecycles') return send(response, 200, lifecycles.list())
+        const lifecycle = /^\/lifecycles\/(sim-[a-zA-Z0-9-]+)$/.exec(path)
+        if (lifecycle) return send(response, 200, lifecycles.get(lifecycle[1]))
+        if (path === '/delivery-evidence') return send(response, 200, evidence.list())
+        const evidenceView = /^\/delivery-evidence\/(sim-[a-zA-Z0-9-]+)$/.exec(path)
+        if (evidenceView) return send(response, 200, evidence.get(evidenceView[1]))
+        if (path === '/batch-assets') return send(response, 200, batchAssets.list())
+        if (path === '/batches') return send(response, 200, batches.list())
+        const batch = /^\/batches\/(sim-[a-zA-Z0-9-]+)$/.exec(path)
+        if (batch) return send(response, 200, batches.get(batch[1]))
+        if (path === '/recipes') return send(response, 200, recipes.list())
+        const recipeDraft = /^\/recipe-drafts\/(sim-[a-zA-Z0-9-]+)$/.exec(path)
+        if (recipeDraft) return send(response, 200, recipes.draftView(recipeDraft[1]))
+        const recipeVersion = /^\/recipes\/(sim-[a-zA-Z0-9-]+)$/.exec(path)
+        if (recipeVersion) return send(response, 200, recipes.version(recipeVersion[1]))
+        if (path === '/deployments') return send(response, 200, deployments.list())
+        const deployment = /^\/deployments\/(sim-[a-zA-Z0-9-]+)$/.exec(path)
+        if (deployment) return send(response, 200, deployments.get(deployment[1]))
         if (path === '/crash-lab/cases') return send(response, 200, crashCases)
         if (path === '/crash-lab/runs') return send(response, 200, engine.all('crash_run').slice(-50).reverse())
         if (path === '/dashboard') return send(response, 200, engine.dashboard())
@@ -58,17 +89,71 @@ export function createOfflineServer(engine, { port = 5180, isReady = () => true,
       try { input = JSON.parse(text) } catch { throw new DomainError('SCHEMA_INVALID', 422) }
       // Bounded JSON parser + strict per-route shapes. No URLs, commands, secrets or real adapters.
       let result
-      if (path === '/nodes') result = engine.register(actor, input)
+      if (path === '/lifecycles') result = lifecycles.create(actor, input, request.headers['idempotency-key'])
+      else if (/^\/lifecycles\/sim-[a-zA-Z0-9-]+\/(prepare|approve|run|next-cycle|refresh-inventory)$/.test(path)) {
+        const [, , id, action] = path.split('/')
+        if (action === 'next-cycle') result = lifecycles.nextCycle(actor, id, input)
+        else { shape(input, []); result = action === 'refresh-inventory' ? lifecycles.refreshInventory(actor, id) : lifecycles[action](actor, id) }
+      }
+      else if (/^\/delivery-evidence\/sim-[a-zA-Z0-9-]+\/(observe|signoff)$/.test(path)) {
+        const [, , id, action] = path.split('/')
+        result = action === 'observe' ? evidence.observe(actor,id,input,request.headers['idempotency-key']) : evidence.signoff(actor,id,input)
+      }
+      else if (path === '/batch-assets') result = batchAssets.register(actor, input, request.headers['idempotency-key'])
+      else if (path === '/batches') result = batches.create(actor, input, request.headers['idempotency-key'])
+      else if (/^\/batches\/sim-[a-zA-Z0-9-]+\/(approve|release|prepare|approve-wave|run|stop|child-action|supersede-wave)$/.test(path)) {
+        const [, , id, action] = path.split('/')
+        if (action === 'approve') result = batches.approve(actor, id, input)
+        else if (action === 'release') result = batches.release(actor, id, input)
+        else if (action === 'approve-wave') result = batches.approveWave(actor, id, input)
+        else if (action === 'run') result = batches.run(actor, id, input)
+        else if (action === 'child-action') result = batches.childAction(actor, id, input)
+        else if (action === 'supersede-wave') result = batches.supersedeWave(actor, id, input)
+        else { shape(input, []); result = action === 'prepare' ? batches.prepare(actor, id, request.headers['idempotency-key']) : batches.stop(actor, id) }
+      }
+      else if (path === '/recipe-drafts') result = recipes.draft(actor, input, request.headers['idempotency-key'])
+      else if (/^\/recipe-drafts\/sim-[a-zA-Z0-9-]+\/(edit|publish)$/.test(path)) {
+        const [, , id, action] = path.split('/')
+        result = action === 'edit' ? recipes.edit(actor, id, input) : recipes.publish(actor, id, input)
+      }
+      else if (/^\/recipes\/sim-[a-zA-Z0-9-]+\/retire$/.test(path)) { shape(input, []); result = recipes.retire(actor, path.split('/')[2]) }
+      else if (path === '/deployments') result = deployments.create(actor, input, request.headers['idempotency-key'])
+      else if (path === '/notification-sink') result = deployments.notifications.setMode(actor, input)
+      else if (/^\/deployments\/sim-[a-zA-Z0-9-]+\/(prepare|approve|run|stop|retry-acceptance|prepare-recovery|approve-recovery|run-recovery|send-alert|reconcile-alert|ack-alert)$/.test(path)) {
+        const [, , key, action] = path.split('/')
+        if (['send-alert', 'reconcile-alert', 'ack-alert'].includes(action)) result = deployments.alertAction(actor, key, action, input)
+        else if (action === 'prepare-recovery') result = deployments.prepareRecovery(actor, key, input)
+        else {
+          shape(input, [])
+          if (action === 'approve-recovery') result = deployments.approveRecovery(actor, key)
+          else if (action === 'run-recovery') result = deployments.runRecovery(actor, key)
+          else if (action === 'prepare') result = deployments.prepare(actor, key)
+          else if (action === 'approve') result = deployments.approve(actor, key)
+          else if (action === 'run') result = deployments.run(actor, key)
+          else if (action === 'stop') result = deployments.stop(actor, key)
+          else result = deployments.prepare(actor, key, true)
+        }
+      }
+      else if (path === '/nodes') result = engine.register(actor, input)
       else if (path === '/crash-lab/runs') result = engine.runCrashExperiment(actor, input)
-      else if (/^\/nodes\/sim-[a-zA-Z0-9-]+\/observe$/.test(path)) { shape(input, []); result = engine.observe(actor, path.split('/')[2]) }
+      else if (/^\/nodes\/sim-[a-zA-Z0-9-]+\/observe$/.test(path)) { shape(input, []); assertNotBatchNode(engine, path.split('/')[2]); assertNotLifecycleNode(engine, path.split('/')[2]); result = engine.observe(actor, path.split('/')[2]) }
       else if (path === '/images') result = engine.addImage(actor, input)
       else if (path === '/template-drafts') result = engine.draft(actor, input)
-      else if (path === '/plans') result = engine.plan(actor, input)
-      else if (path === '/jobs') result = engine.submit(actor, input, request.headers['idempotency-key'])
+      else if (path === '/plans') { assertNotBatchNode(engine, input?.node_id); assertNotLifecycleNode(engine, input?.node_id); result = engine.plan(actor, input) }
+      else if (path === '/jobs') {
+        if (typeof input?.plan_id !== 'string') throw new DomainError('SCHEMA_INVALID')
+        assertNotBatchNode(engine, engine.must('plan', input.plan_id).node_id)
+        assertNotLifecycleNode(engine, engine.must('plan', input.plan_id).node_id)
+        result = engine.submit(actor, input, request.headers['idempotency-key'])
+      }
       else {
         const match = /^\/(plans|template-drafts|templates|jobs)\/(sim-[a-zA-Z0-9-]+)\/(approve|edit|publish|retire|advance|stop-after-current-step|reconcile|recovery-plans)$/.exec(path)
         if (!match) throw new DomainError('NOT_FOUND', 404)
         const [, collection, key, action] = match
+        if (collection === 'plans') assertNotBatchNode(engine, engine.must('plan', key).node_id)
+        if (collection === 'jobs') assertNotBatchNode(engine, engine.must('job', key).node_id)
+        if (collection === 'plans') assertNotLifecycleNode(engine, engine.must('plan', key).node_id)
+        if (collection === 'jobs') assertNotLifecycleNode(engine, engine.must('job', key).node_id)
         if (collection === 'plans' && action === 'approve') result = engine.approve(actor, key, input)
         else if (collection === 'template-drafts' && action === 'edit') result = engine.editDraft(actor, key, input)
         else if (collection === 'template-drafts' && action === 'publish') result = engine.publish(actor, key, input)

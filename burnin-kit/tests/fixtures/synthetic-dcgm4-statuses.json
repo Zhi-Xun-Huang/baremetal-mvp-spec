@@ -1,0 +1,12 @@
+{
+  "metadata": {"version": "4.4.1", "fixture": "synthetic, not captured from hardware"},
+  "DCGM Diagnostic": {
+    "test_categories": [{"category": "Synthetic", "tests": [
+      {"name": "software", "results": [{"entity_group": "GPU", "entity_group_id": 1, "entity_id": 0, "status": "Pass"}]},
+      {"name": "pcie", "results": [{"entity_group": "GPU", "entity_group_id": 1, "entity_id": 0, "status": "Warn", "warnings": [{"warning": "Synthetic warning", "error_id": 0}]}]},
+      {"name": "memory", "results": [{"entity_group": "GPU", "entity_group_id": 1, "entity_id": 0, "status": "Fail"}]},
+      {"name": "targeted_power", "results": [{"entity_group": "GPU", "entity_group_id": 1, "entity_id": 0, "status": "Skip"}]},
+      {"name": "synthetic_unsupported", "results": [{"entity_group": "GPU", "entity_group_id": 1, "entity_id": 0, "status": "Not Supported"}]}
+    ]}]
+  }
+}

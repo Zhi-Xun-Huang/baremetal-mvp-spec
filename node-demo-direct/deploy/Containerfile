@@ -1,0 +1,59 @@
+# W-14 C5: Containerfile for AIDC Bare-Metal Management Platform (3b Direct API)
+# Includes Node.js 24 LTS + Python 3.12 + openstacksdk==4.4.0.
+# Security invariant: NO secrets, credentials, or .state data are baked into the image.
+
+FROM node:24-bookworm-slim
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    AIDC_BRIDGE_MODE=local \
+    AIDC_STATE_DIR=/app/.state \
+    AIDC_JOBENGINE_DB=/app/.state/jobengine.sqlite \
+    AIDC_RUNS_DIR=/app/.state/runs \
+    AIDC_OS_CREDENTIALS_CONFIG=/etc/aidc-demo/credentials/openstack.json
+
+# Install Python 3 and minimal runtime dependencies
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      python3 \
+      python3-pip \
+      python3-venv \
+      ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+# Create an isolated Python virtualenv with pinned OpenStack SDK
+RUN python3 -m venv /opt/aidc-venv \
+    && /opt/aidc-venv/bin/pip install --upgrade pip \
+    && /opt/aidc-venv/bin/pip install "openstacksdk==4.4.0" "keystoneauth1>=5.6.0"
+
+ENV PATH="/opt/aidc-venv/bin:${PATH}" \
+    AIDC_PYTHON_BIN="/opt/aidc-venv/bin/python3"
+
+# Create non-root service user and runtime mount points
+RUN groupadd --system --gid 10001 aidc \
+    && useradd --system --uid 10001 --gid aidc --home-dir /app --shell /usr/sbin/nologin aidc \
+    && mkdir -p /app/.state /etc/aidc-demo/credentials \
+    && chown -R aidc:aidc /app /etc/aidc-demo
+
+WORKDIR /app
+
+# Install Node dependencies first for layer caching
+COPY package.json package-lock.json ./
+RUN npm ci
+
+# Copy application source (excluding .state, private, credentials via .dockerignore / explicit copy)
+COPY contracts ./contracts
+COPY server ./server
+COPY scripts ./scripts
+COPY ui ./ui
+COPY index.html tsconfig.json vite.config.ts ./
+
+# Build frontend static bundle
+RUN npx vite build && chown -R aidc:aidc /app
+
+VOLUME ["/app/.state", "/etc/aidc-demo/credentials"]
+
+USER aidc:aidc
+EXPOSE 5373 5380
+
+CMD ["node", "server/server.mjs"]

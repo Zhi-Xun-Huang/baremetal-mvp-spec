@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { ref, computed, reactive, onMounted } from 'vue'
+import { ref, computed, reactive, watch, onMounted } from 'vue'
 import { offlineApi, offlineActor, OfflineApiError } from '../offline/client'
+import { platformText, evidenceJson } from '../offline/presentation'
 import type {
   OfflineDashboard, SimNode, SimPlan, SimApproval, SimDetails, SimTemplate, Eligibility, CrashCase, CrashRun,
 } from '../offline/types'
@@ -9,10 +10,24 @@ import type {
 const TEMPLATE_KINDS = ['raid', 'configdrive', 'erase', 'acceptance'] as const
 const TERMINAL_STATES = ['succeeded', 'failed', 'blocked', 'cancelled']
 const MAX_TICKS = 40
+// New ax-01-fail..ax-12-unknown fault IDs; only selectable for operations that run the acceptance matrix.
+const ACCEPTANCE_FAULT_OPERATIONS = ['acceptance_check', 'reboot_graceful']
+const ACCEPTANCE_FAULT_ID_RE = /^ax-\d{2}-(fail|unknown)$/
+function isAcceptanceFaultId(id: string) { return ACCEPTANCE_FAULT_ID_RE.test(id) }
 
 interface DraftWithDiff extends SimTemplate { diff?: { before: unknown; after: unknown } }
+// Optional node.checks metadata; a server without these fields still renders (all extra fields optional).
+interface CheckMeta { check_id: string; result: string; waiting: boolean; label?: string; required?: boolean; reason_code?: string | null; deployment_generation?: number }
+// Optional dashboard catalog DTOs; absent on a server that predates the acceptance matrix catalog.
+interface AcceptanceCheckCatalogEntry { check_id: string; label: string }
+interface AcceptanceScenarioEntry { id: string; check_id: string; result: 'fail' | 'unknown'; label: string }
+interface DashboardWithAcceptance extends OfflineDashboard {
+  acceptance_checks?: AcceptanceCheckCatalogEntry[]
+  acceptance_scenarios?: AcceptanceScenarioEntry[]
+}
 
 const dashboard = ref<OfflineDashboard | null>(null)
+const dashboardExt = computed<DashboardWithAcceptance | null>(() => dashboard.value)
 const connected = ref(false)
 const error = ref('')
 const mutationFault = ref(false)
@@ -32,7 +47,7 @@ function describeError(e: unknown): string {
   if (raw === 'SESSION_REQUIRED') connected.value = false
   if (raw === 'CLOCK_UNCERTAIN' || raw === 'STORAGE_UNAVAILABLE') mutationFault.value = true
   const map: Record<string, string> = {
-    SESSION_REQUIRED: '離線連線已失效（伺服器可能已重啟，舊 nonce 不再有效）；請按「重新連線」，不會自動重送任何提交。',
+    SESSION_REQUIRED: '連線已失效（伺服器可能已重啟）；請按「重新連線」，系統不會自動重送任何提交。',
     NODE_BUSY: '此節點目前被另一個 job 持有 fence，忙碌中，不能建立新計畫或提交。',
     PLAN_CHANGED: '計畫綁定的節點 revision/generation 或模板／映像 digest 已改變，需重新凍結計畫。',
     APPROVAL_EXPIRED: '計畫／核准已逾時效（15 分鐘），需重新凍結並核准。',
@@ -40,7 +55,11 @@ function describeError(e: unknown): string {
     APPROVAL_BINDING_INVALID: '核准與計畫不匹配，或核准者與建立者角色相同。',
     IDEMPOTENCY_CONFLICT: '相同 idempotency key 但內容不同；請勿變更 key，若要新提交需新計畫。',
     DUPLICATE_SUBMISSION: '此步驟已經提交過一次 claim，不可重複提交。',
-    ACCESS_DENIED: '目前合成角色沒有權限執行此操作。',
+    ACCESS_DENIED: '目前操作角色沒有權限執行此操作。',
+    SYNTHETIC_TARGET_ONLY: '名稱格式不正確；請使用 sim- 開頭的小寫英數字與連字號。',
+    OFFLINE_API_ERROR: '服務回覆異常；請重新讀取狀態，不要重複提交。',
+    SCENARIO_OPERATION_MISMATCH: '此驗收情境只適用於基本驗收或正常重開；請重新選擇操作或情境。',
+    OS_ACCEPTANCE_UNKNOWN: '必要驗收項目仍有未知結果，尚未達成就緒條件。',
     STATE_NOT_ALLOWED: '目前狀態不允許此操作。',
     FENCE_MISSING: '此 job 未持有節點 fence，無法推進。',
     RECOVERY_EVIDENCE_REQUIRED: '不符合復原證據要求（需原本 boot-failed 且已寫入的 job）。',
@@ -60,10 +79,10 @@ function describeError(e: unknown): string {
     PLAN_BLOCKED: '計畫被政策阻擋（reasons 不為空），無法核准／提交。',
     IDEMPOTENCY_KEY_REQUIRED: 'Idempotency key 格式不正確。',
     DRAFT_CONFLICT: '草稿已被改變或非本角色建立，revision 不符。',
-    CLOCK_UNCERTAIN: '時鐘回退或時間證據無效：停止所有模擬寫入，保留 fence 與資料；重新連線／重啟不會解除此鎖。',
-    STORAGE_UNAVAILABLE: '資料保存失敗：停止模擬寫入，不自動重送；保留資料庫與 logs 供離線檢查。',
+    CLOCK_UNCERTAIN: '時鐘回退或時間證據無效：停止所有寫入操作，保留 fence 與資料；重新連線／重啟不會解除此鎖。',
+    STORAGE_UNAVAILABLE: '資料保存失敗：停止寫入操作，不自動重送；保留資料庫與紀錄供後續檢查。',
     PROFILE_CHANGED: '凍結的 profile 版本／digest 不符，禁止推進。',
-    PROFILE_INVALID: 'Profile kind 或設定不符合離線政策。',
+    PROFILE_INVALID: 'Profile kind 或設定不符合平台政策。',
     LEGACY_PROFILE_UNPINNED: '此歷史 plan 沒有凍結 profile，不可執行；保留舊結果，另建新計畫。',
     PLAN_ALREADY_SUBMITTED: '此計畫已有任務，不能再次核准／建立第二個 job；需新 plan。',
   }
@@ -101,6 +120,20 @@ const selectedNodeId = ref<string | null>(null)
 const newNodeName = ref('sim-')
 const eligibility = ref<Eligibility[]>([])
 const selectedNode = computed(() => dashboard.value?.nodes.find(n => n.id === selectedNodeId.value) ?? null)
+const acceptanceCatalogLabels = computed(() => {
+  const map: Record<string, string> = {}
+  for (const c of dashboardExt.value?.acceptance_checks ?? []) map[c.check_id] = c.label
+  return map
+})
+const acceptanceCheckRows = computed(() => (selectedNode.value?.checks ?? []).map((c: CheckMeta) => ({
+  check_id: c.check_id,
+  label: c.label ?? acceptanceCatalogLabels.value[c.check_id] ?? c.check_id,
+  required: c.required,
+  result: c.result,
+  waiting: c.waiting,
+  reason_code: c.reason_code ?? null,
+  generation: c.deployment_generation,
+})))
 const canOperate = computed(() => connected.value && !mutationFault.value && !dashboard.value?.runtime?.blocked && offlineActor.value === 'operator' && !busyAny.value)
 const canApprove = computed(() => connected.value && !mutationFault.value && !dashboard.value?.runtime?.blocked && offlineActor.value === 'approver' && !busyAny.value)
 
@@ -168,6 +201,16 @@ const templateIds = reactive<Record<string, string>>({ raid: '', configdrive: ''
 const currentPlan = ref<SimPlan | null>(null)
 const currentApproval = ref<SimApproval | null>(null)
 const submitKey = computed(() => currentPlan.value?.id ?? '')
+
+// Legacy 7-fault fallback when an older server has no acceptance-matrix catalog.
+const legacyFaultOptions = computed(() => (dashboard.value?.faults ?? ['success']).filter(id => !isAcceptanceFaultId(id)))
+const acceptanceFaultOptions = computed(() => (
+  ACCEPTANCE_FAULT_OPERATIONS.includes(operation.value) ? (dashboardExt.value?.acceptance_scenarios ?? []) : []
+))
+// Changing the (not-yet-frozen) operation select never touches an already-frozen plan's fault.
+watch(operation, (op) => {
+  if (isAcceptanceFaultId(fault.value) && !ACCEPTANCE_FAULT_OPERATIONS.includes(op)) fault.value = 'success'
+})
 
 function selectedTemplateIds() { return TEMPLATE_KINDS.map(k => templateIds[k]).filter((value): value is string => typeof value === 'string' && value.length > 0) }
 
@@ -359,10 +402,11 @@ async function loadCrashLab() {
     const [cases, runs] = await Promise.all([offlineApi.crashCases(), offlineApi.crashRuns()])
     crashCases.value = cases; crashRuns.value = runs
     if (crashRun.value) crashRun.value = runs.find(run => run.id === crashRun.value?.id) ?? crashRun.value
-  } catch (e) { error.value = e instanceof OfflineApiError && e.message === 'NOT_FOUND' ? '目前 API 尚未載入故障實驗室；請在自己的終端重新啟動 pnpm offline，再按重新連線。既有資料不需刪除。' : describeError(e) }
+  } catch (e) { error.value = e instanceof OfflineApiError && e.message === 'NOT_FOUND' ? '目前服務尚未載入故障驗證功能；請重新啟動服務後按「重新連線」。既有資料不需刪除。' : describeError(e) }
   finally { busy.labLoad = false }
 }
 async function openCrashLab() { activeTab.value = 'lab'; await loadCrashLab() }
+function pickCrashRun(run: CrashRun) { crashRun.value = run; crashCaseId.value = run.case_id }
 async function runCrashLab() {
   busy.labRun = true; error.value = ''
   try {
@@ -376,13 +420,13 @@ async function runCrashLab() {
 <template>
   <div class="page offline-workbench" data-testid="offline-workbench">
     <div class="page-heading">
-      <h1>離線模擬工作台</h1>
-      <p>純離線 simulator（candidate /offline-api/v1）；角色為合成展示，非真實身分驗證／SSO／資格認證；零實機 I/O。</p>
+      <h1>流程工作台</h1>
+      <p>建立操作計畫、核准任務並追蹤執行結果。</p>
     </div>
 
     <div class="panel compact">
       <div class="row">
-        <label>合成角色（非真實登入）
+        <label>操作角色
           <select data-testid="offline-role" v-model="offlineActor" :disabled="busyAny">
             <option value="viewer">viewer（唯讀）</option>
             <option value="operator">operator</option>
@@ -391,14 +435,14 @@ async function runCrashLab() {
         </label>
         <button type="button" @click="connect" :disabled="busyAny">{{ busy.connect ? '連線中…' : '重新連線' }}</button>
         <button type="button" @click="loadDashboard(true)" :disabled="busyAny || !connected">{{ busy.dashboard ? '讀取中…' : '重新讀取儀表板' }}</button>
-        <span class="status" :class="connected ? 'ok' : 'warn'">{{ connected ? '已連線（本次 nonce 有效）' : '尚未連線' }}</span>
+        <span class="status" :class="connected ? 'ok' : 'warn'">{{ connected ? '已連線' : '尚未連線' }}</span>
       </div>
-      <p v-if="dashboard" class="hint">模式：{{ dashboard.mode }}；重啟後 nonce 失效需手動重新連線，不自動重送任何提交。</p>
+      <p v-if="dashboard" class="hint">服務重啟後請重新連線；已提交的任務不會自動重送。</p>
     </div>
 
     <div v-if="error" class="panel error-panel" data-testid="offline-error">{{ error }}</div>
     <div v-if="dashboard?.runtime?.blocked" class="panel error-panel" data-testid="offline-runtime-blocked" role="alert">
-      {{ dashboard.runtime.reason }}：服務為唯讀，禁止新模擬寫入。不自動重送、不解除 fence；重新連線／重啟不會清除已保存的故障鎖。保留資料庫供離線檢查，沒有 reset 端點。
+      {{ dashboard.runtime.reason }}：服務目前為唯讀，禁止新的寫入操作。系統不會自動重送、也不會解除 fence；重新連線或重啟都不會清除已保存的故障鎖，且沒有重置端點。保留資料供後續檢查。
     </div>
 
     <div class="tabs">
@@ -406,46 +450,45 @@ async function runCrashLab() {
       <button type="button" :class="{ active: activeTab === 'templates' }" @click="activeTab = 'templates'">範本與映像</button>
       <button type="button" :class="{ active: activeTab === 'jobs' }" @click="activeTab = 'jobs'">任務與證據</button>
       <button type="button" :class="{ active: activeTab === 'audit' }" @click="activeTab = 'audit'">稽核與告警</button>
-      <button type="button" data-testid="offline-crash-tab" :class="{ active: activeTab === 'lab' }" @click="openCrashLab" :disabled="busyAny">故障實驗室</button>
+      <button type="button" data-testid="offline-crash-tab" :class="{ active: activeTab === 'lab' }" @click="openCrashLab" :disabled="busyAny">故障驗證</button>
     </div>
 
     <section v-show="activeTab === 'lab'" class="panel" data-testid="offline-crash-lab">
-      <h2>隔離故障實驗室：C1～C8</h2>
-      <p class="hint">兩個獨立記憶體 SQLite 模型；不回復／覆寫現有平台 DB，不提交工作台任務，不操作任何真實機器。此處的通過只表示合成檢查吻合，不是 production qualification。</p>
+      <h2>故障驗證：C1～C8</h2>
+      <p class="hint">檢查故障切點、恢復紀錄與資源隔離。驗證結果獨立保存，不影響既有任務。</p>
       <div class="row">
-        <label>固定合成情境
+        <label>固定情境
           <select data-testid="offline-crash-case" v-model="crashCaseId" :disabled="busyAny">
             <option v-for="c in crashCases" :key="c.id" :value="c.id">{{ c.id }} · {{ c.title }}</option>
           </select>
         </label>
-        <button type="button" data-testid="offline-crash-run" @click="runCrashLab" :disabled="!canOperate || !crashCases.length">{{ busy.labRun ? '模擬中…' : '執行隔離模型' }}</button>
-        <button type="button" @click="loadCrashLab" :disabled="busyAny">重新讀取實驗紀錄</button>
+        <button type="button" data-testid="offline-crash-run" @click="runCrashLab" :disabled="!canOperate || !crashCases.length">{{ busy.labRun ? '執行中…' : '執行故障驗證' }}</button>
+        <button type="button" @click="loadCrashLab" :disabled="busyAny">重新讀取驗證紀錄</button>
       </div>
       <p>{{ crashCases.find(c => c.id === crashCaseId)?.description }}</p>
       <div v-if="crashRun" data-testid="offline-crash-result">
         <h3>{{ crashRun.case_id }} · {{ crashRun.title }}</h3>
-        <p>{{ crashRun.mode }} · checks={{ crashRun.outcome }} · id={{ crashRun.id }}</p>
-        <p>外部 mock 實際呼叫={{ crashRun.external.calls }}；阻擋晚到呼叫={{ crashRun.external.late_calls_prevented }}；舊 sender 已撤銷={{ crashRun.external.sender_revoked }}；effect={{ crashRun.external.effect_state }}</p>
-        <p class="warn">實驗室的 debug call count 不是平台可採用的「硬體已停止」證據。</p>
-        <table>
-          <thead><tr><th>階段</th><th>job</th><th>intent</th><th>fence</th><th>平台 claim count</th><th>deadline tick</th><th>原結果</th></tr></thead>
+        <p>情境檢查：checks={{ crashRun.outcome }} · id={{ crashRun.id }}</p>
+        <p>呼叫紀錄={{ crashRun.external.calls }}；阻擋延遲呼叫={{ crashRun.external.late_calls_prevented }}；舊發送者已撤銷={{ crashRun.external.sender_revoked }}；effect={{ crashRun.external.effect_state }}</p>
+        <p class="warn">呼叫次數不代表作業已停止。</p>
+        <div class="crash-table"><table>
+          <thead><tr><th>階段</th><th>job／域診斷</th><th>intent</th><th>fence</th><th>平台 claim count</th><th>deadline tick</th><th>原結果</th></tr></thead>
           <tbody><tr v-for="stage in (['before', 'recovered', 'final'] as const)" :key="stage"><td>{{ stage }}</td><td>{{ crashRun[stage].job_state }}</td><td>{{ crashRun[stage].intent_state }}</td><td>{{ crashRun[stage].fence }}</td><td>{{ crashRun[stage].submission_count }}</td><td>{{ crashRun[stage].deadline_tick ?? '未開始' }}</td><td>{{ crashRun[stage].original_result }}</td></tr></tbody>
-        </table>
-        <h3>模型檢查</h3>
-        <ul><li v-for="(check, index) in crashRun.checks" :key="index" :class="check.pass ? 'pass' : 'fail'">{{ check.pass ? 'pass' : 'fail' }} · {{ check.name }} · {{ check.detail }}</li></ul>
-        <h3>切點／恢复 trace</h3>
-        <ol><li v-for="item in crashRun.trace" :key="item.seq">#{{ item.seq }} {{ item.actor }} · {{ item.action }} · {{ item.detail }}</li></ol>
-        <ul><li v-for="(limit, index) in crashRun.limitations" :key="index">{{ limit }}</li></ul>
+        </table></div>
+        <h3>驗證項目</h3>
+        <ul class="crash-checks"><li v-for="(check, index) in crashRun.checks" :key="index" :class="check.pass ? 'pass' : 'fail'">{{ check.pass ? 'pass' : 'fail' }} · {{ platformText(check.name) }} · {{ platformText(check.detail) }}</li></ul>
+        <h3>故障與恢復紀錄</h3>
+        <ol><li v-for="item in crashRun.trace" :key="item.seq">#{{ item.seq }} {{ item.actor }} · {{ item.action }} · {{ platformText(item.detail) }}</li></ol>
       </div>
-      <h3>已保存實驗（重新開網頁可重讀；不自動再跑）</h3>
-      <ul data-testid="offline-crash-history"><li v-for="run in crashRuns" :key="run.id"><button type="button" @click="crashRun = run">{{ run.case_id }} · {{ run.outcome }} · {{ run.id }}</button></li></ul>
+      <h3>已保存驗證紀錄（重新開啟頁面可重讀；系統不會自動重跑）</h3>
+      <ul data-testid="offline-crash-history"><li v-for="run in crashRuns" :key="run.id"><button type="button" @click="pickCrashRun(run)">{{ run.case_id }} · {{ run.outcome }} · {{ run.id }}</button></li></ul>
     </section>
 
     <!-- 工作流程 -->
     <section v-show="activeTab === 'workflow'" class="panel">
       <h2>節點</h2>
       <div class="row">
-        <label>新節點名稱（限 sim-* 合成名稱）
+        <label>新節點名稱（需以 sim- 開頭）
           <input data-testid="offline-new-node-name" v-model="newNodeName" placeholder="sim-node-x" />
         </label>
         <button type="button" data-testid="offline-register-node" @click="registerNode" :disabled="!canOperate || busy.node">{{ busy.node ? '登記中…' : '登記節點（入庫）' }}</button>
@@ -457,12 +500,12 @@ async function runCrashLab() {
             <option v-for="n in dashboard?.nodes ?? []" :key="n.id" :value="n.id">{{ n.name }} · {{ n.id }}</option>
           </select>
         </label>
-        <button type="button" @click="refreshEligibility" :disabled="!selectedNodeId || busy.eligibility">{{ busy.eligibility ? '更新中…' : '重新整理 eligibility' }}</button>
-        <button type="button" data-testid="offline-observe" @click="observeNode" :disabled="!selectedNodeId || !canOperate">模擬重新觀測（不刷新 inventory／不解除 fence）</button>
+        <button type="button" @click="refreshEligibility" :disabled="!selectedNodeId || busy.eligibility">{{ busy.eligibility ? '更新中…' : '重新整理操作可用性' }}</button>
+        <button type="button" data-testid="offline-observe" @click="observeNode" :disabled="!selectedNodeId || !canOperate">重新觀測（不刷新盤點資料／不解除 fence）</button>
       </div>
 
       <div v-if="selectedNode" class="node-state">
-        <p><strong>六維狀態：</strong>asset={{ selectedNode.asset_status ?? 'registered（本地入庫意圖）' }} ／ provision={{ selectedNode.provision }} ／ power={{ selectedNode.power }} ／ job={{ [...(dashboard?.jobs ?? [])].reverse().find(j => j.node_id === selectedNode?.id)?.state ?? 'unknown（未有任務）' }} ／ readiness={{ selectedNode.readiness }} ／ health={{ selectedNode.health }}</p>
+        <p><strong>六維狀態：</strong>asset={{ selectedNode.asset_status ?? 'registered（尚無資產狀態）' }} ／ provision={{ selectedNode.provision }} ／ power={{ selectedNode.power }} ／ job={{ [...(dashboard?.jobs ?? [])].reverse().find(j => j.node_id === selectedNode?.id)?.state ?? 'unknown（未有任務）' }} ／ readiness={{ selectedNode.readiness }} ／ health={{ selectedNode.health }}</p>
         <p>maintenance={{ selectedNode.maintenance }} ／ revision={{ selectedNode.revision }} ／ generation={{ selectedNode.generation }}</p>
         <p>readiness={{ selectedNode.readiness }} ／ workload_ready={{ selectedNode.workload_ready }} ／ vif={{ selectedNode.vif }} ／ write_completed={{ selectedNode.write_completed }}</p>
         <p>RAID：{{ selectedNode.raid ? selectedNode.raid.layout + '／sync=' + selectedNode.raid.sync : '（尚未建立）' }}</p>
@@ -471,15 +514,32 @@ async function runCrashLab() {
         <p v-if="selectedNode.checks?.length">固定驗收（AX-01~12）：
           <span v-for="c in selectedNode.checks" :key="c.check_id" :class="c.result">{{ c.check_id }}={{ c.result }}{{ c.waiting ? '(waiting)' : '' }} </span>
         </p>
-        <p class="hint">所有狀態皆為本地 SQLite 模擬紀錄，sim-only，非真實硬體觀測。</p>
+      </div>
+
+      <div v-if="selectedNode && acceptanceCheckRows.length" class="ax-table" data-testid="offline-acceptance-checks">
+        <h3>驗收矩陣明細</h3>
+        <table>
+          <thead><tr><th>id</th><th>label</th><th>required</th><th>result</th><th>waiting</th><th>reason_code</th><th>generation</th></tr></thead>
+          <tbody>
+            <tr v-for="c in acceptanceCheckRows" :key="c.check_id">
+              <td>{{ c.check_id }}</td>
+              <td>{{ c.label }}</td>
+              <td>{{ c.required === undefined ? '—' : c.required }}</td>
+              <td :class="c.result">{{ c.result }}</td>
+              <td>{{ c.waiting }}</td>
+              <td>{{ c.reason_code ?? '（無）' }}</td>
+              <td>{{ c.generation ?? '—' }}</td>
+            </tr>
+          </tbody>
+        </table>
       </div>
 
       <div v-if="selectedNodeId" class="eligibility-list">
-        <h3>操作可用性（離線模擬）</h3>
-        <p class="hint">離線模式不限制節點 provision／電源目標狀態或觀測過期；仍檢查必要輸入、核准、fence 與未知任務隔離。</p>
+        <h3>操作可用性</h3>
+        <p class="hint">目前不限制節點 provision／電源目標狀態或觀測是否過期；仍會檢查必要輸入、核准、fence 與未知任務的隔離。</p>
         <ul data-testid="offline-eligibility-list">
           <li v-for="e in eligibility" :key="e.operation" :class="{ allowed: e.allowed, blocked: !e.allowed }">
-            <strong>{{ e.label }}</strong>（{{ e.operation }}）：{{ e.allowed ? '可用' : '禁止 — ' + e.reasons.join('、') }}
+            <strong>{{ platformText(e.label) }}</strong>（{{ e.operation }}）：{{ e.allowed ? '可用' : '禁止 — ' + e.reasons.join('、') }}
           </li>
         </ul>
       </div>
@@ -493,12 +553,17 @@ async function runCrashLab() {
       <div class="row">
         <label>操作
           <select data-testid="offline-operation" v-model="operation">
-            <option v-for="o in (dashboard?.operations ?? []).filter(o => !['asset_register', 'failure_reconcile'].includes(o.operation))" :key="o.operation" :value="o.operation">{{ o.label }}（{{ o.operation }}）</option>
+            <option v-for="o in (dashboard?.operations ?? []).filter(o => !['asset_register', 'failure_reconcile'].includes(o.operation))" :key="o.operation" :value="o.operation">{{ platformText(o.label) }}（{{ o.operation }}）</option>
           </select>
         </label>
-        <label>故障情境（Fault Injection，純模擬）
+        <label>故障情境（用於故障驗證）
           <select data-testid="offline-fault" v-model="fault">
-            <option v-for="f in dashboard?.faults ?? ['success']" :key="f" :value="f">{{ f }}</option>
+            <optgroup v-if="acceptanceFaultOptions.length" label="驗收矩陣故障（AX-01~12）">
+              <option v-for="s in acceptanceFaultOptions" :key="s.id" :value="s.id">{{ s.label }}</option>
+            </optgroup>
+            <optgroup label="一般故障情境">
+              <option v-for="f in legacyFaultOptions" :key="f" :value="f">{{ f }}</option>
+            </optgroup>
           </select>
         </label>
       </div>
@@ -511,7 +576,7 @@ async function runCrashLab() {
         </label>
       </div>
       <div class="row">
-        <label>Timeout profile（凍結版本，非實機 timeout）
+        <label>Timeout profile（凍結版本）
           <select data-testid="offline-timeout-profile" v-model="timeoutProfileId">
             <option v-for="p in dashboard?.profiles?.filter(p => p.kind === 'timeout') ?? []" :key="p.id" :value="p.id">{{ p.id }} · v{{ p.version }} · step={{ Number(p.content.step_timeout_ms) / 1000 }}秒</option>
           </select>
@@ -545,8 +610,8 @@ async function runCrashLab() {
         <h3>目前計畫</h3>
         <p>id={{ currentPlan.id }} ／ state={{ currentPlan.state }} ／ fault={{ currentPlan.fault }} ／ digest={{ currentPlan.digest }}</p>
         <p v-if="currentPlan.reasons.length" class="warn">阻擋原因：{{ currentPlan.reasons.join('、') }}</p>
-        <p>影響範圍：{{ currentPlan.impact }}；逾期時間：{{ currentPlan.expires_at }}</p>
-        <p>步驟：{{ currentPlan.steps.join(' → ') }}</p>
+        <p>影響範圍：{{ currentPlan.node_id }} · {{ currentPlan.operation }}；逾期時間：{{ currentPlan.expires_at }}</p>
+        <p>步驟：{{ currentPlan.steps.map(platformText).join(' → ') }}</p>
         <p>refs.image={{ currentPlan.refs.image.id }}（{{ currentPlan.refs.image.digest }}）</p>
         <p data-testid="offline-frozen-profiles">profiles={{ currentPlan.refs.profiles?.timeout.id ?? 'legacy-unpinned' }} ／ {{ currentPlan.refs.profiles?.acceptance.id ?? 'legacy-unpinned' }}；版本與 digest 皆綁入 plan。</p>
         <ul>
@@ -617,12 +682,12 @@ async function runCrashLab() {
         </li>
       </ul>
 
-      <h2>離線候選 profiles（內建不可變版本，非自訂發布）</h2>
+      <h2>驗收與逾時設定</h2>
       <ul data-testid="offline-profiles">
-        <li v-for="p in dashboard?.profiles ?? []" :key="p.id">{{ p.kind }} · {{ p.id }} · v{{ p.version }} · digest={{ p.digest }} · {{ p.qualification }}<pre class="json-area">{{ JSON.stringify(p.content, null, 2) }}</pre></li>
+        <li v-for="p in dashboard?.profiles ?? []" :key="p.id">{{ p.kind }} · {{ p.id }} · v{{ p.version }} · digest={{ p.digest }} · {{ platformText(p.qualification) }}<pre class="json-area">{{ JSON.stringify(p.content, null, 2) }}</pre></li>
       </ul>
 
-      <h2>映像 metadata（sim-name 登記，無 bytes 上傳，無真實資格認證）</h2>
+      <h2>映像 metadata 登記（不含檔案上傳）</h2>
       <div class="row">
         <label>名稱<input v-model="newImageName" placeholder="sim-image-x" /></label>
         <label>用途
@@ -635,7 +700,7 @@ async function runCrashLab() {
         <button type="button" @click="addImage" :disabled="!canOperate || busy.image">{{ busy.image ? '登記中…' : '登記映像' }}</button>
       </div>
       <ul>
-        <li v-for="i in dashboard?.images ?? []" :key="i.id">{{ i.name }} · {{ i.purpose }} · {{ i.id }} · digest={{ i.digest }} · qualification={{ i.qualification }} · bytes_verified={{ i.bytes_verified }}</li>
+        <li v-for="i in dashboard?.images ?? []" :key="i.id">{{ i.name }} · {{ i.purpose }} · {{ i.id }} · digest={{ i.digest }} · 資格={{ platformText(i.qualification) }} · 檔案驗證={{ i.bytes_verified ? '已驗證' : '未驗證' }}</li>
       </ul>
     </section>
 
@@ -657,40 +722,40 @@ async function runCrashLab() {
         <h4>步驟（單次 claim／deadline）</h4>
         <ul>
           <li v-for="s in jobDetails.job.steps" :key="s.name">
-            {{ s.name }}：status={{ s.status }} ／ submission_count={{ s.submission_count }} ／ intent={{ s.intent ?? '-' }} ／ started_at={{ s.started_at ?? '-' }} ／ deadline={{ s.deadline ?? '-' }} ／ completed_at={{ s.completed_at ?? '-' }}<span v-if="s.reason"> ／ reason={{ s.reason }}</span>
+            {{ platformText(s.name) }}：status={{ s.status }} ／ submission_count={{ s.submission_count }} ／ intent={{ s.intent ?? '-' }} ／ started_at={{ s.started_at ?? '-' }} ／ deadline={{ s.deadline ?? '-' }} ／ completed_at={{ s.completed_at ?? '-' }}<span v-if="s.reason"> ／ reason={{ s.reason }}</span>
           </li>
         </ul>
 
         <div class="row">
           <button type="button" data-testid="offline-advance" @click="advanceOnce" :disabled="!canOperate || !canAdvanceJob || busy.advance">{{ busy.advance ? '推進中…' : '推進一個 tick' }}</button>
-          <button type="button" data-testid="offline-finish-job" @click="finishBounded" :disabled="!canOperate || !canAdvanceJob || busy.finish">{{ busy.finish ? '執行中…' : '執行至完成（最多 40 tick，遇 terminal/reconciling/awaiting_operator 或未知結果立刻停止）' }}</button>
-          <button type="button" data-testid="offline-stop" @click="stopJob" :disabled="!canOperate || isTerminalJob || busy.stop">{{ busy.stop ? '處理中…' : 'Stop after current step' }}</button>
+          <button type="button" data-testid="offline-finish-job" @click="finishBounded" :disabled="!canOperate || !canAdvanceJob || busy.finish">{{ busy.finish ? '執行中…' : '執行至完成（最多 40 步，遇 terminal／reconciling／awaiting_operator 或未知結果立刻停止，不會重試）' }}</button>
+          <button type="button" data-testid="offline-stop" @click="stopJob" :disabled="!canOperate || isTerminalJob || busy.stop">{{ busy.stop ? '處理中…' : '完成當前步驟後停止' }}</button>
           <button type="button" data-testid="offline-reconcile" @click="reconcileJob" :disabled="!canOperate || !canReconcileJob || busy.reconcile">{{ busy.reconcile ? '處理中…' : '唯讀對帳（reconcile）' }}</button>
           <button type="button" data-testid="offline-recovery" @click="createRecoveryPlan" :disabled="!canOperate || !canRecoverJob || busy.recovery">{{ busy.recovery ? '建立中…' : '為 boot-failed 建立復原計畫' }}</button>
         </div>
 
         <h4>事件（依 seq）</h4>
         <ul>
-          <li v-for="e in jobDetails.events" :key="e.seq">#{{ e.seq }} [{{ e.received_at }}] {{ e.type }}：{{ e.message }}</li>
+          <li v-for="e in jobDetails.events" :key="e.seq">#{{ e.seq }} [{{ e.received_at }}] {{ e.type }}：{{ platformText(e.message) }}</li>
         </ul>
 
-        <h4>模擬證據（artifacts）</h4>
+        <h4>驗收證據</h4>
         <div v-for="a in jobDetails.artifacts" :key="a.id" class="artifact">
-          <p>{{ a.kind }} · digest={{ a.digest }} · simulated={{ a.simulated }}</p>
-          <pre class="json-area">{{ JSON.stringify(a.payload, null, 2) }}</pre>
+          <p>{{ platformText(a.kind) }} · digest={{ a.digest }}</p>
+          <pre class="json-area">{{ evidenceJson(a.payload) }}</pre>
         </div>
       </div>
     </section>
 
     <!-- 稽核與告警 -->
     <section v-show="activeTab === 'audit'" class="panel">
-      <h2>本地告警（outbox-only，未冒充已投遞）</h2>
+      <h2>告警佇列</h2>
       <ul>
-        <li v-for="a in dashboard?.alerts ?? []" :key="a.id">{{ a.code }} · job={{ a.job_id }} · {{ a.reason }} · delivery={{ a.delivery }} · acknowledged={{ a.acknowledged }}</li>
+        <li v-for="a in dashboard?.alerts ?? []" :key="a.id">{{ a.code }} · job={{ a.job_id }} · {{ platformText(a.reason) }} · 投遞={{ platformText(a.delivery) }} · acknowledged={{ a.acknowledged }}</li>
       </ul>
       <h2>稽核紀錄</h2>
       <ul>
-        <li v-for="a in dashboard?.audit ?? []" :key="a.seq">#{{ a.seq }} [{{ a.time }}] {{ a.actor }} · {{ a.action }} · {{ a.target }} <span v-if="a.detail">· {{ a.detail }}</span></li>
+        <li v-for="a in dashboard?.audit ?? []" :key="a.seq">#{{ a.seq }} [{{ a.time }}] {{ a.actor }} · {{ platformText(a.action) }} · {{ a.target }} <span v-if="a.detail">· {{ a.detail }}</span></li>
       </ul>
     </section>
   </div>
@@ -727,5 +792,12 @@ async function runCrashLab() {
 .offline-workbench .job-list button.active { background: #0f766e; color: #fff; }
 .offline-workbench .artifact { background: #f8fafc; border: 1px solid #e2e8f0; padding: 0.3rem 0.5rem; margin-bottom: 0.4rem; }
 .offline-workbench button:disabled { opacity: 0.5; cursor: not-allowed; }
+.offline-workbench .crash-table { overflow-x: auto; }
+.offline-workbench .crash-table table { border-collapse: collapse; width: 100%; font-size: 0.85rem; }
+.offline-workbench .crash-table th, .offline-workbench .crash-table td { text-align: left; padding: 8px; border-bottom: 1px solid #e2e8f0; }
+.offline-workbench .ax-table { overflow-x: auto; margin-top: 0.5rem; }
+.offline-workbench .ax-table table { border-collapse: collapse; width: 100%; font-size: 0.85rem; }
+.offline-workbench .ax-table th, .offline-workbench .ax-table td { text-align: left; padding: 6px 8px; border-bottom: 1px solid #e2e8f0; }
+.offline-workbench .crash-checks li { display: block; margin: 0.4rem 0; }
 </style>
 
