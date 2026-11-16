@@ -26,7 +26,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { tr, locale, setLocale } from './i18n'
 import { theme, toggleTheme } from './theme'
 import { demoApi, operationId } from './client'
-import type { ActionId, ActionPlan, Acceptance, AssetMetadata, BatchDeployBatch, DemoState, GpuDetail, Job, Stage, StorageMode,StorageTarget,PowerTarget } from '../contracts/demo-api'
+import type { ActionId, ActionPlan, Acceptance, AssetMetadata, BatchDeployBatch, BatchReadyIpStatus, DemoState, GpuDetail, Job, Stage, StorageMode,StorageTarget,PowerTarget } from '../contracts/demo-api'
 import FlowPanel from './components/FlowPanel.vue'
 import KvmPanel from './components/KvmPanel.vue'
 import JobLogPanel from './components/JobLogPanel.vue'
@@ -45,7 +45,11 @@ import BatchReadyDialog from './components/BatchReadyDialog.vue'
 import BatchPrepareDialog from './components/BatchPrepareDialog.vue'
 import BatchEraseDialog from './components/BatchEraseDialog.vue'
 import BatchIpDialog from './components/BatchIpDialog.vue'
+import BatchRecycleDialog from './components/BatchRecycleDialog.vue'
+import BatchAcceptDialog from './components/BatchAcceptDialog.vue'
+import BatchCycleDialog from './components/BatchCycleDialog.vue'
 import BatchProgressBoard from './components/BatchProgressBoard.vue'
+import BatchReadyIpProgress from './components/BatchReadyIpProgress.vue'
 import {machineRemovalApi,onboardingApi,storageApprovalApi} from './onboarding-client'
 
 // Optional retry fields announced by the backend; read-only on this side.
@@ -294,7 +298,11 @@ const batchReadyEnabled = computed(() => state.value?.capabilities.batchReady ==
 const batchPrepareEnabled = computed(() => state.value?.capabilities.batchPrepare === true)
 const batchEraseEnabled = computed(() => state.value?.capabilities.batchErase === true)
 const batchIpEnabled = computed(() => state.value?.capabilities.batchIp === true)
-const batchAnyEnabled = computed(() => batchDeployEnabled.value || batchInspectEnabled.value || batchReadyEnabled.value || batchPrepareEnabled.value || batchEraseEnabled.value || batchIpEnabled.value)
+const batchRecycleEnabled = computed(() => state.value?.capabilities.batchRecycle === true)
+const batchAcceptEnabled = computed(() => state.value?.capabilities.batchAccept === true)
+const batchCycleEnabled = computed(() => state.value?.capabilities.batchCycle === true)
+const batchReadyWithIpEnabled = computed(() => state.value?.capabilities.batchReadyWithIp === true)
+const batchAnyEnabled = computed(() => batchDeployEnabled.value || batchInspectEnabled.value || batchReadyEnabled.value || batchPrepareEnabled.value || batchEraseEnabled.value || batchIpEnabled.value || batchRecycleEnabled.value || batchAcceptEnabled.value || batchCycleEnabled.value)
 const batchDispatchEnabled = computed(() => state.value?.capabilities.batchDispatch === true)
 const batchOpen = ref(false)
 const batchInspectOpen = ref(false)
@@ -302,14 +310,31 @@ const batchReadyOpen = ref(false)
 const batchPrepareOpen = ref(false)
 const batchEraseOpen = ref(false)
 const batchIpOpen = ref(false)
+const batchRecycleOpen = ref(false)
+const batchAcceptOpen = ref(false)
+const batchCycleOpen = ref(false)
 const batches = ref<BatchDeployBatch[]>([])
 const defaultBatchTemplate = ref('')
 let batchPollTimer: number | null = null
 let batchFetchInFlight = false
 
+/* ---------- Ready with IP Chain State & Polling ---------- */
+const CHAIN_STORAGE_KEY = 'aidc_active_ready_ip_chain'
+const activeChainId = ref<string>('')
+try {
+  const saved = sessionStorage.getItem(CHAIN_STORAGE_KEY)
+  if (saved) activeChainId.value = saved
+} catch { /* ignore */ }
+const activeChain = ref<BatchReadyIpStatus | null>(null)
+const boardSelectedBatchId = ref<string>('')
+
 const hasUnfinishedBatch = computed(() =>
   batches.value.some(b => ['confirmed', 'dispatching', 'draining', 'paused_restart', 'needs_reconciliation'].includes(b.status)),
 )
+const hasUnfinishedChain = computed(() => {
+  if (!activeChain.value) return Boolean(activeChainId.value)
+  return ['ip_running', 'ip_done', 'ready_running'].includes(activeChain.value.phase)
+})
 const hasBlockingBatch = computed(() =>
   batches.value.some(b => ['dispatching', 'draining', 'paused_restart', 'needs_reconciliation'].includes(b.status))
   || Boolean(state.value?.stages.some(s => !s.enabled && s.reason.includes('批次進行中或待核對'))),
@@ -325,8 +350,23 @@ function stopBatchPolling() {
 function scheduleBatchPoll() {
   stopBatchPolling()
   if (unmounted || document.hidden || !batchAnyEnabled.value) return
-  if (hasUnfinishedBatch.value) {
+  if (hasUnfinishedBatch.value || hasUnfinishedChain.value) {
     batchPollTimer = window.setTimeout(() => { void loadBatches() }, BATCH_POLL_MS)
+  }
+}
+
+async function loadChainStatus() {
+  if (!activeChainId.value) return
+  try {
+    const res = await demoApi.batchReadyIpGet(activeChainId.value)
+    activeChain.value = res
+  } catch (err: any) {
+    const msg = String(err?.message || err)
+    if (msg.includes('not found') || msg.includes('404')) {
+      activeChainId.value = ''
+      activeChain.value = null
+      try { sessionStorage.removeItem(CHAIN_STORAGE_KEY) } catch {}
+    }
   }
 }
 
@@ -340,6 +380,9 @@ async function loadBatches() {
     batches.value = res.batches ?? []
     defaultBatchTemplate.value = res.defaultTemplate ?? ''
     batchListFailed.value = false
+    if (activeChainId.value) {
+      await loadChainStatus()
+    }
   } catch {
     // Keep the last snapshot, but never let a failed read look like "no batches".
     if (!unmounted) batchListFailed.value = true
@@ -380,6 +423,24 @@ watch(batchIpEnabled, enabled => {
   }
 })
 
+watch(batchRecycleEnabled, enabled => {
+  if (!enabled) {
+    batchRecycleOpen.value = false
+  }
+})
+
+watch(batchAcceptEnabled, enabled => {
+  if (!enabled) {
+    batchAcceptOpen.value = false
+  }
+})
+
+watch(batchCycleEnabled, enabled => {
+  if (!enabled) {
+    batchCycleOpen.value = false
+  }
+})
+
 watch(batchAnyEnabled, enabled => {
   if (!enabled) {
     batchOpen.value = false
@@ -388,8 +449,14 @@ watch(batchAnyEnabled, enabled => {
     batchPrepareOpen.value = false
     batchEraseOpen.value = false
     batchIpOpen.value = false
+    batchRecycleOpen.value = false
+    batchAcceptOpen.value = false
+    batchCycleOpen.value = false
     batches.value = []
     defaultBatchTemplate.value = ''
+    activeChainId.value = ''
+    activeChain.value = null
+    try { sessionStorage.removeItem(CHAIN_STORAGE_KEY) } catch {}
     stopBatchPolling()
   } else {
     void loadBatches()
@@ -432,6 +499,131 @@ function openBatchIpDialog() {
   batchIpOpen.value = true
 }
 
+function openBatchRecycleDialog() {
+  if (!batchRecycleEnabled.value || !state.value?.capabilities.hardwareEnabled || anyBusy.value) return
+  batchRecycleOpen.value = true
+}
+
+function openBatchAcceptDialog() {
+  if (!batchAcceptEnabled.value || !state.value?.capabilities.hardwareEnabled || anyBusy.value) return
+  batchAcceptOpen.value = true
+}
+
+function openBatchCycleDialog() {
+  if (!batchCycleEnabled.value || !state.value?.capabilities.hardwareEnabled || anyBusy.value) return
+  batchCycleOpen.value = true
+}
+
+async function onBatchLocalClosed() {
+  batchAcceptOpen.value = false
+  batchCycleOpen.value = false
+  try {
+    applyState(await demoApi.state())
+  } catch { /* ignore */ }
+  schedulePoll()
+}
+
+interface BatchActionButton {
+  id: string
+  step?: number
+  testId: string
+  label: string
+  ariaLabel: string
+  title?: string
+  enabled: boolean
+  onClick: () => void
+}
+
+const batchActionButtons = computed<BatchActionButton[]>(() => [
+  {
+    id: 'batchIp',
+    testId: 'batch-ip-open',
+    label: tr('批次設定部署 IP'),
+    ariaLabel: tr('批次設定部署 IP'),
+    enabled: batchIpEnabled.value,
+    onClick: openBatchIpDialog,
+  },
+  {
+    id: 'batchPrepare',
+    step: 2,
+    testId: 'batch-prepare-open',
+    label: tr('批次回收至可管理'),
+    ariaLabel: tr('第 2 步：批次回收至可管理'),
+    title: tr('第 2 步：把機器退回 manageable；已部署的機器請用批次退役回收'),
+    enabled: batchPrepareEnabled.value,
+    onClick: openBatchPrepareDialog,
+  },
+  {
+    id: 'batchInspect',
+    step: 3,
+    testId: 'batch-inspect-open',
+    label: tr('批次盤點'),
+    ariaLabel: tr('第 3 步：批次盤點'),
+    title: tr('第 3 步：批次盤點'),
+    enabled: batchInspectEnabled.value,
+    onClick: openBatchInspectDialog,
+  },
+  {
+    id: 'batchErase',
+    step: 4,
+    testId: 'batch-erase-open',
+    label: tr('批次擦除'),
+    ariaLabel: tr('第 4 步：批次擦除'),
+    title: tr('第 4 步：批次擦除'),
+    enabled: batchEraseEnabled.value,
+    onClick: openBatchEraseDialog,
+  },
+  {
+    id: 'batchReady',
+    step: 5,
+    testId: 'batch-ready-open',
+    label: tr('批次網路準備'),
+    ariaLabel: tr('第 5 步：批次網路準備'),
+    title: tr('第 5 步：批次網路準備'),
+    enabled: batchReadyEnabled.value,
+    onClick: openBatchReadyDialog,
+  },
+  {
+    id: 'batchDeploy',
+    step: 6,
+    testId: 'batch-open',
+    label: tr('批次部署'),
+    ariaLabel: tr('第 6 步：批次部署'),
+    title: tr('第 6 步：批次部署'),
+    enabled: batchDeployEnabled.value,
+    onClick: openBatchDeployDialog,
+  },
+  {
+    id: 'batchAccept',
+    step: 7,
+    testId: 'batch-accept-open',
+    label: tr('批次驗收'),
+    ariaLabel: tr('第 7 步：批次驗收'),
+    title: tr('第 7 步：批次驗收'),
+    enabled: batchAcceptEnabled.value,
+    onClick: openBatchAcceptDialog,
+  },
+  {
+    id: 'batchRecycle',
+    step: 8,
+    testId: 'batch-recycle-open',
+    label: tr('批次退役回收'),
+    ariaLabel: tr('第 8 步：批次退役回收'),
+    title: tr('第 8 步：批次退役回收'),
+    enabled: batchRecycleEnabled.value,
+    onClick: openBatchRecycleDialog,
+  },
+  {
+    id: 'batchCycle',
+    testId: 'batch-cycle-open',
+    label: tr('批次開始新一輪'),
+    ariaLabel: tr('批次開始新一輪'),
+    title: tr('開始新一輪生命週期流程'),
+    enabled: batchCycleEnabled.value,
+    onClick: openBatchCycleDialog,
+  },
+])
+
 async function onBatchSubmitted(_batchId: string) {
   batchOpen.value = false
   batchInspectOpen.value = false
@@ -439,11 +631,49 @@ async function onBatchSubmitted(_batchId: string) {
   batchPrepareOpen.value = false
   batchEraseOpen.value = false
   batchIpOpen.value = false
+  batchRecycleOpen.value = false
   await loadBatches()
   try {
     applyState(await demoApi.state())
   } catch { /* ignore */ }
   schedulePoll()
+}
+
+async function onChainSubmitted(chainId: string) {
+  batchReadyOpen.value = false
+  activeChainId.value = chainId
+  try {
+    sessionStorage.setItem(CHAIN_STORAGE_KEY, chainId)
+  } catch { /* ignore */ }
+  await loadChainStatus()
+  await loadBatches()
+  try {
+    applyState(await demoApi.state())
+  } catch { /* ignore */ }
+  scheduleBatchPoll()
+  schedulePoll()
+}
+
+async function onCancelChain(chainId: string) {
+  try {
+    await demoApi.batchReadyIpCancel(chainId)
+    await loadChainStatus()
+    await loadBatches()
+  } catch (err) {
+    ElMessage.error(err instanceof Error ? tr(err.message) : String(err))
+  }
+}
+
+function onSelectChainBatch(batchId: string) {
+  boardSelectedBatchId.value = batchId
+}
+
+function onDismissChain() {
+  activeChainId.value = ''
+  activeChain.value = null
+  try {
+    sessionStorage.removeItem(CHAIN_STORAGE_KEY)
+  } catch { /* ignore */ }
 }
 
 async function onBatchUpdated(updated: BatchDeployBatch) {
@@ -1296,9 +1526,11 @@ function fmtDiskSize(bytes: number): string {
             :open="batchReadyOpen"
             :assets="state.assets"
             :hardware-enabled="state.capabilities.hardwareEnabled"
+            :ready-with-ip-enabled="batchReadyWithIpEnabled"
             :busy="anyBusy"
             @close="batchReadyOpen = false"
             @submitted="onBatchSubmitted"
+            @submitted-chain="onChainSubmitted"
             @select-node="id => { batchReadyOpen = false; void onSelectMachine(id) }"
           />
           <BatchPrepareDialog
@@ -1330,6 +1562,34 @@ function fmtDiskSize(bytes: number): string {
             @close="batchIpOpen = false"
             @submitted="onBatchSubmitted"
             @select-node="id => { batchIpOpen = false; void onSelectMachine(id) }"
+          />
+          <BatchRecycleDialog
+            v-if="batchRecycleEnabled"
+            :open="batchRecycleOpen"
+            :assets="state.assets"
+            :hardware-enabled="state.capabilities.hardwareEnabled"
+            :busy="anyBusy"
+            @close="batchRecycleOpen = false"
+            @submitted="onBatchSubmitted"
+            @select-node="id => { batchRecycleOpen = false; void onSelectMachine(id) }"
+          />
+          <BatchAcceptDialog
+            v-if="batchAcceptEnabled"
+            :open="batchAcceptOpen"
+            :assets="state.assets"
+            :hardware-enabled="state.capabilities.hardwareEnabled"
+            :busy="anyBusy"
+            @close="onBatchLocalClosed"
+            @select-node="id => { batchAcceptOpen = false; void onSelectMachine(id) }"
+          />
+          <BatchCycleDialog
+            v-if="batchCycleEnabled"
+            :open="batchCycleOpen"
+            :assets="state.assets"
+            :hardware-enabled="state.capabilities.hardwareEnabled"
+            :busy="anyBusy"
+            @close="onBatchLocalClosed"
+            @select-node="id => { batchCycleOpen = false; void onSelectMachine(id) }"
           />
           <NodeOnboarding v-if="onboardingOpen" :busy="busy" :insecure-lan="insecureLan" @cancel="onboardingOpen=false" @registered="onRegistered" />
           <RegistrationEditor v-if="registrationOpen" :pending="state.onboardingStatus?.editPendingNodeUuid===state.machine.id" @cancel="onRegistrationClosed" @saved="onRegistrationSaved" />
@@ -1537,22 +1797,42 @@ function fmtDiskSize(bytes: number): string {
           <div class="panel-head">
             <h3>{{ tr('批次操作') }}</h3>
             <div class="head-actions" data-testid="batch-actions">
-              <el-button v-if="batchIpEnabled && state.assets.length >= 1" type="primary" plain data-testid="batch-ip-open" :disabled="anyBusy || !state.capabilities.hardwareEnabled" @click="openBatchIpDialog">{{ tr('批次設定部署 IP') }}</el-button>
-              <el-button v-if="batchPrepareEnabled && state.assets.length >= 1" type="primary" plain data-testid="batch-prepare-open" :disabled="anyBusy || !state.capabilities.hardwareEnabled" @click="openBatchPrepareDialog">{{ tr('批次回收') }}</el-button>
-              <el-button v-if="batchInspectEnabled && state.assets.length >= 1" type="primary" plain data-testid="batch-inspect-open" :disabled="anyBusy || !state.capabilities.hardwareEnabled" @click="openBatchInspectDialog">{{ tr('批次盤點') }}</el-button>
-              <el-button v-if="batchEraseEnabled && state.assets.length >= 1" type="primary" plain data-testid="batch-erase-open" :disabled="anyBusy || !state.capabilities.hardwareEnabled" @click="openBatchEraseDialog">{{ tr('批次擦除') }}</el-button>
-              <el-button v-if="batchReadyEnabled && state.assets.length >= 1" type="primary" plain data-testid="batch-ready-open" :disabled="anyBusy || !state.capabilities.hardwareEnabled" @click="openBatchReadyDialog">{{ tr('批次網路準備') }}</el-button>
-              <el-button v-if="batchDeployEnabled && state.assets.length >= 1" type="primary" plain data-testid="batch-open" :disabled="anyBusy || !state.capabilities.hardwareEnabled" @click="openBatchDeployDialog">{{ tr('批次部署') }}</el-button>
+              <template v-for="btn in batchActionButtons" :key="btn.id">
+                <el-button
+                  v-if="btn.enabled && state.assets.length >= 1"
+                  type="primary"
+                  plain
+                  :data-testid="btn.testId"
+                  :disabled="anyBusy || !state.capabilities.hardwareEnabled"
+                  :title="btn.title"
+                  :aria-label="btn.ariaLabel"
+                  @click="btn.onClick"
+                >
+                  <span v-if="btn.step !== undefined" class="batch-step-badge" aria-hidden="true">{{ btn.step }}</span>
+                  <span>{{ btn.label }}</span>
+                </el-button>
+              </template>
             </div>
           </div>
           <p v-if="batchAnyEnabled && !state.capabilities.hardwareEnabled" class="op-note" data-testid="batch-open-disabled-reason">{{ tr('操作服務尚未啟用（唯讀模式），批次操作已停用。') }}</p>
         </section>
+        <BatchReadyIpProgress
+          v-if="batchAnyEnabled && activeChain"
+          :chain="activeChain"
+          :assets="state.assets"
+          :busy="anyBusy"
+          @cancel="onCancelChain"
+          @select-batch="onSelectChainBatch"
+          @select-node="onSelectMachine"
+          @dismiss="onDismissChain"
+        />
         <BatchProgressBoard
           v-if="batchAnyEnabled && batches.length"
           :batches="batches"
           :batch-dispatch-enabled="batchDispatchEnabled"
           :hardware-enabled="state.capabilities.hardwareEnabled"
           :busy="switchBusy"
+          :selected-batch-id="boardSelectedBatchId"
           @updated="onBatchUpdated"
           @select-node="onSelectMachine"
         />
@@ -1945,6 +2225,26 @@ function fmtDiskSize(bytes: number): string {
 }
 .head-actions .el-button {
   margin-left: 0;
+}
+.batch-step-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 9999px;
+  background-color: var(--el-color-primary, #465fff);
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  margin-right: 6px;
+  flex-shrink: 0;
+}
+.el-button.is-disabled .batch-step-badge {
+  background-color: var(--el-text-color-placeholder, #9ca3af);
+  color: #ffffff;
+  opacity: 0.7;
 }
 .machine-select {
   width: 100%;

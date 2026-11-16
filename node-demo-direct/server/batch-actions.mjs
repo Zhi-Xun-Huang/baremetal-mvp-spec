@@ -4,11 +4,12 @@ import { readyBatchAction } from './batch-ready.mjs'
 import { prepareBatchAction } from './batch-prepare.mjs'
 import { eraseBatchAction } from './batch-erase.mjs'
 import { ipBatchAction } from './batch-ip.mjs'
+import { recycleBatchAction } from './batch-recycle.mjs'
 import { batchError } from './batch-core.mjs'
 
 // Immutable registry; alternative adapters are supplied explicitly by tests or
 // a future composition root. Production registers only implemented actions.
-export function createBatchActionRegistry(adapters = [deployBatchAction, inspectBatchAction, readyBatchAction, prepareBatchAction, eraseBatchAction, ipBatchAction]) {
+export function createBatchActionRegistry(adapters = [deployBatchAction, inspectBatchAction, readyBatchAction, prepareBatchAction, eraseBatchAction, ipBatchAction, recycleBatchAction]) {
   const ids = new Map(), plans = new Map()
   for (const adapter of adapters) {
     if (!adapter || !adapter.id || !adapter.planAction || !adapter.jobAction || ids.has(adapter.id) || plans.has(adapter.planAction)

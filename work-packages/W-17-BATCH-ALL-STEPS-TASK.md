@@ -5,12 +5,12 @@
 ## 順序
 | 階段 | 內容 | 狀態 |
 |---|---|---|
-| S1 | 批次動作框架（部署為第一個轉接器） | 已部署 2026-11-10，待實機驗證 |
-| S2 | 硬體盤點（一併處理「盤點完要等其他機器沒任務才能核定硬碟」） | 已部署 2026-11-10，操作者實機驗證通過 |
-| S3 | 網路與部署準備（第 5 步） | 已部署 2026-11-11，待實機驗證 |
-| S4 | 回收至可管理 | 已部署 2026-11-11，待實機驗證 |
-| S5 | 磁碟擦除與 OS 儲存配置 | 已部署 2026-11-12，待實機驗證 |
-| S6 | 退役與回收入池 | 待開始 |
+| S1 | 批次動作框架（部署為第一個轉接器） | 已部署，操作者實機驗證通過（2026-11-16） |
+| S2 | 硬體盤點（一併處理「盤點完要等其他機器沒任務才能核定硬碟」） | 已部署，操作者實機驗證通過（2026-11-16） |
+| S3 | 網路與部署準備（第 5 步） | 已部署，操作者實機驗證通過（2026-11-16） |
+| S4 | 回收至可管理 | 已部署，操作者實機驗證通過（2026-11-16） |
+| S5 | 磁碟擦除與 OS 儲存配置 | 已部署，操作者實機驗證通過（2026-11-16） |
+| S6 | 退役與回收入池（含第 7 步批次驗收與開始新一輪） | 已部署 2026-11-16，待實機驗證 |
 
 維持單台：入庫建檔、開機與交付驗收、退出並刪除機器、GPU 跑測。
 
@@ -96,3 +96,25 @@
 - 同批上線版面修改：頂部列不顯示頁面名稱、側欄收合改為底部圓形按鈕、跑測頁移除虛線並加回標題。
 - 驗證：Node 1073 項 1072 通過、1 todo（T52-F4）；Python 328 項；Playwright 405 項；`vue-tsc`、建置通過。
 - 2026-11-12 09:30 UTC 部署，加 `AIDC_BATCH_ERASE=1`（備份 `/root/w17-s5-backup-202611120930.tgz`、`/root/demo.env.before-w17-s5-202611120930`）。實機擦除與 RAID 建立尚未以批次驗證。
+
+## 實機驗證紀錄（2026-11-16）
+
+操作者回報：批次回收至可管理（第 2 步）、批次盤點（3）、批次擦除（4）、批次網路準備（5）、批次部署（6）在實機操作沒有問題。批次設定部署 IP（W-19）已於同日稍後由操作者驗證：與批次部署搭配沒有問題。S6 批次退役回收、批次驗收與開始新一輪（及 W-20 整合）已於 2026-11-16 05:57 UTC 部署至 Demo 主機，待實機驗證。
+- 另記：aidchulk03 以 boot override 開機時會選到 BMC 的虛擬網卡，需進 boot menu 手動指定 PXE 網卡；屬 BIOS 開機順序設定，待操作者在 BIOS 調整。
+
+## S6 結果（2026-11-16）
+
+- **後端實作**：T92（codex）新增 `server/batch-recycle.mjs`（第 8 步 `batch_recycle` 轉接器，含預檢、計畫凍結、`forceOffFallback`、重複 BMC/WWN 檢查、`beforeBegin` 同步核對與輪次核對）；T94（codex）新增 `server/batch-local.mjs`（第 7 步 `POST /demo-api/batch/accept/*` 批次驗收與 `POST /demo-api/batch/cycle/*` 批次開始新一輪，本機循序執行、不進看板）。旗標 `AIDC_BATCH_RECYCLE`、`AIDC_BATCH_ACCEPT`、`AIDC_BATCH_CYCLE` 預設關閉，需各自與 `AIDC_BATCH_DEPLOY` 同時開啟。
+- **前端介面**：T95（agy）新增 `ui/components/BatchRecycleDialog.vue`、擴充 `BatchProgressBoard.vue` 支援 `batch_recycle`，並於按鈕列加入步驟數字徽章；T96（agy）新增 `ui/components/BatchAcceptDialog.vue` 與 `ui/components/BatchCycleDialog.vue`，按鈕列最終順序為「批次設定部署 IP、(2) 回收至可管理、(3) 盤點、(4) 擦除、(5) 網路準備、(6) 部署、(7) 驗收、(8) 退役回收、開始新一輪」。
+- **對抗測試、審查與修正**：
+  - T97（claude）唯讀審查 S6 與本地批次後端：blocker 0、should-fix 0、nit 1（驗收備註後綴以請求台數為準）。
+  - T98（codex）對抗測試新增 76 項，發現 1 個 blocker（F1：未綁定驗收紀錄本身摘要與時間下限）與 3 個 should-fix（F2–F4：驗收等待快照期間的保留／行政圍欄、跨成員輪次鎖定、RAID1 模式重核）。
+  - T100（codex）修正 F1–F4（`server/batch-recycle.mjs`、`server/batch-local.mjs`、`server/controller.mjs` 新增 3 行／移除 1 行），T101（codex）補齊既有回收測試合成驗收紀錄 fixture 並新增缺紀錄回歸測試。
+  - T104（claude）唯讀審查 W-20 串接與 T100 修正：blocker 0、should-fix 0、nit 1（`batch-chain.mjs` 取消時未命中條件可加錯誤碼），9 項全過。
+  - T103（codex 寫測試與實跑，由 claude-glm5.3 完成唯讀核對與報告）新增 `batch-recycle-flow.spec.ts`、`batch-local.spec.ts`、`batch-ready-ip.spec.ts` 共 37 項 UI 測試，發現 2 項英文語系缺漏（T103-F1、T103-F2）；T105（agy）修正兩項英文翻譯並由臨時主協調者修正 `batch-local.spec.ts:285` 切換語言與開啟對話框順序後複測全綠。
+- **最終合成驗證（2026-11-16）**：
+  - `node --test tests/*.test.mjs`：**1,286 項，1,284 通過、0 失敗、2 既有 TODO（T52-F4、T87-F4）**。
+  - `python -m unittest discover -s tests`：**351 項全過**。
+  - `npx --no-install vue-tsc --noEmit` 與 `npx --no-install vite build` 通過。
+  - Playwright Edge（`tests/ui/batch-*.spec.ts` 與 `tests/ui/demo.spec.ts`）：**403 項全過**（新增 3 檔 37 項＋既有批次與單機 366 項，0 失敗、0 fixme）。
+  - **2026-11-16 05:57 UTC 部署至 Demo 主機（與 W-20 一併上線）**：確認無執行中工作後，新增 3 個、更新 5 個 `server/` 檔並換上新 `dist`（`assets/index-UcOLDq9q.js`），備份 `/root/w17-s6-w20-backup-202611160557.tgz`、`/root/demo.env.before-w17-s6-w20-202611160557`；已開啟 `AIDC_BATCH_RECYCLE=1`、`AIDC_BATCH_ACCEPT=1`、`AIDC_BATCH_CYCLE=1`、`AIDC_BATCH_READY_WITH_IP=1`；服務 `active`、無錯誤日誌，新路由未登入皆回 `401`。實機退役回收／批次驗收／批次開新一輪／組合網路準備待部署後小批驗證。

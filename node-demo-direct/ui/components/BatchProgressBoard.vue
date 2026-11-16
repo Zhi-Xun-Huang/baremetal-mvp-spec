@@ -15,6 +15,7 @@ const props = defineProps<{
   batchDispatchEnabled: boolean
   hardwareEnabled: boolean
   busy: boolean
+  selectedBatchId?: string
 }>()
 
 const emit = defineEmits<{
@@ -39,11 +40,24 @@ watch(
       selectedBatchId.value = ''
       return
     }
+    if (props.selectedBatchId && list.some(b => b.batchId === props.selectedBatchId)) {
+      selectedBatchId.value = props.selectedBatchId
+      return
+    }
     if (!selectedBatchId.value || !list.some(b => b.batchId === selectedBatchId.value)) {
       selectedBatchId.value = list[0]!.batchId
     }
   },
   { immediate: true },
+)
+
+watch(
+  () => props.selectedBatchId,
+  id => {
+    if (id && props.batches.some(b => b.batchId === id)) {
+      selectedBatchId.value = id
+    }
+  },
 )
 
 const currentBatch = computed<BatchDeployBatch | null>(() => {
@@ -56,7 +70,8 @@ const isReady = computed(() => currentBatch.value?.action === 'batch_ready')
 const isPrepare = computed(() => currentBatch.value?.action === 'batch_prepare')
 const isErase = computed(() => currentBatch.value?.action === 'batch_erase')
 const isIp = computed(() => currentBatch.value?.action === 'batch_ip')
-const isDeploy = computed(() => !isInspect.value && !isReady.value && !isPrepare.value && !isErase.value && !isIp.value)
+const isRecycle = computed(() => currentBatch.value?.action === 'batch_recycle')
+const isDeploy = computed(() => !isInspect.value && !isReady.value && !isPrepare.value && !isErase.value && !isIp.value && !isRecycle.value)
 
 const anyBusy = computed(() => props.busy || localBusy.value)
 
@@ -198,12 +213,36 @@ const IP_MEMBER_STATUS_META: Record<BatchMemberStatus, { type: 'info' | 'warning
   cancelled: { type: 'info', label: '已取消（未送出）' },
 }
 
+const RECYCLE_RUN_STATUS_META: Record<BatchRunStatus, { type: 'info' | 'warning' | 'success' | 'danger' | 'primary'; label: string }> = {
+  confirmed: { type: 'info', label: '已確認待派發' },
+  dispatching: { type: 'warning', label: '回收中' },
+  draining: { type: 'warning', label: '停止新派發（等待進行中完成）' },
+  paused_restart: { type: 'warning', label: '服務重啟暫停（待核對）' },
+  needs_reconciliation: { type: 'danger', label: '待核對或收尾' },
+  completed: { type: 'success', label: '全部回收完成' },
+  partial: { type: 'warning', label: '部分完成（請逐台核對）' },
+  cancelled: { type: 'info', label: '已取消' },
+  closed_unresolved: { type: 'danger', label: '已結案（未知機器轉回單機處理）' },
+}
+
+const RECYCLE_MEMBER_STATUS_META: Record<BatchMemberStatus, { type: 'info' | 'warning' | 'success' | 'danger' | 'primary'; label: string }> = {
+  pending: { type: 'info', label: '排隊待派發' },
+  admitting: { type: 'warning', label: '派發前核對中' },
+  running: { type: 'warning', label: '回收中' },
+  blocked: { type: 'warning', label: '未啟動（前置攔截）' },
+  succeeded: { type: 'success', label: '回收完成' },
+  failed: { type: 'danger', label: '回收失敗' },
+  unknown: { type: 'danger', label: '結果待核對（unknown）' },
+  cancelled: { type: 'info', label: '已取消（未送出）' },
+}
+
 function runStatusMeta(batch: BatchDeployBatch) {
   if (batch.action === 'batch_ip') return IP_RUN_STATUS_META[batch.status]
   if (batch.action === 'batch_erase') return ERASE_RUN_STATUS_META[batch.status]
   if (batch.action === 'batch_inspect') return INSPECT_RUN_STATUS_META[batch.status]
   if (batch.action === 'batch_ready') return READY_RUN_STATUS_META[batch.status]
   if (batch.action === 'batch_prepare') return PREPARE_RUN_STATUS_META[batch.status]
+  if (batch.action === 'batch_recycle') return RECYCLE_RUN_STATUS_META[batch.status]
   return RUN_STATUS_META[batch.status]
 }
 
@@ -213,6 +252,7 @@ function memberStatusMeta(status: BatchMemberStatus) {
   if (isInspect.value) return INSPECT_MEMBER_STATUS_META[status]
   if (isReady.value) return READY_MEMBER_STATUS_META[status]
   if (isPrepare.value) return PREPARE_MEMBER_STATUS_META[status]
+  if (isRecycle.value) return RECYCLE_MEMBER_STATUS_META[status]
   return MEMBER_STATUS_META[status]
 }
 
@@ -226,6 +266,12 @@ function formatInspectMode(mode: 'first' | 'refresh' | undefined, restoreAvailab
 }
 
 const REASON_CODE_LABELS: Record<string, string> = {
+  // Batch recycle reason codes
+  BATCH_RECYCLE_FAILED: '退役回收失敗；請到單機頁查看',
+  RECYCLE_STAGE_UNAVAILABLE: '目前狀態不可執行退役回收',
+  RECYCLE_RETRY_SINGLE_NODE: '上次退役回收未完成，請到單機頁重新嘗試',
+  RECYCLE_DISKS_NOT_APPROVED: '請先到單機頁核定這台的磁碟',
+  RECYCLE_STORAGE_MODE_INVALID: '目前儲存模式無法核對',
   // Batch IP reason codes
   BATCH_IP_FAILED: '部署 IP 設定失敗；請到單機頁查看',
   IP_REQUIRES_IDLE_NODE: '已部署或使用中的機器不能改部署 IP',
@@ -239,6 +285,11 @@ const REASON_CODE_LABELS: Record<string, string> = {
   IP_OUTSIDE_ALLOCATION_POOL: '新 IP 不在可配置範圍內',
   IP_SUBNET_UNAVAILABLE: '無法核對 Neutron 子網與可配置範圍',
   IP_OLD_PORT_IDENTITY_CHANGED: '無法證明舊 port 屬於這台機器',
+  IP_OLD_PORT_AMBIGUOUS: '舊 MAC 無法唯一對應已綁定的 port',
+  IP_VIF_DETACH_NOT_CONFIRMED: '解除舊 VIF 狀態未確認',
+  IP_PORT_DELETE_NOT_CONFIRMED: '刪除舊 port 狀態未確認',
+  IP_MANAGE_NOT_CONFIRMED: '轉為可管理狀態未確認',
+  IP_NETWORK_PARTIALLY_RELEASED: '舊網路已部分解除',
   IP_NETWORK_READ_FAILED: '無法核對部署 IP 與網路狀態',
   // Batch erase, prepare, ready, inspect & action codes
   BATCH_ERASE_FAILED: '擦除失敗；請到單機頁查看',
@@ -338,6 +389,9 @@ function translateIssueMessage(message: string): string {
 }
 
 function formatIssue(issue: BatchPreflightIssue): string {
+  if (issue.code.endsWith('_STAGE_UNAVAILABLE') && issue.message && issue.message !== issue.code) {
+    return `${tr(issue.message)}（${issue.code}）`
+  }
   const known = REASON_CODE_LABELS[issue.code]
   if (issue.code === 'INVENTORY_EXPIRING' && issue.message && issue.message !== issue.code) {
     return `${tr(known!)}：${translateIssueMessage(issue.message)}（${issue.code}）`
@@ -486,7 +540,7 @@ async function onSubmitClose() {
   <section v-if="currentBatch" class="panel-card batch-board" data-testid="batch-board">
     <div class="panel-head">
       <div class="batch-board-title">
-        <h3>{{ isIp ? tr('批次設定部署 IP 看板') : isErase ? tr('批次擦除看板') : isPrepare ? tr('批次回收看板') : isInspect ? tr('批次盤點看板') : isReady ? tr('批次網路準備看板') : tr('批次部署看板') }}</h3>
+        <h3>{{ isRecycle ? tr('批次退役回收看板') : isIp ? tr('批次設定部署 IP 看板') : isErase ? tr('批次擦除看板') : isPrepare ? tr('批次回收看板') : isInspect ? tr('批次盤點看板') : isReady ? tr('批次網路準備看板') : tr('批次部署看板') }}</h3>
         <el-tag :type="runStatusMeta(currentBatch).type" effect="dark">
           {{ tr(runStatusMeta(currentBatch).label) }}
         </el-tag>
@@ -592,8 +646,8 @@ async function onSubmitClose() {
     <div class="batch-board-meta">
       <span>{{ tr('批次 ID：') }}<span class="mono">{{ currentBatch.batchId }}</span></span>
       <span v-if="isDeploy && currentBatch.image">{{ tr('映像：') }}<strong>{{ currentBatch.image.name }}</strong></span>
-      <span>{{ isIp ? tr('同時設定：') : isErase ? tr('同時擦除：') : isPrepare ? tr('同時回收：') : isInspect ? tr('同時盤點：') : isReady ? tr('同時準備：') : tr('同時部署：') }}{{ tr('{n} 台', { n: currentBatch.concurrency }) }}</span>
-      <span v-if="isPrepare && currentBatch.forceOffFallback !== undefined">
+      <span>{{ isRecycle ? tr('同時回收：') : isIp ? tr('同時設定：') : isErase ? tr('同時擦除：') : isPrepare ? tr('同時回收：') : isInspect ? tr('同時盤點：') : isReady ? tr('同時準備：') : tr('同時部署：') }}{{ tr('{n} 台', { n: currentBatch.concurrency }) }}</span>
+      <span v-if="(isPrepare || isRecycle) && currentBatch.forceOffFallback !== undefined">
         {{ tr('強制關機備援：') }}<strong>{{ currentBatch.forceOffFallback ? tr('開') : tr('關') }}</strong>
       </span>
       <span>{{ tr('確認時間：') }}{{ fmtTime(currentBatch.confirmedAt) }}</span>
@@ -654,9 +708,16 @@ async function onSubmitClose() {
             <strong>{{ member.nodeName }}</strong>
             <span class="mono">{{ member.oldIp || '—' }} → {{ member.newIp }}</span>
             <el-tag v-if="member.unchanged" size="small" type="info" effect="plain">{{ tr('不變') }}</el-tag>
-            <el-tag v-if="member.releaseNetwork" size="small" type="warning" effect="plain">
+            <el-tag v-if="member.releaseNetwork && member.status === 'succeeded'" size="small" type="warning" effect="plain">
               {{ tr('已解除舊網路，需重做第 5 步') }}
             </el-tag>
+          </div>
+          <div v-else-if="isRecycle" class="batch-member-identity">
+            <strong>{{ member.nodeName }}</strong>
+            <span>·</span>
+            <span>{{ member.storageMode === 'raid1' ? tr('OS RAID1') : tr('單碟') }}</span>
+            <span v-if="member.diskCount !== undefined">· {{ tr('{n} 顆磁碟', { n: member.diskCount }) }}</span>
+            <span v-if="member.provisionState" class="mono">（{{ member.provisionState }}）</span>
           </div>
           <div v-else class="batch-member-identity">
             <strong>{{ member.nodeName }}</strong>
@@ -689,6 +750,11 @@ async function onSubmitClose() {
         <div v-else-if="isErase" class="batch-member-details">
           <span>{{ tr('儲存模式：') }}{{ member.storageMode === 'raid1' ? tr('OS RAID1') : tr('只擦除') }}</span>
           <span v-if="member.storageTarget">{{ tr('目標碟 WWN：') }}<span class="mono">{{ member.storageTarget.memberWwns.join(' + ') }}</span></span>
+          <span v-if="member.diskCount !== undefined">{{ tr('核定磁碟數：') }}{{ member.diskCount }}</span>
+          <span v-if="member.jobId">{{ tr('工作 ID：') }}<span class="mono">{{ member.jobId }}</span></span>
+        </div>
+        <div v-else-if="isRecycle" class="batch-member-details">
+          <span>{{ tr('儲存模式：') }}{{ member.storageMode === 'raid1' ? tr('OS RAID1') : tr('單碟') }}</span>
           <span v-if="member.diskCount !== undefined">{{ tr('核定磁碟數：') }}{{ member.diskCount }}</span>
           <span v-if="member.jobId">{{ tr('工作 ID：') }}<span class="mono">{{ member.jobId }}</span></span>
         </div>

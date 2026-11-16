@@ -62,6 +62,9 @@ const BATCH_REASON_LABELS: Record<string, string> = {
 }
 
 function formatIssue(issue: BatchPreflightIssue): string {
+  if (issue.code.endsWith('_STAGE_UNAVAILABLE') && issue.message && issue.message !== issue.code) {
+    return `${tr(issue.message)}（${issue.code}）`
+  }
   const known = BATCH_REASON_LABELS[issue.code]
   if (known) return `${tr(known)}（${issue.code}）`
   if (issue.message && issue.message !== issue.code) return `${tr(issue.message)}（${issue.code}）`
@@ -458,7 +461,7 @@ onBeforeUnmount(() => {
             v-if="preflightNodes.get(asset.machine.id)?.warnings?.length"
             class="batch-node-issues is-warning"
           >
-            <div class="batch-issue-title">{{ tr('提醒事項（仍可勾選）：') }}</div>
+            <div class="batch-issue-title">{{ preflightNodes.get(asset.machine.id)?.eligible ? tr('提醒事項（仍可勾選）：') : tr('提醒事項：') }}</div>
             <ul>
               <li v-for="warn in preflightNodes.get(asset.machine.id)!.warnings" :key="warn.code">
                 {{ formatIssue(warn) }}

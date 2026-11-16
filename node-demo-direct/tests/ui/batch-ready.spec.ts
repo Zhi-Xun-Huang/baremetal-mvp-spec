@@ -129,11 +129,11 @@ test('03 opening sends exactly one whole-fleet preflight; loading blocks plannin
 })
 test('05 ineligible reasons and unknown codes show; warnings remain selectable', async ({ page }) => {
   const c = await api(page)
-  c.nodes[0]!.eligible = false; c.nodes[0]!.reasons = [{ code: 'READY_STAGE_UNAVAILABLE', message: 'stage' }, { code: 'SYN_FUTURE_CODE', message: 'SYN_FUTURE_CODE' }]
+  c.nodes[0]!.eligible = false; c.nodes[0]!.reasons = [{ code: 'READY_STAGE_UNAVAILABLE', message: '本次流程已完成此步驟。' }, { code: 'SYN_FUTURE_CODE', message: 'SYN_FUTURE_CODE' }]
   c.nodes[1]!.warnings = [{ code: 'BURNIN_WARN', message: 'warning' }]
   await page.getByTestId('batch-ready-open').click()
   await expect(checkbox(page, 'A')).toBeDisabled()
-  await expect(page.getByTestId('batch-ready-reasons-node-A')).toContainText('目前狀態不可執行網路與部署準備（READY_STAGE_UNAVAILABLE）')
+  await expect(page.getByTestId('batch-ready-reasons-node-A')).toContainText('本次流程已完成此步驟。（READY_STAGE_UNAVAILABLE）')
   await expect(page.getByTestId('batch-ready-reasons-node-A')).toContainText('SYN_FUTURE_CODE')
   await expect(row(page, 'B')).toContainText('BURNIN_WARN'); await checkNode(page, 'B')
 })
@@ -364,11 +364,11 @@ test('T58 ready-only gate shows batch tab and only ready entry',async({page})=>{
   const s=state();s.capabilities.batchInspect=false;s.capabilities.batchDeploy=false
   await api(page,s)
   await expect(page.getByRole('tab',{name:'批次操作',exact:true})).toBeVisible()
-  await expect(page.getByTestId('batch-actions').getByRole('button')).toHaveText(['批次網路準備'])
+  await expect(page.getByTestId('batch-actions').getByRole('button')).toHaveText(['5批次網路準備'])
 })
 test('T58 lifecycle action button order',async({page})=>{
   await api(page)
-  await expect(page.getByTestId('batch-actions').getByRole('button')).toHaveText(['批次盤點','批次網路準備','批次部署'])
+  await expect(page.getByTestId('batch-actions').getByRole('button')).toHaveText(['3批次盤點','5批次網路準備','6批次部署'])
 })
 test('T58 expiring inventory warning is prominent and selectable in both phases',async({page})=>{
   const c=await api(page),warning={code:'INVENTORY_EXPIRING',message:'盤點將於 9 分鐘內過期，過期後這台會在入場時被擋下'}

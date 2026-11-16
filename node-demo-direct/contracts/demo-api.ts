@@ -135,6 +135,68 @@ export interface BatchIpPlan {
 }
 export type BatchIpPlanResponse = {eligible:false; nodes:BatchIpPreflightNode[]; plan:null}
   | {eligible:true; nodes:BatchIpPreflightNode[]; plan:BatchIpPlan};
+export interface BatchRecyclePreflightRequest { nodeUuids: string[] }
+export interface BatchRecyclePreflightNode {
+  nodeUuid: string; eligible: boolean; reasons: BatchPreflightIssue[]; warnings: BatchPreflightIssue[];
+  provisionState: string|null; powerState: string|null; diskCount: number; storageMode: StorageMode|null; accepted: boolean;
+}
+export interface BatchRecyclePreflightResponse { eligible: boolean; nodes: BatchRecyclePreflightNode[] }
+export interface BatchRecyclePlanRequest { members: Array<{nodeUuid: string}>; concurrency?: number; forceOffFallback?: boolean }
+export interface BatchRecycleMember extends Omit<BatchPrepareMember, 'newMachine'> {
+  storageMode: StorageMode; storageTarget?: StorageTarget; storageApproval: BatchEraseApproval; inventoryHash: string; diskCount: number; accepted: boolean;
+}
+export interface BatchRecyclePlan {
+  id: string; action: 'batch_recycle'; createdBy: string; createdAt: string; expiresAt: string;
+  confirmation: string; digest: string; concurrency: number; forceOffFallback: boolean;
+  ipaBaseline: Record<string,string>; members: BatchRecycleMember[];
+}
+export type BatchRecyclePlanResponse = {eligible:false; nodes:BatchRecyclePreflightNode[]; plan:null}
+  | {eligible:true; nodes:BatchRecyclePreflightNode[]; plan:BatchRecyclePlan};
+export interface BatchAcceptPreflightRequest { nodeUuids: string[] }
+export interface BatchCyclePreflightRequest { nodeUuids: string[] }
+export interface BatchCyclePreflightNode {
+  nodeUuid: string; eligible: boolean; reasons: BatchPreflightIssue[]; cycleNumber: number|null;
+}
+export interface BatchAcceptPreflightNode extends BatchCyclePreflightNode {
+  storageMode: StorageMode|null; provisionState: string|null;
+}
+export interface BatchAcceptPreflightResponse { results: BatchAcceptPreflightNode[] }
+export interface BatchCyclePreflightResponse { results: BatchCyclePreflightNode[] }
+export interface BatchAcceptRequest {
+  members: Array<{nodeUuid: string}>; boot: true; network: true; rootDisk: true; gpu: true; excludedDisk: true;
+  raid?: true; notes: string; attestedEach: true;
+}
+export interface BatchCycleRequest { members: Array<{nodeUuid: string; expectedCycleNumber: number}>; confirmed: true }
+export interface BatchLocalResult { nodeUuid: string; ok: boolean; code?: string; message?: string }
+export interface BatchAcceptResponse { results: BatchLocalResult[] }
+export interface BatchCycleResponse { results: BatchLocalResult[] }
+export interface BatchReadyIpRequestMember { nodeUuid: string; ip?: string }
+export type BatchReadyIpPreflightRequest = { nodeUuids: string[] } | { members: BatchReadyIpRequestMember[] };
+export interface BatchReadyIpPlanRequest { members: BatchReadyIpRequestMember[]; concurrency?: number }
+export interface BatchReadyIpPreflightNode {
+  nodeUuid: string; eligible: boolean; changesIp: boolean; ip: BatchIpPreflightNode; ready: BatchReadyPreflightNode;
+}
+export interface BatchReadyIpPreflightResponse { eligible: boolean; nodes: BatchReadyIpPreflightNode[] }
+export interface BatchReadyIpReadyMember extends BatchReadyMember { expectedIp: string; profileIdentityHash: string }
+export interface BatchReadyIpPlan {
+  id: string; action: 'batch_ready_ip'; createdBy: string; createdAt: string; expiresAt: string;
+  confirmation: string; digest: string; concurrency: number; ipaBaseline: Record<string,string>;
+  request: { members: BatchReadyIpRequestMember[]; concurrency: number };
+  ipMembers: BatchIpMember[]; readyMembers: BatchReadyIpReadyMember[]; releaseNetworkRequired: boolean;
+}
+export type BatchReadyIpPlanResponse = { eligible:false; nodes:BatchReadyIpPreflightNode[]; plan:null }
+  | { eligible:true; nodes:BatchReadyIpPreflightNode[]; plan:BatchReadyIpPlan };
+export interface BatchReadyIpConfirmRequest {
+  planId: string; digest: string; confirmation: string; idempotencyKey: string; exclusiveWindow: true; releaseNetwork?: true;
+}
+export interface BatchReadyIpConfirmResponse { chainId: string }
+export type BatchReadyIpPhase = 'ip_running'|'ip_done'|'ready_running'|'completed'|'partial'|'stopped'|'cancelled';
+export interface BatchReadyIpStatus {
+  chainId: string; planId: string; phase: BatchReadyIpPhase; deadline: string; reason: string|null; message: string|null;
+  ipBatchId: string|null; readyBatchId: string|null; ip: BatchDeployBatch|null; ready: BatchDeployBatch|null;
+  members: Array<{ nodeUuid: string; expectedIp: string; ipStatus: BatchMemberStatus|'unchanged';
+    readyStatus: BatchMemberStatus|null; exclusion: BatchPreflightIssue|null }>;
+}
 export interface BatchConfirmResponse { batchId: string }
 export type BatchMemberStatus = 'pending'|'admitting'|'running'|'blocked'|'succeeded'|'failed'|'unknown'|'cancelled'
 export type BatchRunStatus = 'confirmed'|'dispatching'|'draining'|'paused_restart'|'needs_reconciliation'|'completed'|'partial'|'cancelled'|'closed_unresolved'
@@ -142,7 +204,7 @@ export interface BatchListResponse { batches: BatchDeployBatch[]; defaultTemplat
 export interface BatchReconcileRequest {}
 export interface BatchCloseRequest { acknowledgeUnknown: boolean; confirmation: string }
 export interface BatchDeployBatch {
-  action: 'batch_deploy'|'batch_inspect'|'batch_ready'|'batch_prepare'|'batch_erase'|'batch_ip';
+  action: 'batch_deploy'|'batch_inspect'|'batch_ready'|'batch_prepare'|'batch_erase'|'batch_ip'|'batch_recycle';
   batchId: string; planId: string; digest: string; status: BatchRunStatus; operator: string; confirmedAt: string;
   dispatchDeadlineAt: string; stopReason: string|null; cancelledAt: string|null; counts: Record<BatchMemberStatus, number>;
   unresolvedCount: number; reconciling: boolean;
@@ -152,6 +214,7 @@ export interface BatchDeployBatch {
     & Partial<Pick<BatchInspectMember,'mode'|'restoreAvailable'>>
     & Partial<Pick<BatchEraseMember,'storageApproval'|'inventoryHash'|'diskCount'>>
     & Partial<Pick<BatchIpMember,'oldIp'|'newIp'|'releaseNetwork'|'unchanged'>>
+    & Partial<Pick<BatchRecycleMember,'accepted'>>
     & Partial<Pick<BatchPrepareMember,'provisionState'|'powerState'|'newMachine'>> & { memberId: string; status: BatchMemberStatus; childPlanId: string | null;
     jobId: string | null; resultCode: string | null; startedAt: string | null; finishedAt: string | null; message: string|null }>;
 }
@@ -226,7 +289,7 @@ export interface DemoState {
     raidSummary?: string
   };
   connection: { connected: boolean; checkedAt: string | null; error: string | null; historical: boolean };
-  capabilities: { hardwareEnabled: boolean; storageMode: StorageMode; raidEnabled: boolean; raidReason: string;inventoryOnly?:boolean;batchDeploy?:boolean;batchDispatch?:boolean;batchInspect?:boolean;batchReady?:boolean;batchPrepare?:boolean;batchErase?:boolean;batchIp?:boolean;burninFromActive?:boolean;burninFromManageable?:boolean };
+  capabilities: { hardwareEnabled: boolean; storageMode: StorageMode; raidEnabled: boolean; raidReason: string;inventoryOnly?:boolean;batchDeploy?:boolean;batchDispatch?:boolean;batchInspect?:boolean;batchReady?:boolean;batchPrepare?:boolean;batchErase?:boolean;batchIp?:boolean;batchRecycle?:boolean;batchAccept?:boolean;batchCycle?:boolean;batchReadyWithIp?:boolean;burninFromActive?:boolean;burninFromManageable?:boolean };
   storage?: { mode: StorageMode; configured: boolean; configuredAt: string | null; syncVerified: false; summary: string;target?:StorageTarget|null;deployTarget?:StorageTarget|null };
   stages: Stage[]; jobs: Job[]; evidence: Evidence[];
   assets: Array<{ machine: DemoState['machine']; readOnly: boolean; note: string }>;

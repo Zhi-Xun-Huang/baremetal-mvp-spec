@@ -1,4 +1,4 @@
-import type { ActionId, ActionPlan, Acceptance, AssetMetadata, BatchCloseRequest, BatchConfirmRequest, BatchConfirmResponse, BatchDeployBatch, BatchErasePlanRequest, BatchErasePlanResponse, BatchErasePreflightRequest, BatchErasePreflightResponse, BatchInspectPlanRequest, BatchInspectPlanResponse, BatchInspectPreflightRequest, BatchInspectPreflightResponse, BatchIpPlanRequest, BatchIpPlanResponse, BatchIpPreflightRequest, BatchIpPreflightResponse, BatchListResponse, BatchPlanRequest, BatchPlanResponse, BatchPreflightRequest, BatchPreflightResponse, BatchPreparePlanRequest, BatchPreparePlanResponse, BatchPreparePreflightRequest, BatchPreparePreflightResponse, BatchReadyPlanRequest, BatchReadyPlanResponse, BatchReadyPreflightRequest, BatchReadyPreflightResponse, ConfigDriveDocument, DemoState, PowerTarget, StorageMode, StorageTarget } from '../contracts/demo-api'
+import type { ActionId, ActionPlan, Acceptance, AssetMetadata, BatchAcceptPreflightRequest, BatchAcceptPreflightResponse, BatchAcceptRequest, BatchAcceptResponse, BatchCloseRequest, BatchConfirmRequest, BatchConfirmResponse, BatchCyclePreflightRequest, BatchCyclePreflightResponse, BatchCycleRequest, BatchCycleResponse, BatchDeployBatch, BatchErasePlanRequest, BatchErasePlanResponse, BatchErasePreflightRequest, BatchErasePreflightResponse, BatchInspectPlanRequest, BatchInspectPlanResponse, BatchInspectPreflightRequest, BatchInspectPreflightResponse, BatchIpPlanRequest, BatchIpPlanResponse, BatchIpPreflightRequest, BatchIpPreflightResponse, BatchListResponse, BatchPlanRequest, BatchPlanResponse, BatchPreflightRequest, BatchPreflightResponse, BatchPreparePlanRequest, BatchPreparePlanResponse, BatchPreparePreflightRequest, BatchPreparePreflightResponse, BatchReadyIpConfirmRequest, BatchReadyIpConfirmResponse, BatchReadyIpPlanRequest, BatchReadyIpPlanResponse, BatchReadyIpPreflightRequest, BatchReadyIpPreflightResponse, BatchReadyIpStatus, BatchReadyPlanRequest, BatchReadyPlanResponse, BatchReadyPreflightRequest, BatchReadyPreflightResponse, BatchRecyclePlanRequest, BatchRecyclePlanResponse, BatchRecyclePreflightRequest, BatchRecyclePreflightResponse, ConfigDriveDocument, DemoState, PowerTarget, StorageMode, StorageTarget } from '../contracts/demo-api'
 let csrf = ''
 let selectedNode = ''
 let selectionRevision = 0
@@ -62,8 +62,19 @@ export const demoApi = {
   batchIpPlan:(input:BatchIpPlanRequest)=>request<BatchIpPlanResponse>('/batch/ip/plans','POST',input,true),
   batchReadyPreflight:(input:BatchReadyPreflightRequest)=>request<BatchReadyPreflightResponse>('/batch/ready/preflight','POST',input,true),
   batchReadyPlan:(input:BatchReadyPlanRequest)=>request<BatchReadyPlanResponse>('/batch/ready/plans','POST',input,true),
+  batchReadyIpPreflight:(input:BatchReadyIpPreflightRequest)=>request<BatchReadyIpPreflightResponse>('/batch/ready-ip/preflight','POST',input,true),
+  batchReadyIpPlan:(input:BatchReadyIpPlanRequest)=>request<BatchReadyIpPlanResponse>('/batch/ready-ip/plans','POST',input,true),
+  batchReadyIpConfirm:(input:BatchReadyIpConfirmRequest)=>request<BatchReadyIpConfirmResponse>('/batch/ready-ip/execute','POST',input,true),
+  batchReadyIpGet:(chainId:string)=>request<BatchReadyIpStatus>('/batch/ready-ip/'+encodeURIComponent(chainId),'GET',undefined,true),
+  batchReadyIpCancel:(chainId:string)=>request<BatchReadyIpStatus>('/batch/ready-ip/'+encodeURIComponent(chainId)+'/cancel','POST',{},true),
   batchPreparePreflight:(input:BatchPreparePreflightRequest)=>request<BatchPreparePreflightResponse>('/batch/prepare/preflight','POST',input,true),
   batchPreparePlan:(input:BatchPreparePlanRequest)=>request<BatchPreparePlanResponse>('/batch/prepare/plans','POST',input,true),
+  batchRecyclePreflight:(input:BatchRecyclePreflightRequest)=>request<BatchRecyclePreflightResponse>('/batch/recycle/preflight','POST',input,true),
+  batchRecyclePlan:(input:BatchRecyclePlanRequest)=>request<BatchRecyclePlanResponse>('/batch/recycle/plans','POST',input,true),
+  batchAcceptPreflight:(input:BatchAcceptPreflightRequest)=>request<BatchAcceptPreflightResponse>('/batch/accept/preflight','POST',input,true),
+  batchAccept:(input:BatchAcceptRequest)=>request<BatchAcceptResponse>('/batch/accept','POST',input,true),
+  batchCyclePreflight:(input:BatchCyclePreflightRequest)=>request<BatchCyclePreflightResponse>('/batch/cycle/preflight','POST',input,true),
+  batchCycle:(input:BatchCycleRequest)=>request<BatchCycleResponse>('/batch/cycle','POST',input,true),
   batchConfirm:(input:BatchConfirmRequest)=>request<BatchConfirmResponse>('/batch-deploy/execute','POST',input,true),
   batchCancel:(id:string)=>request<BatchDeployBatch>('/batch-deploy/batches/'+encodeURIComponent(id)+'/cancel','POST',{},true),
   batchReconcile:(id:string)=>request<BatchDeployBatch>('/batch-deploy/batches/'+encodeURIComponent(id)+'/reconcile','POST',{},true),

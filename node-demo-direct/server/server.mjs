@@ -155,6 +155,10 @@ export function createApi(controller, {
   batchPrepare = process.env.AIDC_BATCH_PREPARE === '1',
   batchErase = process.env.AIDC_BATCH_ERASE === '1',
   batchIp = process.env.AIDC_BATCH_IP === '1',
+  batchRecycle = process.env.AIDC_BATCH_RECYCLE === '1',
+  batchAccept = process.env.AIDC_BATCH_ACCEPT === '1',
+  batchCycle = process.env.AIDC_BATCH_CYCLE === '1',
+  batchReadyWithIp = process.env.AIDC_BATCH_READY_WITH_IP === '1',
   reportStore = null,
   burninImage = controller?.burninImage ?? controller?.legacy?.burninImage ?? null,
   kvm = createKvmRelay(),
@@ -270,20 +274,40 @@ export function createApi(controller, {
     const isIpPreflight = path === '/demo-api/batch/ip/preflight'
     const isIpPlan = path === '/demo-api/batch/ip/plans'
     const isIp = isIpPreflight || isIpPlan
-    const isPreflight = isBatchPreflight || isInspectPreflight || isReadyPreflight || isPreparePreflight || isErasePreflight || isIpPreflight
-    const isPlan = isBatchPlan || isInspectPlan || isReadyPlan || isPreparePlan || isErasePlan || isIpPlan
+    const isRecyclePreflight = path === '/demo-api/batch/recycle/preflight'
+    const isRecyclePlan = path === '/demo-api/batch/recycle/plans'
+    const isRecycle = isRecyclePreflight || isRecyclePlan
+    const isAcceptCheck = path === '/demo-api/batch/accept/preflight'
+    const isCycleCheck = path === '/demo-api/batch/cycle/preflight'
+    const isBatchAccept = isAcceptCheck || path === '/demo-api/batch/accept'
+    const isBatchCycle = isCycleCheck || path === '/demo-api/batch/cycle'
+    const isBatchLocal = isBatchAccept || isBatchCycle
+    const isReadyIpCheck = path === '/demo-api/batch/ready-ip/preflight'
+    const isReadyIpPlan = path === '/demo-api/batch/ready-ip/plans'
+    const isReadyIpConfirm = path === '/demo-api/batch/ready-ip/execute'
+    const readyIpQuery = /^\/demo-api\/batch\/ready-ip\/([0-9a-fA-F-]{36})$/.exec(path ?? '')
+    const readyIpCancel = /^\/demo-api\/batch\/ready-ip\/([0-9a-fA-F-]{36})\/cancel$/.exec(path ?? '')
+    const isReadyIp = isReadyIpCheck || isReadyIpPlan || isReadyIpConfirm || Boolean(readyIpQuery || readyIpCancel)
+    const isPreflight = isBatchPreflight || isInspectPreflight || isReadyPreflight || isPreparePreflight || isErasePreflight || isIpPreflight || isRecyclePreflight
+    const isPlan = isBatchPlan || isInspectPlan || isReadyPlan || isPreparePlan || isErasePlan || isIpPlan || isRecyclePlan
     const isBatchConfirm = path === '/demo-api/batch-deploy/execute'
     const batchQuery = /^\/demo-api\/batch-deploy\/batches\/([0-9a-f-]{36})$/.exec(path ?? '')
     const batchCancel = /^\/demo-api\/batch-deploy\/batches\/([0-9a-f-]{36})\/cancel$/.exec(path ?? '')
     const batchRecovery = /^\/demo-api\/batch-deploy\/batches\/([0-9a-f-]{36})\/(reconcile|close)$/.exec(path ?? '')
     const isBatchList = path === '/demo-api/batch-deploy/batches'
-    const isBatch = isPreflight || isPlan || isBatchConfirm || isBatchList || Boolean(batchQuery) || Boolean(batchCancel) || Boolean(batchRecovery)
+    const isBatch = isPreflight || isPlan || isBatchConfirm || isBatchList || isBatchLocal || isReadyIp || Boolean(batchQuery) || Boolean(batchCancel) || Boolean(batchRecovery)
     if (isInspect && !(batchDeploy && batchInspect)) return send(404, { error: '批次盤點服務未啟用' })
     if (isReady && !(batchDeploy && batchReady)) return send(404, { error: '批次網路準備服務未啟用' })
     if (isPrepare && !(batchDeploy && batchPrepare)) return send(404, { error: '批次回收服務未啟用' })
     if (isErase && !(batchDeploy && batchErase)) return send(404, { error: '批次擦除服務未啟用' })
     if (isIp && !(batchDeploy && batchIp)) return send(404, { error: '批次設定部署 IP 尚未啟用' })
-    if (path?.startsWith('/demo-api/batch/') && !isInspect && !isReady && !isPrepare && !isErase && !isIp) return send(404, { error: '不存在的批次動作' })
+    if (isRecycle && !(batchDeploy && batchRecycle)) return send(404, { error: '批次退役回收尚未啟用' })
+    if (isBatchAccept && !(batchDeploy && batchAccept)) return send(404, { error: '批次驗收尚未啟用' })
+    if (isBatchCycle && !(batchDeploy && batchCycle)) return send(404, { error: '批次開始新一輪尚未啟用' })
+    if (isReadyIp && (!(batchDeploy && batchIp && batchReady && batchReadyWithIp) || typeof controller.batchChain !== 'function')) {
+      return send(404, { error: '批次網路準備與部署 IP 整合尚未啟用' })
+    }
+    if (path?.startsWith('/demo-api/batch/') && !isInspect && !isReady && !isPrepare && !isErase && !isIp && !isRecycle && !isBatchLocal && !isReadyIp) return send(404, { error: '不存在的批次動作' })
     if ((isBatchPlan || isBatchConfirm || batchRecovery) && !batchDeploy) return send(404, { error: '批次計畫服務未啟用' })
     let target
     if (!isBatch) {
@@ -301,6 +325,10 @@ export function createApi(controller, {
         return batch ? send(200, batch) : send(404, { error: '找不到指定批次' })
       } catch { return send(404, { error: '找不到指定批次' }) }
     }
+    if (req.method === 'GET' && readyIpQuery) {
+      try { return send(200, controller.batchChain().get(readyIpQuery[1])) }
+      catch { return send(404, { error: '找不到指定組合批次' }) }
+    }
     if (req.method === 'GET' && path === '/demo-api/bootstrap') return send(200, { csrf: activeCsrf, ...(sessionUser ? { username: sessionUser } : {}), state: target.state() })
     if (req.method === 'GET' && path === '/demo-api/state') return send(200, target.state())
     if(req.method==='GET' && /^\/api\/burnin\/[0-9a-f-]{36}\/report$/.test(path??'')){
@@ -315,13 +343,26 @@ export function createApi(controller, {
     if (!isJsonContentType(req.headers['content-type'])) return send(415, { error: '只接受 JSON' })
     const chunks = []; let size = 0, tooLarge = false
     try {
-      const limit = path === '/demo-api/configdrive/save' || isPlan ? 1024 * 1024 : 12_000
+      const limit = path === '/demo-api/configdrive/save' || isPlan || isReadyIpPlan ? 1024 * 1024 : 12_000
       for await (const chunk of req) { size += chunk.length; if (size > limit) { tooLarge = true; break } chunks.push(chunk) }
       if (tooLarge) return send(413, { error: '輸入超出界限' })
       let value
       try { value = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}') }
-      catch { if (isPlan || isInspect || isReady || isPrepare || isErase || isIp || isBatchConfirm || batchCancel || batchRecovery) return send(400, { error: '輸入必須是有效 JSON' }); throw new Error('輸入必須是有效 JSON') }
+      catch { if (isPlan || isInspect || isReady || isPrepare || isErase || isIp || isRecycle || isBatchLocal || isReadyIp || isBatchConfirm || batchCancel || batchRecovery) return send(400, { error: '輸入必須是有效 JSON' }); throw new Error('輸入必須是有效 JSON') }
       if (!value || Array.isArray(value) || typeof value !== 'object') return send(400, { error: '輸入必須是物件' })
+      if (isBatchLocal) {
+        const method = isAcceptCheck || isCycleCheck ? 'batchLocalPreflight' : 'batchLocalExecute'
+        if (typeof controller[method] !== 'function') return send(404, { error: '本機批次服務未啟用' })
+        return send(200, await controller[method](value, isBatchAccept ? 'accept' : 'cycle'))
+      }
+      if (isReadyIp) {
+        if (readyIpQuery) return send(404, { error: '不存在的操作' })
+        const chain = controller.batchChain(), operator = sessionUser ?? 'local'
+        if (isReadyIpCheck) return send(200, await chain.preflight(value))
+        if (isReadyIpPlan) return send(200, await chain.plan(value, operator))
+        if (isReadyIpConfirm) return send(202, await chain.confirm(value, operator, { dispatch: batchDispatch }))
+        return send(200, chain.cancel(readyIpCancel[1], value))
+      }
       if (isPreflight) {
         if (typeof controller.batchPreflight !== 'function') return send(404, { error: '批次預檢服務未啟用' })
         if (isIpPreflight) {
@@ -329,6 +370,7 @@ export function createApi(controller, {
           return send(200, await controller.batchPreflight(value, 'ip'))
         }
         await controller.batchRefresh?.(value.nodeUuids)
+        if (isRecyclePreflight) return send(200, controller.batchPreflight(value, 'recycle'))
         return send(200, isInspectPreflight ? controller.batchPreflight(value, 'inspect') : isReadyPreflight ? controller.batchPreflight(value, 'ready') : isPreparePreflight ? controller.batchPreflight(value, 'prepare') : isErasePreflight ? controller.batchPreflight(value, 'erase') : controller.batchPreflight(value))
       }
       if (batchCancel) {
@@ -347,8 +389,8 @@ export function createApi(controller, {
         if (isPlan) await controller.batchRefresh?.(Array.isArray(value.members) ? value.members.map(member => member?.nodeUuid) : [])
         else await controller.batchBeforeConfirm?.(value)
         return send(isPlan ? 200 : 202, await controller[method](value, sessionUser ?? 'local', {
-          deploy: batchDeploy, dispatch: batchDispatch, inspect: batchInspect, ready: batchReady, prepare: batchPrepare, erase: batchErase, ip: batchIp,
-          ...(isInspectPlan ? { action: 'inspect' } : isReadyPlan ? { action: 'ready' } : isPreparePlan ? { action: 'prepare' } : isErasePlan ? { action: 'erase' } : isIpPlan ? { action: 'ip' } : {}),
+          deploy: batchDeploy, dispatch: batchDispatch, inspect: batchInspect, ready: batchReady, prepare: batchPrepare, erase: batchErase, ip: batchIp, recycle: batchRecycle,
+          ...(isRecyclePlan ? { action: 'recycle' } : isInspectPlan ? { action: 'inspect' } : isReadyPlan ? { action: 'ready' } : isPreparePlan ? { action: 'prepare' } : isErasePlan ? { action: 'erase' } : isIpPlan ? { action: 'ip' } : {}),
         }))
       }
       if (path === '/demo-api/kvm/session') {
@@ -438,6 +480,14 @@ export function createApi(controller, {
       return send(404, { error: '不存在的操作' })
     } catch (error) {
       const publicBatchError = error.status >= 400 && error.status < 500
+      if (isReadyIp) return send(publicBatchError ? error.status : 500, {
+        code: publicBatchError ? error.code : 'BATCH_PLAN_STOPPED',
+        error: publicBatchError ? error.message : '組合批次未完成，請核對後重新準備',
+      })
+      if (isBatchLocal) return send(publicBatchError ? error.status : 500, {
+        code: publicBatchError ? error.code : 'BATCH_LOCAL_FAILED',
+        error: publicBatchError ? error.message : '本機批次操作未完成，請更新狀態後核對',
+      })
       if (isPlan || isBatchConfirm || batchCancel || batchRecovery) return send(error.status ?? 409, {
         code: error.code && publicBatchError ? error.code : 'BATCH_PLAN_STOPPED',
         error: publicBatchError ? error.message : '批次計畫未完成，請核對後重新準備',

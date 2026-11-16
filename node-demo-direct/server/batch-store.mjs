@@ -28,7 +28,15 @@ export class BatchStore {
         reserved INTEGER NOT NULL DEFAULT 1 CHECK(reserved IN (0,1)),
         result_code TEXT, started_at TEXT, finished_at TEXT,
         UNIQUE(batch_id,node_uuid), UNIQUE(batch_id,position));
-      CREATE UNIQUE INDEX IF NOT EXISTS batch_node_reservation ON batch_members(node_uuid) WHERE reserved=1;`)
+      CREATE UNIQUE INDEX IF NOT EXISTS batch_node_reservation ON batch_members(node_uuid) WHERE reserved=1;
+      CREATE TABLE IF NOT EXISTS batch_chains (
+        id TEXT PRIMARY KEY, plan TEXT NOT NULL, ip_plan TEXT,
+        idem TEXT UNIQUE, request_digest TEXT, consent TEXT, phase TEXT,
+        deadline INTEGER, dispatch INTEGER NOT NULL DEFAULT 0,
+        ip_batch_id TEXT UNIQUE REFERENCES batch_runs(id),
+        ready_batch_id TEXT UNIQUE REFERENCES batch_runs(id),
+        reason TEXT, excluded TEXT NOT NULL DEFAULT '[]'
+      );`)
     this.transaction(() => {
       const columns = this.db.prepare('PRAGMA table_info(batch_runs)').all().map(column => column.name)
       if (!columns.includes('dispatch_deadline_at')) this.db.exec('ALTER TABLE batch_runs ADD COLUMN dispatch_deadline_at TEXT')
@@ -50,44 +58,47 @@ export class BatchStore {
   }
 
   confirm(rawInput, rawOperator, fleet, options = {}) {
+    return this.transaction(() => this.confirmInTransaction(rawInput, rawOperator, fleet, options))
+  }
+
+  // Chain confirmation uses the same transaction for the native batch,
+  // its reservations, and the durable pointer to that batch.
+  confirmInTransaction(rawInput, rawOperator, fleet, options = {}) {
     const input = parseBatchConfirmation(rawInput,this.actions), operator = batchOperator(rawOperator)
     const requestDigest = batchDigest({ operator, input })
-    this.db.exec('BEGIN IMMEDIATE')
+    const prior = this.db.prepare('SELECT id,request_digest,plan_id FROM batch_runs WHERE idem=?').get(input.idempotencyKey)
+    if (prior) {
+      if (prior.request_digest !== requestDigest) throw batchError(409, 'BATCH_IDEMPOTENCY_CONFLICT', '冪等識別碼已用於其他請求')
+      this.actions.requirePlan(this.plan(prior.plan_id).plan)
+      return { batchId: prior.id }
+    }
+    const stored = this.plan(input.planId)
+    if (!stored || stored.consumed) throw batchError(409, 'BATCH_PLAN_UNAVAILABLE', '計畫不存在或已使用，請重新準備')
     try {
-      const prior = this.db.prepare('SELECT id,request_digest,plan_id FROM batch_runs WHERE idem=?').get(input.idempotencyKey)
-      if (prior) {
-        if (prior.request_digest !== requestDigest) throw batchError(409, 'BATCH_IDEMPOTENCY_CONFLICT', '冪等識別碼已用於其他請求')
-        this.actions.requirePlan(this.plan(prior.plan_id).plan)
-        this.db.exec('COMMIT')
-        return { batchId: prior.id }
-      }
-      const stored = this.plan(input.planId)
-      if (!stored || stored.consumed) throw batchError(409, 'BATCH_PLAN_UNAVAILABLE', '計畫不存在或已使用，請重新準備')
-      try {
-        verifyBatchConfirmation(stored.plan, input, operator, fleet, options)
-      } catch (error) {
-        // Drift is reported only after the operator, digest and consent checks.
-        // Preserve the adapter's specific conflict code at that boundary.
-        if (error.code === 'BATCH_PLAN_DRIFT') this.actions.byPlan(stored.plan)?.verifyMemberConflicts?.(stored.plan.members, fleet)
-        throw error
-      }
-      const conflict = this.db.prepare('SELECT 1 FROM batch_members WHERE node_uuid=? AND reserved=1')
-      if (stored.plan.members.some(member => conflict.get(member.nodeUuid))) {
-        throw batchError(409, 'BATCH_NODE_RESERVED', '節點已由另一個未結束批次保留')
-      }
-      const batchId = randomUUID(), confirmedAt = new Date(options.now ?? Date.now()).toISOString()
-      this.db.prepare("INSERT INTO batch_runs(id,plan_id,operator,confirmed_at,idem,request_digest,status,dispatch_deadline_at) VALUES(?,?,?,?,?,?,'confirmed',?)")
-        .run(batchId, input.planId, operator, confirmedAt, input.idempotencyKey, requestDigest,
-          new Date(Date.parse(confirmedAt) + 30 * 60_000).toISOString())
-      const insert = this.db.prepare("INSERT INTO batch_members(id,batch_id,node_uuid,position,status,child_idem) VALUES(?,?,?,?,'pending',?)")
-      for (const [position, member] of stored.plan.members.entries()) insert.run(randomUUID(), batchId, member.nodeUuid, position, randomUUID())
-      this.db.prepare('UPDATE batch_plans SET consumed=1 WHERE id=?').run(input.planId)
-      this.db.exec('COMMIT')
-      return { batchId }
+      verifyBatchConfirmation(stored.plan, input, operator, fleet, options)
     } catch (error) {
-      this.db.exec('ROLLBACK')
+      // Drift is reported only after the operator, digest and consent checks.
+      // Preserve the adapter's specific conflict code at that boundary.
+      if (error.code === 'BATCH_PLAN_DRIFT') this.actions.byPlan(stored.plan)?.verifyMemberConflicts?.(stored.plan.members, fleet)
       throw error
     }
+    const conflict = this.db.prepare('SELECT 1 FROM batch_members WHERE node_uuid=? AND reserved=1')
+    if (stored.plan.members.some(member => conflict.get(member.nodeUuid))) {
+      throw batchError(409, 'BATCH_NODE_RESERVED', '節點已由另一個未結束批次保留')
+    }
+    const batchId = randomUUID(), confirmedAt = new Date(options.now ?? Date.now()).toISOString()
+    const deadline = Math.min(Date.parse(confirmedAt) + 30 * 60_000, options.dispatchDeadline ?? Infinity)
+    this.db.prepare("INSERT INTO batch_runs(id,plan_id,operator,confirmed_at,idem,request_digest,status,dispatch_deadline_at) VALUES(?,?,?,?,?,?,'confirmed',?)")
+      .run(batchId, input.planId, operator, confirmedAt, input.idempotencyKey, requestDigest, new Date(deadline).toISOString())
+    const insert = this.db.prepare("INSERT INTO batch_members(id,batch_id,node_uuid,position,status,child_idem) VALUES(?,?,?,?,'pending',?)")
+    for (const [position, member] of stored.plan.members.entries()) insert.run(randomUUID(), batchId, member.nodeUuid, position, randomUUID())
+    this.db.prepare('UPDATE batch_plans SET consumed=1 WHERE id=?').run(input.planId)
+    return { batchId }
+  }
+
+  stopIpChain(batchId, reason, phase = 'stopped') {
+    this.db.prepare("UPDATE batch_chains SET phase=?,reason=? WHERE ip_batch_id=? AND phase IN ('ip_running','ip_done')")
+      .run(phase, reason, batchId)
   }
 
   get(id) {
@@ -203,26 +214,30 @@ export class BatchStore {
 
   settle(id, memberId, status, code, unsafe = false) {
     this.transaction(() => {
-      this.db.prepare("UPDATE batch_members SET status=?,result_code=?,reserved=?,finished_at=? WHERE id=? AND batch_id=? AND status IN ('admitting','running')")
+      const result = this.db.prepare("UPDATE batch_members SET status=?,result_code=?,reserved=?,finished_at=? WHERE id=? AND batch_id=? AND status IN ('admitting','running')")
         .run(status, code, unsafe ? 1 : 0, new Date().toISOString(), memberId, id)
+      if (result.changes && status === 'unknown') this.stopIpChain(id, 'IP_REQUIRES_RECONCILIATION')
       if (unsafe) this.db.prepare("UPDATE batch_runs SET status='draining',stop_reason=COALESCE(stop_reason,?) WHERE id=? AND status IN ('dispatching','draining')").run(code, id)
     })
   }
 
   cancel(id) {
-    return this.transaction(() => {
-      const batch = this.get(id)
-      if (!batch) throw batchError(404, 'BATCH_NOT_FOUND', '找不到指定批次')
-      if (['completed','partial','cancelled','closed_unresolved'].includes(batch.status)) return batch
-      const now = new Date().toISOString()
-      this.db.prepare("UPDATE batch_members SET status='cancelled',reserved=0,result_code='BATCH_CANCELLED',finished_at=? WHERE batch_id=? AND status='pending'").run(now, id)
-      // After a restart no dispatcher is running, so a paused batch must stay reconcilable
-      // instead of draining: nothing would ever advance it out of that state.
-      this.db.prepare("UPDATE batch_runs SET status=CASE WHEN status IN ('needs_reconciliation','paused_restart') THEN 'needs_reconciliation' ELSE 'draining' END,cancelled_at=COALESCE(cancelled_at,?) WHERE id=?").run(now, id)
-      const current = this.get(id)
-      if (current.status === 'needs_reconciliation' && current.unresolvedCount === 0 && !current.reconciling) this.finalize(id)
-      return this.get(id)
-    })
+    return this.transaction(() => this.cancelInTransaction(id))
+  }
+
+  cancelInTransaction(id) {
+    const batch = this.get(id)
+    if (!batch) throw batchError(404, 'BATCH_NOT_FOUND', '找不到指定批次')
+    if (['completed','partial','cancelled','closed_unresolved'].includes(batch.status)) return batch
+    this.stopIpChain(id, 'IP_CANCELLED', 'cancelled')
+    const now = new Date().toISOString()
+    this.db.prepare("UPDATE batch_members SET status='cancelled',reserved=0,result_code='BATCH_CANCELLED',finished_at=? WHERE batch_id=? AND status='pending'").run(now, id)
+    // After a restart no dispatcher is running, so a paused batch must stay reconcilable
+    // instead of draining: nothing would ever advance it out of that state.
+    this.db.prepare("UPDATE batch_runs SET status=CASE WHEN status IN ('needs_reconciliation','paused_restart') THEN 'needs_reconciliation' ELSE 'draining' END,cancelled_at=COALESCE(cancelled_at,?) WHERE id=?").run(now, id)
+    const current = this.get(id)
+    if (current.status === 'needs_reconciliation' && current.unresolvedCount === 0 && !current.reconciling) this.finalize(id)
+    return this.get(id)
   }
 
   finalize(id) {
@@ -239,6 +254,7 @@ export class BatchStore {
       if (!batch || !['dispatching','draining'].includes(batch.status) || batch.counts.admitting || batch.counts.running) return
       if ((batch.stopReason && batch.stopReason !== 'BATCH_RESTART_PAUSED') || batch.counts.unknown) {
         this.db.prepare("UPDATE batch_runs SET status='needs_reconciliation' WHERE id=?").run(id)
+        this.stopIpChain(id, 'IP_REQUIRES_RECONCILIATION')
       } else if (!batch.counts.pending) {
         this.finalize(id)
       }
@@ -259,6 +275,7 @@ export class BatchStore {
           const job = controllers.get(member.node_uuid)?.store.getJob(member.job_id)
           if (!job || job.status === 'unknown') this.db.prepare("UPDATE batch_members SET status='unknown',result_code='BATCH_JOB_RESTART_UNKNOWN' WHERE id=?").run(member.id)
         }
+        this.stopIpChain(id, 'IP_REQUIRES_RECONCILIATION')
       }
     })
   }
@@ -267,6 +284,7 @@ export class BatchStore {
     this.transaction(()=>{
       this.db.prepare("UPDATE batch_members SET status='unknown',reserved=1,result_code='BATCH_ACTION_UNKNOWN' WHERE batch_id=? AND status IN ('admitting','running')").run(id)
       this.db.prepare("UPDATE batch_runs SET status='needs_reconciliation',stop_reason=COALESCE(stop_reason,'BATCH_ACTION_UNKNOWN') WHERE id=?").run(id)
+      this.stopIpChain(id, 'IP_REQUIRES_RECONCILIATION')
     })
   }
 

@@ -111,7 +111,7 @@ for (const enabled of [false, true]) test('01 prepare alone controls the batch t
   const c = await api(page, s)
   await expect(page.getByRole('tab', { name: '批次操作', exact: true })).toHaveCount(enabled ? 1 : 0)
   if (enabled) {
-    await expect(page.getByTestId('batch-actions').getByRole('button')).toHaveText(['批次回收'])
+    await expect(page.getByTestId('batch-actions').getByRole('button')).toHaveText(['2批次回收至可管理'])
     await expect(page.getByTestId('batch-prepare-open')).toBeEnabled()
   }
   expect(c.requests.filter(r => r.path.startsWith('batch/prepare/'))).toEqual([])
@@ -145,11 +145,11 @@ test('03 opening sends exactly one whole-fleet preflight; loading blocks plannin
 })
 test('05 ineligible reasons and unknown codes show; warnings remain selectable', async ({ page }) => {
   const c = await api(page)
-  c.nodes[0]!.eligible = false; c.nodes[0]!.reasons = [{ code: 'PREPARE_STAGE_UNAVAILABLE', message: 'stage' }, { code: 'SYN_FUTURE_CODE', message: 'SYN_FUTURE_CODE' }]
+  c.nodes[0]!.eligible = false; c.nodes[0]!.reasons = [{ code: 'PREPARE_STAGE_UNAVAILABLE', message: '本次流程已完成此步驟。' }, { code: 'SYN_FUTURE_CODE', message: 'SYN_FUTURE_CODE' }]
   c.nodes[1]!.warnings = [{ code: 'BURNIN_WARN', message: 'warning' }]
   await page.getByTestId('batch-prepare-open').click()
   await expect(checkbox(page, 'A')).toBeDisabled()
-  await expect(page.getByTestId('batch-prepare-reasons-node-A')).toContainText('目前狀態不可執行回收（PREPARE_STAGE_UNAVAILABLE）')
+  await expect(page.getByTestId('batch-prepare-reasons-node-A')).toContainText('本次流程已完成此步驟。（PREPARE_STAGE_UNAVAILABLE）')
   await expect(page.getByTestId('batch-prepare-reasons-node-A')).toContainText('SYN_FUTURE_CODE')
   await expect(row(page, 'B')).toContainText('BURNIN_WARN'); await checkNode(page, 'B')
 })
@@ -280,9 +280,9 @@ test('19 success closes dialog and loads prepare board', async ({ page }) => {
 })
 
 for (const [action, button, label, title, status, switchText] of [
-  ['batch_deploy', 'batch-open', '批次部署', '批次部署看板', '部署完成，待交付驗收', '切換至此機驗收'],
-  ['batch_inspect', 'batch-inspect-open', '批次盤點', '批次盤點看板', '盤點完成', '切換至此機'],
-  ['batch_ready', 'batch-ready-open', '批次網路準備', '批次網路準備看板', '準備完成', '切換至此機'],
+  ['batch_deploy', 'batch-open', '6批次部署', '批次部署看板', '部署完成，待交付驗收', '切換至此機驗收'],
+  ['batch_inspect', 'batch-inspect-open', '3批次盤點', '批次盤點看板', '盤點完成', '切換至此機'],
+  ['batch_ready', 'batch-ready-open', '5批次網路準備', '批次網路準備看板', '準備完成', '切換至此機'],
 ] as const) test('20 retains existing entry and board semantics for ' + action, async ({ page }) => {
   const b = batch()
   b.action = action
@@ -424,10 +424,10 @@ for (const flags of [{}, { batchInspect: false, batchDeploy: false }]) {
     Object.assign(s.capabilities, flags)
     await api(page, s)
     const entries = [
-      [s.capabilities.batchPrepare, 'batch-prepare-open', '批次回收'],
-      [s.capabilities.batchInspect, 'batch-inspect-open', '批次盤點'],
-      [s.capabilities.batchReady, 'batch-ready-open', '批次網路準備'],
-      [s.capabilities.batchDeploy, 'batch-open', '批次部署'],
+      [s.capabilities.batchPrepare, 'batch-prepare-open', '2批次回收至可管理'],
+      [s.capabilities.batchInspect, 'batch-inspect-open', '3批次盤點'],
+      [s.capabilities.batchReady, 'batch-ready-open', '5批次網路準備'],
+      [s.capabilities.batchDeploy, 'batch-open', '6批次部署'],
     ].filter(([enabled]) => enabled)
     const buttons = page.getByTestId('batch-actions').getByRole('button')
     await expect(buttons).toHaveText(entries.map(([, , text]) => String(text)))
@@ -530,4 +530,73 @@ for (const value of [true, false, undefined]) {
     else await expect(board).toContainText(value ? '強制關機備援：開' : '強制關機備援：關')
   })
 }
+
+test('T93-01 displays backend stage message, falls back to generic label when empty, and translates to English', async ({ page }) => {
+  const c = await api(page)
+  c.nodes[0]!.eligible = false
+  c.nodes[0]!.reasons = [{ code: 'PREPARE_STAGE_UNAVAILABLE', message: '請先完成上一個步驟。' }]
+  c.nodes[1]!.eligible = false
+  c.nodes[1]!.reasons = [{ code: 'PREPARE_STAGE_UNAVAILABLE', message: '' }]
+
+  await page.getByTestId('batch-prepare-open').click()
+  await expect(page.getByTestId('batch-prepare-reasons-node-A')).toContainText('請先完成上一個步驟。（PREPARE_STAGE_UNAVAILABLE）')
+  await expect(page.getByTestId('batch-prepare-reasons-node-B')).toContainText('目前狀態不可執行回收（PREPARE_STAGE_UNAVAILABLE）')
+
+  await page.getByTestId('batch-prepare-cancel').click()
+  await page.getByTestId('language-toggle').click()
+  await page.getByTestId('batch-prepare-open').click()
+  await expect(page.getByTestId('batch-prepare-reasons-node-A')).toContainText('Please complete the previous step first.（PREPARE_STAGE_UNAVAILABLE）')
+})
+
+test('T93-02 warning section title shows "提醒事項：" when ineligible and "提醒事項（仍可勾選）：" when eligible', async ({ page }) => {
+  const c = await api(page)
+  c.nodes[0]!.eligible = false
+  c.nodes[0]!.reasons = [{ code: 'PREPARE_STAGE_UNAVAILABLE', message: '本次流程已完成此步驟。' }]
+  c.nodes[0]!.warnings = [{ code: 'ACTIVE_OS_WILL_STOP', message: '這台目前是 active，回收會結束現有 OS' }]
+
+  c.nodes[1]!.eligible = true
+  c.nodes[1]!.reasons = []
+  c.nodes[1]!.warnings = [{ code: 'POWER_ON_SHUTDOWN', message: '這台開機中，回收會先要求正常關機' }]
+
+  await page.getByTestId('batch-prepare-open').click()
+  const warnA = page.getByTestId('batch-prepare-warnings-node-A')
+  await expect(warnA).toContainText('提醒事項：')
+  await expect(warnA).not.toContainText('提醒事項（仍可勾選）：')
+
+  const warnB = page.getByTestId('batch-prepare-warnings-node-B')
+  await expect(warnB).toContainText('提醒事項（仍可勾選）：')
+
+  await page.getByTestId('batch-prepare-cancel').click()
+  await page.getByTestId('language-toggle').click()
+  await page.getByTestId('batch-prepare-open').click()
+  await expect(page.getByTestId('batch-prepare-warnings-node-A')).toContainText('Warnings:')
+  await expect(page.getByTestId('batch-prepare-warnings-node-A')).not.toContainText('Warnings (still selectable):')
+  await expect(page.getByTestId('batch-prepare-warnings-node-B')).toContainText('Warnings (still selectable):')
+})
+
+test('T93-04 active node with PREPARE_STAGE_UNAVAILABLE shows hint to use step 8, while non-active does not', async ({ page }) => {
+  const c = await api(page)
+  c.nodes[0]!.eligible = false
+  c.nodes[0]!.provisionState = 'active'
+  c.nodes[0]!.reasons = [{ code: 'PREPARE_STAGE_UNAVAILABLE', message: '本次流程已完成此步驟。' }]
+
+  c.nodes[1]!.eligible = false
+  c.nodes[1]!.provisionState = 'manageable'
+  c.nodes[1]!.reasons = [{ code: 'PREPARE_STAGE_UNAVAILABLE', message: '本次流程已完成此步驟。' }]
+
+  const btn = page.getByTestId('batch-prepare-open')
+  await expect(btn).toHaveText('2批次回收至可管理')
+  await expect(btn).toHaveAttribute('title', '第 2 步：把機器退回 manageable；已部署的機器請用批次退役回收')
+
+  await btn.click()
+  await expect(page.getByTestId('batch-prepare-dialog')).toContainText('批次回收至可管理 · 選擇機器')
+
+  await expect(page.getByTestId('batch-prepare-reasons-node-A')).toContainText('已部署的機器要回收，請使用第 8 步「退役與回收入池」。')
+  await expect(page.getByTestId('batch-prepare-reasons-node-B')).not.toContainText('已部署的機器要回收，請使用第 8 步「退役與回收入池」。')
+
+  await page.getByTestId('batch-prepare-cancel').click()
+  await page.getByTestId('language-toggle').click()
+  await page.getByTestId('batch-prepare-open').click()
+  await expect(page.getByTestId('batch-prepare-reasons-node-A')).toContainText('To recycle a deployed machine, please use Step 8 "Retire & Recycle to Pool".')
+})
 

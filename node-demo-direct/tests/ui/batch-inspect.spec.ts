@@ -135,11 +135,11 @@ test('04 each machine shows first, refresh, and available-restoring refresh', as
 })
 test('05 ineligible reasons and unknown codes show; warnings remain selectable', async ({ page }) => {
   const c = await api(page)
-  c.nodes[0]!.eligible = false; c.nodes[0]!.reasons = [{ code: 'INSPECT_STAGE_UNAVAILABLE', message: 'stage' }, { code: 'SYN_FUTURE_CODE', message: 'SYN_FUTURE_CODE' }]
+  c.nodes[0]!.eligible = false; c.nodes[0]!.reasons = [{ code: 'INSPECT_STAGE_UNAVAILABLE', message: '本次流程已完成此步驟。' }, { code: 'SYN_FUTURE_CODE', message: 'SYN_FUTURE_CODE' }]
   c.nodes[1]!.warnings = [{ code: 'BURNIN_WARN', message: 'warning' }]
   await page.getByTestId('batch-inspect-open').click()
   await expect(checkbox(page, 'A')).toBeDisabled()
-  await expect(page.getByTestId('batch-inspect-reasons-node-A')).toContainText('目前狀態不可執行硬體盤點（INSPECT_STAGE_UNAVAILABLE）')
+  await expect(page.getByTestId('batch-inspect-reasons-node-A')).toContainText('本次流程已完成此步驟。（INSPECT_STAGE_UNAVAILABLE）')
   await expect(page.getByTestId('batch-inspect-reasons-node-A')).toContainText('SYN_FUTURE_CODE')
   await expect(row(page, 'B')).toContainText('BURNIN_WARN'); await checkNode(page, 'B')
 })

@@ -206,13 +206,13 @@ for (const flag of [false, undefined]) test(`disabled or missing erase capabilit
   const api = await openBatchTab(page, { state })
   await page.clock.runFor(10_000)
   await expect(control(page, 'open')).toHaveCount(0)
-  await expect(page.getByTestId('batch-actions').getByRole('button')).toHaveText(['批次回收', '批次盤點', '批次網路準備', '批次部署'])
+  await expect(page.getByTestId('batch-actions').getByRole('button')).toHaveText(['2批次回收至可管理', '3批次盤點', '5批次網路準備', '6批次部署'])
   expect([...api.calls(preflightPath), ...api.calls(plansPath)]).toEqual([])
 })
 
 test('erase entry follows lifecycle order and opening reads preflight for the whole fleet', async ({ page }) => {
   const api = await openBatchTab(page)
-  await expect(page.getByTestId('batch-actions').getByRole('button')).toHaveText(['批次回收', '批次盤點', '批次擦除', '批次網路準備', '批次部署'])
+  await expect(page.getByTestId('batch-actions').getByRole('button')).toHaveText(['2批次回收至可管理', '3批次盤點', '4批次擦除', '5批次網路準備', '6批次部署'])
   expect(api.calls(preflightPath)).toEqual([])
   await openErase(page)
   await expect(box(page, 0)).toBeEnabled()

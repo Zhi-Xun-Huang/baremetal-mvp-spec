@@ -7,6 +7,8 @@ import { SshBridge, LocalWorkerBridge, createBridge } from './bridge.mjs'
 import { pilot, retiredHistoricalAssets } from './pilot-config.mjs'
 import { approvalDisks } from './domain.mjs'
 import { actionsFor } from './batch-actions.mjs'
+import { batchLocalExecute, batchLocalPreflight } from './batch-local.mjs'
+import { BatchChain, readyIpEnabled } from './batch-chain.mjs'
 import { createBatchPlan, parseBatchPlan, batchError } from './batch-plan.mjs'
 import { BatchStore } from './batch-store.mjs'
 import { BatchDispatcher } from './batch-dispatch.mjs'
@@ -67,7 +69,9 @@ export class Fleet {
     batchDeploy=process.env.AIDC_BATCH_DEPLOY==='1',batchDispatch=process.env.AIDC_BATCH_DISPATCH==='1',
     batchInspect=process.env.AIDC_BATCH_INSPECT==='1',batchReady=process.env.AIDC_BATCH_READY==='1',
     batchPrepare=process.env.AIDC_BATCH_PREPARE==='1',batchErase=process.env.AIDC_BATCH_ERASE==='1',
-    batchIp=process.env.AIDC_BATCH_IP==='1'}) {
+    batchIp=process.env.AIDC_BATCH_IP==='1',batchRecycle=process.env.AIDC_BATCH_RECYCLE==='1',
+    batchAccept=process.env.AIDC_BATCH_ACCEPT==='1',batchCycle=process.env.AIDC_BATCH_CYCLE==='1',
+    batchReadyWithIp=process.env.AIDC_BATCH_READY_WITH_IP==='1'}) {
     const defaultFactory = bridgeFactory ?? (p => legacy?.bridge instanceof LocalWorkerBridge
       ? new LocalWorkerBridge({
           profile: p,
@@ -91,6 +95,10 @@ export class Fleet {
     this.batchPrepareEnabled = batchPrepare
     this.batchEraseEnabled = batchErase
     this.batchIpEnabled = batchIp
+    this.batchRecycleEnabled = batchRecycle
+    this.batchAcceptEnabled = batchAccept
+    this.batchCycleEnabled = batchCycle
+    this.batchReadyWithIpEnabled = batchReadyWithIp
     this.pilotNode=pilotIsNode()
     this.controllers=new Map(this.pilotNode?[[pilot.nodeUuid,legacy]]:[]);this.claimed=false;this.executingNodes=new Set()
     legacy.customerHoldBatchReserved=()=>this.batchNodeReserved(legacy.profile.nodeUuid)
@@ -98,7 +106,12 @@ export class Fleet {
     const pilotEdit=this.pilotNode&&this.store.get('pilotRegistration');if(pilotEdit)this.applyPilotRegistration(pilotEdit)
     // On restart, never resubmit an uncertain Ironic registration.
     for(const op of this.store.get('onboardingOperations',[])) if(op.status==='running') {op.status='unknown';op.reason='入庫服務曾中斷，請查詢原工作，不會自動重送';this.saveOperation(op)}
-    if(this.store.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='batch_runs'").get()) this.batchDatabase().recover(this.controllers)
+    if(this.store.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='batch_runs'").get()) {
+      this.batchDatabase().recover(this.controllers)
+      if (this.batchStore.db.prepare("SELECT 1 FROM batch_chains WHERE phase IN ('ip_running','ip_done','ready_running') LIMIT 1").get()) {
+        this.batchChain().wake()
+      }
+    }
   }
   attach(row) {
     // remoteKit and the IPA are service settings copied at registration; always follow the current ones.
@@ -137,6 +150,10 @@ export class Fleet {
     state.capabilities.batchPrepare=this.batchDeployEnabled===true && this.batchPrepareEnabled===true
     state.capabilities.batchErase=this.batchDeployEnabled===true && this.batchEraseEnabled===true
     state.capabilities.batchIp=this.batchDeployEnabled===true && this.batchIpEnabled===true
+    state.capabilities.batchRecycle=this.batchDeployEnabled===true && this.batchRecycleEnabled===true
+    state.capabilities.batchAccept=this.batchDeployEnabled===true && this.batchAcceptEnabled===true
+    state.capabilities.batchCycle=this.batchDeployEnabled===true && this.batchCycleEnabled===true
+    state.capabilities.batchReadyWithIp=readyIpEnabled(this)
     state.stages=state.stages.map(s=>({...s,status:'pending',enabled:false,reason:'尚未入庫任何機器；請先完成首次入庫。'}))
     state.fleetEnabled=true;state.fleetBlockers=[]
     state.onboardingStatus={pendingOperations:this.operations().filter(op=>['running','unknown'].includes(op.status)).map(op=>({...this.publicOperation(op),nodeName:op.identity.nodeName})),oldRemovalPending:this.store.get('oldRemovalPending'),editPending:this.store.get('registrationEditPending'),editPendingNodeUuid:null}
@@ -156,6 +173,10 @@ export class Fleet {
     state.capabilities.batchPrepare=this.batchDeployEnabled===true && this.batchPrepareEnabled===true
     state.capabilities.batchErase=this.batchDeployEnabled===true && this.batchEraseEnabled===true
     state.capabilities.batchIp=this.batchDeployEnabled===true && this.batchIpEnabled===true
+    state.capabilities.batchRecycle=this.batchDeployEnabled===true && this.batchRecycleEnabled===true
+    state.capabilities.batchAccept=this.batchDeployEnabled===true && this.batchAcceptEnabled===true
+    state.capabilities.batchCycle=this.batchDeployEnabled===true && this.batchCycleEnabled===true
+    state.capabilities.batchReadyWithIp=readyIpEnabled(this)
     const holdInconsistent=c.store.customerHoldState().inconsistent
     if(!holdInconsistent && state.storageApproval && this.batchNodeReserved(id)) {
       state.storageApproval={...state.storageApproval,eligible:false,reason:'批次仍保留這台機器，請等待批次結束或完成核對。'}
@@ -222,7 +243,7 @@ export class Fleet {
     return this.saveBatchPlan(request, operator, { action, ipObservations })
   }
   batchConfirm(input, operator, features={deploy:this.batchDeployEnabled,dispatch:this.batchDispatchEnabled,inspect:this.batchInspectEnabled,
-    ready:this.batchReadyEnabled,prepare:this.batchPrepareEnabled,erase:this.batchEraseEnabled,ip:this.batchIpEnabled}) {
+    ready:this.batchReadyEnabled,prepare:this.batchPrepareEnabled,erase:this.batchEraseEnabled,ip:this.batchIpEnabled,recycle:this.batchRecycleEnabled}) {
     const stored=typeof input?.planId==='string'?this.batchDatabase().plan(input.planId.toLowerCase()):null
     if (stored?.plan.action === 'batch_ip') {
       if (!(features.deploy === true && (features.ip ?? this.batchIpEnabled) === true)) {
@@ -232,6 +253,9 @@ export class Fleet {
     }
     if(stored?.plan.action==='batch_erase' && !(features.deploy===true && (features.erase??this.batchEraseEnabled)===true)) {
       throw batchError(409,'BATCH_ACTION_DISABLED','批次擦除尚未啟用')
+    }
+    if(stored?.plan.action==='batch_recycle' && !(features.deploy===true && (features.recycle??this.batchRecycleEnabled)===true)) {
+      throw batchError(409,'BATCH_ACTION_DISABLED','批次退役回收尚未啟用')
     }
     if(stored?.plan.action==='batch_prepare' && !(features.deploy===true && (features.prepare??this.batchPrepareEnabled)===true)) {
       throw batchError(409,'BATCH_ACTION_DISABLED','批次回收尚未啟用')
@@ -309,6 +333,7 @@ export class Fleet {
   batchDatabase() { return this.batchStore ??= new BatchStore(this.store,{actions:actionsFor(this)}) }
   batchDispatcher() { return this.dispatcher ??= new BatchDispatcher(this) }
   batchRecovery() { return this.recovery ??= new BatchRecovery(this) }
+  batchChain() { return this.readyIpChain ??= new BatchChain(this) }
   batchReconcile(id,input={}) {
     if(!uuid(id) || !input || typeof input!=='object' || Array.isArray(input) || Object.keys(input).length)
       throw batchError(400,'BATCH_RECONCILE_INVALID','核對只接受指定批次與空物件')
@@ -320,10 +345,17 @@ export class Fleet {
   }
   batchBlocker() { return this.batchStore?.active() ?? null }
   batchNodeReserved(id) { return this.batchStore?.reserved(id) ?? false }
+  batchLocalPreflight(input, action) { return batchLocalPreflight(this, input, action) }
+  batchLocalExecute(input, action) { return batchLocalExecute(this, input, action) }
   assertApprovalWritable(id) {
     if(this.batchNodeReserved(id))throw batchError(409,'BATCH_NODE_RESERVED','批次進行中或待核對；批次仍保留這台機器，請等待批次結束或完成核對。')
   }
   assertBatchWritable() { if(this.batchBlocker())throw batchError(409,'BATCH_IN_PROGRESS','批次進行中或待核對，其他寫入暫停。') }
+  assertLocalLifecycleWritable(id) {
+    this.assertBatchWritable()
+    if (this.administrativePending()) throw batchError(409, 'ADMINISTRATIVE_PENDING', '行政工作尚未確認；本次沒有儲存或開始新一輪，請先查詢原工作')
+    if (this.executingNodes.has(id)) throw batchError(409, 'JOB_IN_PROGRESS', '這台機器正在核對執行請求，請等待目前工作。')
+  }
   batchCancel(id,input={}) {
     if(!uuid(id) || !input || Array.isArray(input) || Object.keys(input).length)throw batchError(400,'BATCH_CANCEL_INVALID','取消只接受指定批次，不接受其他參數')
     this.batchDatabase().cancel(id)
@@ -339,12 +371,9 @@ export class Fleet {
     }
     const c=this.node(id)
     const wrap=fn=>async(...args)=>{
-      if(!['refresh','refreshImages'].includes(fn))this.assertBatchWritable()
-      if(this.administrativePending()){
-        if(['refresh','refreshImages'].includes(fn))return this.state(id)
-        throw new Error('行政工作尚未確認；本次沒有儲存或開始新一輪，請先查詢原工作')
-      }
-      if(this.executingNodes.has(id) && !['refresh','refreshImages'].includes(fn))throw new Error('這台機器正在核對執行請求，請等待目前工作。')
+      if (['refresh','refreshImages'].includes(fn)) {
+        if (this.administrativePending()) return this.state(id)
+      } else this.assertLocalLifecycleWritable(id)
       await c[fn](...args)
       return this.state(id)
     }
@@ -678,6 +707,6 @@ export class Fleet {
       return {deleted:false,nodeUuid:p.nodeUuid,reason:r.oldNode?.reason??'舊節點仍存在或無法查詢；沒有重新刪除'}
     }finally{this.claimed=false}
   }
-  shutdown(){this.dispatcher?.stop();this.recovery?.stop();this.batchStore?.close();for(const c of this.controllers.values())c.shutdown()}
+  shutdown(){this.readyIpChain?.stop();this.dispatcher?.stop();this.recovery?.stop();this.batchStore?.close();for(const c of this.controllers.values())c.shutdown()}
   closeChildren(){for(const [id,c] of this.controllers)if(id!==pilot.nodeUuid)c.store.close()}
 }

@@ -276,6 +276,8 @@ const messages: Record<string, string> = {
   "GPU 跑測": "GPU Burn-in",
   "結束 GPU 跑測": "Finish GPU Burn-in",
   "批次設定部署 IP": "Batch configure deployment IP",
+  "批次回收至可管理": "Batch recycle to manageable",
+  "第 2 步：把機器退回 manageable；已部署的機器請用批次退役回收": "Step 2: Return nodes to manageable; for deployed nodes, use batch retire and recycle",
   "批次回收": "Batch recycle",
   "批次盤點": "Batch inventory",
   "批次擦除": "Batch erase",
@@ -324,6 +326,17 @@ const messages: Record<string, string> = {
   "客戶機檢測計畫欄位不符": "Customer machine inspection plan fields invalid",
   "客戶機檢測確認欄位不符": "Customer machine inspection confirmation fields invalid",
   "客戶機檢測計畫已變更，請重新準備": "Customer machine inspection plan changed; please prepare again",
+  '批次退役回收': 'Batch Retire & Recycle',
+  '第 8 步：批次退役回收': 'Step 8: Batch Retire & Recycle',
+  '第 2 步：批次回收至可管理': 'Step 2: Batch Recycle to Manageable',
+  '第 3 步：批次盤點': 'Step 3: Batch Inspect',
+  '第 4 步：批次擦除': 'Step 4: Batch Erase',
+  '第 5 步：批次網路準備': 'Step 5: Batch Network Prep',
+  '第 6 步：批次部署': 'Step 6: Batch Deploy',
+  '批次驗收': 'Batch Acceptance',
+  '第 7 步：批次驗收': 'Step 7: Batch Acceptance',
+  '批次開始新一輪': 'Batch Start New Cycle',
+  '開始新一輪生命週期流程': 'Start a new lifecycle cycle',
 }
 
 export default messages

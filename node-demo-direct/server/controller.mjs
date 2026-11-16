@@ -1265,7 +1265,7 @@ export class Controller {
     }
     this.store.set('asset', value); return this.state()
   }
-  async accept(value) {
+  async accept(value, { beforeWrite } = {}) {
     this.assertCustomerHoldWritable({onlyInconsistent:true})
     const cycleNumber=this.store.cycleNumber()
     const keys = ['boot', 'network', 'rootDisk', 'gpu', 'excludedDisk', 'notes', 'raid']
@@ -1273,9 +1273,11 @@ export class Controller {
       || typeof value.notes !== 'string' || value.notes.trim().length < 3 || value.notes.length > 2000) throw new Error('請完成五項人工檢查並填寫驗收紀錄')
     if (this.store.get('storageMode','direct') === 'raid1' && value.raid !== true) throw new Error('請確認 OS RAID 成員、非降級、同步完成與重新開機證據')
     await this.refresh()
+    beforeWrite?.()
     if(cycleNumber!==this.store.cycleNumber()) throw new Error('生命週期已變更，請重新驗收')
     const stage = this.state().stages.find(s => s.id === 'accept')
     if (!stage?.enabled || !this.connected) throw new Error(stage?.reason || '無法確認目前 Ironic 狀態')
+    if (this.store.get('storageMode','direct') === 'raid1' && value.raid !== true) throw new Error('請確認 OS RAID 成員、非降級、同步完成與重新開機證據')
     this.store.set('acceptance', { ...value, at: new Date().toISOString(), nodeUuid: this.profile.nodeUuid, source: 'operator-attestation' })
     return this.state()
   }

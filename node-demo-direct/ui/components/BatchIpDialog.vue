@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { tr, locale } from '../i18n'
 import { demoApi, operationId } from '../client'
+import { isPrivateV4, parseIpv4 } from '../ip-utils'
 import type {
   BatchConfirmRequest,
   BatchIpMember,
@@ -40,7 +41,17 @@ const BATCH_REASON_LABELS: Record<string, string> = {
   IP_OUTSIDE_ALLOCATION_POOL: '新 IP 不在可配置範圍內',
   IP_SUBNET_UNAVAILABLE: '無法核對 Neutron 子網與可配置範圍',
   IP_OLD_PORT_IDENTITY_CHANGED: '無法證明舊 port 屬於這台機器',
+  IP_OLD_PORT_AMBIGUOUS: '舊 MAC 無法唯一對應已綁定的 port',
+  IP_VIF_DETACH_NOT_CONFIRMED: '解除舊 VIF 狀態未確認',
+  IP_PORT_DELETE_NOT_CONFIRMED: '刪除舊 port 狀態未確認',
+  IP_MANAGE_NOT_CONFIRMED: '轉為可管理狀態未確認',
+  IP_NETWORK_PARTIALLY_RELEASED: '舊網路已部分解除',
   IP_NETWORK_READ_FAILED: '無法核對部署 IP 與網路狀態',
+  PREPARE_STAGE_UNAVAILABLE: '目前狀態不可執行回收',
+  READY_STAGE_UNAVAILABLE: '目前狀態不可執行網路與部署準備',
+  INSPECT_STAGE_UNAVAILABLE: '目前狀態不可執行硬體盤點',
+  ERASE_STAGE_UNAVAILABLE: '目前狀態不可執行擦除',
+  DEPLOY_STAGE_UNAVAILABLE: '請在單機頁完成部署前步驟或處理原部署工作',
   // Common batch reasons
   INVENTORY_EXPIRING: '盤點快過期，請盡快送出；過期的機器會在入場時被擋下',
   ADMINISTRATIVE_PENDING: '行政工作進行中',
@@ -67,6 +78,9 @@ function translateIssueMessage(message: string): string {
 }
 
 function formatIssue(issue: BatchPreflightIssue): string {
+  if (issue.code.endsWith('_STAGE_UNAVAILABLE') && issue.message && issue.message !== issue.code) {
+    return `${tr(issue.message)}（${issue.code}）`
+  }
   const known = BATCH_REASON_LABELS[issue.code]
   if (issue.code === 'INVENTORY_EXPIRING' && issue.message && issue.message !== issue.code) {
     return `${tr(known!)}：${translateIssueMessage(issue.message)}（${issue.code}）`
@@ -84,20 +98,6 @@ function fmtTime(value: string | null | undefined): string {
   }) + ' (UTC+8)'
 }
 
-function isPrivateV4(value: string): boolean {
-  return /^(?:0|[1-9]\d{0,2})(?:\.(?:0|[1-9]\d{0,2})){3}$/.test(value)
-    && value.split('.').every(n => Number(n) <= 255)
-    && /^(?:10\.|172\.(?:1[6-9]|2\d|3[01])\.|192\.168\.)/.test(value)
-}
-
-function parseIpv4(ip: string): [number, number, number, number] | null {
-  const trimmed = ip.trim()
-  const parts = trimmed.split('.')
-  if (parts.length !== 4) return null
-  const nums = parts.map(p => Number(p))
-  if (nums.some((n, idx) => isNaN(n) || n < 0 || n > 255 || String(n) !== parts[idx])) return null
-  return nums as [number, number, number, number]
-}
 
 /* ---------- Selection & Input State ---------- */
 const preflightNodes = ref<Map<string, BatchIpPreflightNode>>(new Map())
@@ -721,6 +721,7 @@ onBeforeUnmount(() => {
               class="batch-warnings-list"
               :data-testid="'batch-ip-warnings-' + asset.machine.id"
             >
+              <div class="batch-issue-title">{{ preflightNodes.get(asset.machine.id)?.eligible ? tr('提醒事項（仍可勾選）：') : tr('提醒事項：') }}</div>
               <span
                 v-for="warn in preflightNodes.get(asset.machine.id)?.warnings"
                 :key="warn.code"
@@ -874,6 +875,16 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+:deep(.el-dialog) {
+  max-width: calc(100vw - 16px);
+  box-sizing: border-box;
+}
+
+:deep(.el-dialog__body) {
+  overflow-x: hidden;
+  box-sizing: border-box;
+}
+
 .demo-alert {
   margin-bottom: 14px;
 }
@@ -882,11 +893,23 @@ onBeforeUnmount(() => {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
   padding: 8px 12px;
   background-color: var(--el-fill-color-light);
   border: 1px solid var(--el-border-color-lighter);
   border-radius: 6px;
   margin-bottom: 12px;
+}
+
+.batch-select-bar :deep(.el-checkbox) {
+  height: auto;
+  white-space: normal;
+}
+
+.batch-select-bar :deep(.el-checkbox__label) {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .batch-ip-start-bar {
@@ -904,6 +927,7 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   gap: 8px;
+  flex-wrap: wrap;
 }
 
 .start-ip-label {
@@ -941,6 +965,9 @@ onBeforeUnmount(() => {
 }
 
 .batch-ip-node-card {
+  box-sizing: border-box;
+  max-width: 100%;
+  overflow-wrap: anywhere;
   padding: 12px;
   background-color: var(--el-bg-color);
   border: 1px solid var(--el-border-color);
@@ -961,8 +988,20 @@ onBeforeUnmount(() => {
 .batch-ip-node-header {
   display: flex;
   justify-content: space-between;
-  align-items: center;
+  align-items: flex-start;
+  gap: 8px;
+  flex-wrap: wrap;
   margin-bottom: 8px;
+}
+
+.batch-ip-node-header :deep(.el-checkbox) {
+  height: auto;
+  white-space: normal;
+}
+
+.batch-ip-node-header :deep(.el-checkbox__label) {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .node-name {
@@ -973,6 +1012,17 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   gap: 6px;
+  flex-wrap: wrap;
+}
+
+.node-status-badges :deep(.el-tag),
+.node-ip-badges :deep(.el-tag),
+.ip-transition :deep(.el-tag) {
+  height: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.3;
+  padding: 4px 8px;
 }
 
 .node-meta-row {
@@ -982,18 +1032,22 @@ onBeforeUnmount(() => {
   font-size: 12px;
   color: var(--el-text-color-regular);
   margin-bottom: 8px;
+  overflow-wrap: anywhere;
 }
 
 .meta-item {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
 }
 
 .node-ip-input-row {
   display: flex;
   align-items: center;
   gap: 8px;
+  flex-wrap: wrap;
   margin-bottom: 6px;
 }
 
@@ -1011,6 +1065,7 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   gap: 6px;
+  flex-wrap: wrap;
 }
 
 .batch-reasons-list,
@@ -1020,6 +1075,12 @@ onBeforeUnmount(() => {
   gap: 4px;
   margin-top: 6px;
   font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.batch-issue-title {
+  font-weight: 600;
+  margin-bottom: 2px;
 }
 
 .batch-reason-item {
@@ -1035,6 +1096,8 @@ onBeforeUnmount(() => {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
   margin-bottom: 12px;
 }
 
@@ -1055,6 +1118,9 @@ onBeforeUnmount(() => {
 }
 
 .batch-ip-review-card {
+  box-sizing: border-box;
+  max-width: 100%;
+  overflow-wrap: anywhere;
   padding: 10px 12px;
   background-color: var(--el-bg-color);
   border: 1px solid var(--el-border-color-lighter);
@@ -1066,6 +1132,8 @@ onBeforeUnmount(() => {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
   margin-bottom: 6px;
 }
 
@@ -1073,6 +1141,7 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   gap: 8px;
+  flex-wrap: wrap;
   font-size: 13px;
 }
 
@@ -1085,12 +1154,26 @@ onBeforeUnmount(() => {
   border: 1px solid var(--el-border-color-lighter);
   border-radius: 6px;
   margin-top: 14px;
+  box-sizing: border-box;
+}
+
+.batch-consent-box :deep(.el-checkbox) {
+  height: auto;
+  white-space: normal;
+  align-items: flex-start;
+}
+
+.batch-consent-box :deep(.el-checkbox__label) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.4;
 }
 
 .batch-dialog-footer {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
+  flex-wrap: wrap;
 }
 
 .mono {
