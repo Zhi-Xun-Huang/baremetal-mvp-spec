@@ -1708,9 +1708,10 @@ def hold_workflow(p, request, *, composite=False):
             retry=(source.get('action')==('burnin_finish' if composite else 'hold_restore') and source.get('holdDigest')==digest
                    and source.get('holdId',generation)==generation
                    and source.get('profile',{}).get('nodeUuid')==p['nodeUuid'])
-        def read():
+        def read(allow_detached_vif=False):
             n=read_node(p)
-            require(hold_vifs(p)==[backup['vif_id']],'CUSTOMER_HOLD_VIF_CHANGED')
+            now_vifs=hold_vifs(p)
+            require(now_vifs==[backup['vif_id']] or (allow_detached_vif and now_vifs==[]),'CUSTOMER_HOLD_VIF_CHANGED')
             require(n.get('deploy_interface')==backup['deploy_interface'] and n.get('boot_interface')==backup['boot_interface'],
                     'CUSTOMER_HOLD_INTERFACE_CHANGED')
             return n
@@ -1726,10 +1727,10 @@ def hold_workflow(p, request, *, composite=False):
             return (n['provision_state']=='available' and n['power_state']=='power off' and
                     n.get('automated_clean') is False and n.get('disable_power_off') is False and
                     not any(n.get(k) for k in ('instance_info','instance_uuid','allocation_uuid')))
-        def step(name, submit, matches, *, deadline=300, terminal_failure=None, skip=False):
+        def step(name, submit, matches, *, deadline=300, terminal_failure=None, skip=False, allow_detached_vif=False):
             global WRITES,_LAST_STEP
             if previous.get(name,{}).get('outcome')=='done':return
-            if skip and name not in previous and matches(read()):return
+            if skip and name not in previous and matches(read(allow_detached_vif=allow_detached_vif)):return
             event('跑測原系統處理：'+name)
             def send():
                 global WRITES
@@ -1737,7 +1738,7 @@ def hold_workflow(p, request, *, composite=False):
                 submit()
                 return {'accepted':True}
             def observe():
-                n=read()
+                n=read(allow_detached_vif=allow_detached_vif)
                 return {'matched':bool(matches(n)), 'failed':bool(terminal_failure and terminal_failure(n)),
                         'state':n['provision_state'],'power':n['power_state']}
             _LAST_STEP=_ENGINE.step(job,name,intent={'operation':name,'node_uuid':p['nodeUuid'],'hold_digest':digest},
@@ -1762,19 +1763,53 @@ def hold_workflow(p, request, *, composite=False):
             return n['provision_state'] in ('adopt failed','deploy failed','manage failed','error')
         def power_off(n):
             return settled(n) and n['power_state']=='power off'
+        def verify_reattachable_vif():
+            if _API is not None:
+                port=_API.get_port(backup['vif_id'],missing=True)
+                require(port is not None and p.get('network') and port.get('network_id')==p.get('network')
+                    and port.get('project_id')==p.get('project')
+                    and port.get('fixed_ips')==[{'subnet_id':p.get('subnet'),'ip_address':p.get('ip')}]
+                    and port.get('device_id') in ('',None,p['nodeUuid'])
+                    and port.get('binding_host_id') in ('',None,p['nodeUuid']),'CUSTOMER_HOLD_VIF_CHANGED')
+                physical=list(_API.ports(node=p['nodeUuid'],details=True))
+                require(len(physical)==1 and str(physical[0].get('address','')).lower()==str(p.get('mac','')).lower(),'CUSTOMER_HOLD_VIF_CHANGED')
+                return physical[0].get('id') or physical[0].get('uuid')
+            ports=api_call('ironic','baremetal','port','list','--node',p['nodeUuid'],'--long','-f','json')
+            require(len(ports)==1 and str(ports[0].get('Address','')).lower()==str(p.get('mac','')).lower(),'CUSTOMER_HOLD_VIF_CHANGED')
+            return ports[0]['UUID']
+        def ensure_vif_attached():
+            if 'hold-reattach-vif' not in previous and hold_vifs(p)==[]:
+                verify_reattachable_vif()
+            def reattach_vif():
+                n=read(allow_detached_vif=True);hold_idle(n)
+                require(ready_node(n),'CUSTOMER_HOLD_UNDEPLOY_NOT_READY')
+                now=hold_vifs(p)
+                if now==[backup['vif_id']]:return
+                require(not now,'CUSTOMER_HOLD_VIF_CHANGED')
+                port_id=verify_reattachable_vif()
+                if _API is not None:
+                    _API.attach_vif_to_node(p['nodeUuid'],backup['vif_id'],port_id=port_id)
+                else:
+                    api_call('ironic','baremetal','node','vif','attach',p['nodeUuid'],backup['vif_id'],'--port-uuid',port_id,write=True)
+            step('hold-reattach-vif',reattach_vif,lambda n: at_state('available')(n) and hold_vifs(p)==[backup['vif_id']],
+                 skip=True,allow_detached_vif=True)
 
         if not previous:
             hold_snapshot_matches(p,request.get('expected'))
-            n=read()
+            n=read(allow_detached_vif=(action=='hold_restore' and composite and not retry))
             hold_idle(n,adopt_failed=action=='hold_restore' and retry)
             if action=='hold_start':
                 require(source_matches(n) and n['power_state']==backup['power_state']
                         and n['disable_power_off']==backup['disable_power_off'],'CUSTOMER_HOLD_SOURCE_CHANGED')
             else:
                 state=n['provision_state']
-                require(n['power_state']=='power off' and n.get('automated_clean') is False
+                active_interrupted=(composite and not retry and source_matches(n)
+                                    and n['power_state'] in ('power on','power off')
+                                    and n.get('automated_clean') is False
+                                    and hold_vifs(p)==[backup['vif_id']])
+                require(active_interrupted or (n['power_state']=='power off' and n.get('automated_clean') is False
                         and (ready_node(n) or (retry and state in ('manageable','adopt failed')
-                            and (info_matches(n) or (state=='manageable' and not n.get('instance_info'))))),
+                            and (info_matches(n) or (state=='manageable' and not n.get('instance_info')))))),
                         'CUSTOMER_HOLD_RESTORE_NOT_ELIGIBLE')
 
         if action=='hold_start':
@@ -1805,29 +1840,35 @@ def hold_workflow(p, request, *, composite=False):
                 n=check_active()
                 require(power_off(n) and all(n.get(k) is v for k,v in policy.items()),'CUSTOMER_HOLD_UNDEPLOY_NOT_READY')
                 provision('deleted')
-            step('hold-undeploy',undeploy,at_state('available'),deadline=1800,terminal_failure=provision_failed)
+            step('hold-undeploy',undeploy,at_state('available'),deadline=1800,terminal_failure=provision_failed,allow_detached_vif=True)
+            ensure_vif_attached()
             expected_state,expected_power,expected_policy,expected_info='available','power off',False,{}
         else:
-            def manage():
-                n=read();hold_idle(n)
-                require(ready_node(n),'CUSTOMER_HOLD_RESTORE_NOT_ELIGIBLE')
-                provision('manage')
-            if 'hold-manage' in previous or (not previous and read()['provision_state']=='available'):
-                step('hold-manage',manage,at_state('manageable'),terminal_failure=provision_failed)
-            def restore_info():
-                n=read();hold_idle(n)
-                require(n['provision_state']=='manageable' and n['power_state']=='power off'
-                        and n.get('automated_clean') is False and not n.get('instance_info'),
-                        'CUSTOMER_HOLD_RESTORE_NOT_ELIGIBLE')
-                patch({'instance_info':original})
-            step('hold-restore-instance-info',restore_info,info_matches,skip=True)
-            def adopt():
-                n=read();hold_idle(n,adopt_failed=retry)
-                require(n['power_state']=='power off' and n.get('automated_clean') is False and n['provision_state'] in
-                        (('manageable','adopt failed') if retry else ('manageable',)) and info_matches(n),
-                        'CUSTOMER_HOLD_RESTORE_NOT_ELIGIBLE')
-                provision('adopt')
-            step('hold-adopt',adopt,at_state('active'),deadline=1800,terminal_failure=provision_failed)
+            active_interrupted=(composite and not retry and not previous
+                                and source_matches(read(allow_detached_vif=True)))
+            if not active_interrupted:
+                if 'hold-reattach-vif' in previous or (composite and not retry and not previous and hold_vifs(p)==[]):
+                    ensure_vif_attached()
+                def manage():
+                    n=read();hold_idle(n)
+                    require(ready_node(n),'CUSTOMER_HOLD_RESTORE_NOT_ELIGIBLE')
+                    provision('manage')
+                if 'hold-manage' in previous or (not (set(previous)-{'hold-reattach-vif'}) and read()['provision_state']=='available'):
+                    step('hold-manage',manage,at_state('manageable'),terminal_failure=provision_failed)
+                def restore_info():
+                    n=read();hold_idle(n)
+                    require(n['provision_state']=='manageable' and n['power_state']=='power off'
+                            and n.get('automated_clean') is False and not n.get('instance_info'),
+                            'CUSTOMER_HOLD_RESTORE_NOT_ELIGIBLE')
+                    patch({'instance_info':original})
+                step('hold-restore-instance-info',restore_info,info_matches,skip=True)
+                def adopt():
+                    n=read();hold_idle(n,adopt_failed=retry)
+                    require(n['power_state']=='power off' and n.get('automated_clean') is False and n['provision_state'] in
+                            (('manageable','adopt failed') if retry else ('manageable',)) and info_matches(n),
+                            'CUSTOMER_HOLD_RESTORE_NOT_ELIGIBLE')
+                    provision('adopt')
+                step('hold-adopt',adopt,at_state('active'),deadline=1800,terminal_failure=provision_failed)
             def check_adopted():
                 n=read()
                 require(at_state('active')(n) and info_matches(n),'CUSTOMER_HOLD_ADOPT_READBACK')
@@ -1843,7 +1884,13 @@ def hold_workflow(p, request, *, composite=False):
                     power('power on')
                 step('hold-power-on',power_on,lambda n: at_state('active')(n) and n['power_state']=='power on',skip=True)
             expected_state,expected_power='active','power on' if power_after else 'power off'
-            expected_policy,expected_info=backup['disable_power_off'],original
+            expected_policy=backup['disable_power_off']
+            if active_interrupted:
+                live_node=read_node(p)
+                require(source_matches(live_node),'CUSTOMER_HOLD_FINAL_DRIFT')
+                expected_info=live_node.get('instance_info') or {}
+            else:
+                expected_info=original
         final=snapshot(p)
         n=final['node']
         require(n['uuid']==p['nodeUuid'] and n['name']==p['nodeName'] and settled(n) and not n.get('last_error')
@@ -2147,8 +2194,12 @@ def unified_burnin(request):
                     result=burnin_run({**request,'inventoryOnlyBurnin':True})['result']
                 else:
                     prepared=_ENGINE.get_receipt(source,'burnin-origin-ready.json')
-                    require(prepared is not None,'BURNIN_FINISH_BINDING_REQUIRED')
-                    hold_snapshot_matches(p,prepared)
+                    if prepared is not None:
+                        hold_snapshot_matches(p,prepared)
+                    else:
+                        require(origin=='active' and any(step.get('writesStarted') for step in _ENGINE.resume(source) if step['name'].startswith('hold-')),
+                                'BURNIN_FINISH_BINDING_REQUIRED')
+                        hold_snapshot_matches(p,request.get('expected'))
                     result={'burnin':{'report':None,'verdict':None,'finished':True}}
                 cleanup={'source':source,'run':run_id,'holdDigest':digest,'result':result,'snapshot':snapshot(p)}
                 _ENGINE.save_receipt(job,'burnin-cleanup.json',cleanup)

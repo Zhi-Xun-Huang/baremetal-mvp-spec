@@ -22,7 +22,8 @@ function rig(t, origin='active') {
   const node={uuid:profile.nodeUuid,name:profile.nodeName,provision_state:origin,power_state:origin==='active'?'power on':'power off',
     automated_clean:origin!=='available',disable_power_off:origin==='active',boot_interface:'ipxe',deploy_interface:'direct',
     instanceInfoHash:hash(origin==='active'?'{"image":"synthetic"}':'{}'),last_error:null}
-  const snapshot=()=>({node:{...node},vifs:[{id:vif}],checkedAt:new Date().toISOString()})
+  const vifs=[{id:vif}]
+  const snapshot=()=>({node:{...node},vifs:vifs.map(v=>({...v})),checkedAt:new Date().toISOString()})
   const payload=JSON.stringify({node_uuid:profile.nodeUuid,vif_id:vif,boot_interface:'ipxe',instance_info:{image:'synthetic'}})
   const backup={payload,sha256:hash(payload)}
   const calls=[], control={}
@@ -43,6 +44,7 @@ function rig(t, origin='active') {
         power_state:'power off',instanceInfoHash:hash(payload)})
       return {ok:false,cleanupDone:true,writesStarted:true,outcome:'failed',reason:'CUSTOMER_HOLD_ADOPT_FAILED'}
     }
+    if(vifs.length===0)vifs.push({id:vif})
     Object.assign(node,{provision_state:origin,target_provision_state:null,deploy_interface:'direct',
       power_state:origin==='active'&&input.powerOnAfter?'power on':'power off'})
     return {ok:true,result:{burnin:{report,verdict,finished:true},snapshot:snapshot(),customerHold:backup.sha256}}
@@ -64,7 +66,7 @@ function rig(t, origin='active') {
     }
     assert.fail('synthetic burn-in did not settle')
   }
-  return {ctl,store,node,control,backup,calls,execute,profile,folder}
+  return {ctl,store,node,vifs,control,backup,calls,execute,profile,folder}
 }
 
 for(const origin of ['available','active','manageable']){
@@ -195,4 +197,20 @@ for(const origin of ['available','active','manageable'])test('all batch adapters
     }
   }
   for(const action of customerHoldFenced) await assert.rejects(ctl.prepare(action),{message:CUSTOMER_HOLD_REASON})
+})
+
+test('detached VIF on available node after active burn-in interruption allows finishEnabled and completes',async t=>{
+  const {ctl,store,control,node,vifs,execute}=rig(t,'active')
+  control.startFails=true
+  const failed=await execute(await ctl.prepare('burnin'),{customerDowntime:true})
+  assert.equal(failed.status,'failed')
+  vifs.length=0
+  Object.assign(node,{provision_state:'available',power_state:'power off',deploy_interface:'direct',automated_clean:false})
+  await ctl.refresh()
+  const hold=store.customerHoldState()
+  assert.equal(ctl.customerHoldView(hold,true).restoreEnabled,true)
+  assert.equal(ctl.customerHoldView(hold,false).restoreEnabled,false)
+  assert.equal(ctl.state().burnin.finishEnabled,true)
+  assert.equal((await execute(await ctl.prepare('burnin_finish'))).status,'completed')
+  assert.equal(store.customerHoldState().blocked,false)
 })

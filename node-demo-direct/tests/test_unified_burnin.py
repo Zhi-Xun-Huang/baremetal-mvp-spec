@@ -187,3 +187,53 @@ class UnifiedBurninTest(unittest.TestCase):
                     self.assertNotIn(write,old)
                 self.assertEqual(api.get_node(req['profile']['nodeUuid'])['provision_state'],
                                  'active' if start or origin=='active' else 'manageable')
+
+    def test_active_roundtrip_reattaches_vif_when_undeploy_detaches_it(self):
+        req,api,engine,_,_,invoke=self.rig('active')
+        node=req['profile']['nodeUuid'];vif=api.vifs[node][0]
+        api.retain_vifs_on_undeploy=False
+        started=invoke(req)
+        self.assertTrue(started['ok'],started)
+        self.assertEqual(api.vifs[node],[vif])
+        self.assertEqual(api.get_node(node)['deploy_interface'],'ramdisk')
+        finished=invoke(self.finish(req,invoke))
+        self.assertTrue(finished['ok'],finished)
+        n=api.get_node(node)
+        self.assertEqual(n['provision_state'],'active')
+        self.assertEqual(n['power_state'],'power on')
+        self.assertTrue(n['disable_power_off'])
+        self.assertEqual(api.vifs[node],[vif])
+        self.assertEqual([c['op'] for c in self.writes(api) if c['op']=='attach_vif_to_node'],['attach_vif_to_node','attach_vif_to_node'])
+
+    def test_interrupted_hold_start_before_origin_ready_can_finish_and_restore(self):
+        # 1) Interrupted after hold-undeploy detached VIF (before burnin-origin-ready.json).
+        req,api,engine,_,_,invoke=self.rig('active')
+        node=req['profile']['nodeUuid'];vif=api.vifs[node][0]
+        api.retain_vifs_on_undeploy=False
+        api.inject('attach_vif_to_node',outcome='rejected')
+        failed=invoke(req)
+        self.assertFalse(failed['ok'])
+        self.assertEqual(api.get_node(node)['provision_state'],'available')
+        self.assertEqual(api.vifs[node],[])
+        self.assertIsNone(engine.get_receipt(req['jobId'],'burnin-origin-ready.json'))
+        finished=invoke(self.finish(req,invoke))
+        self.assertTrue(finished['ok'],finished)
+        n=api.get_node(node)
+        self.assertEqual(n['provision_state'],'active')
+        self.assertEqual(n['power_state'],'power on')
+        self.assertTrue(n['disable_power_off'])
+        self.assertEqual(api.vifs[node],[vif])
+        # 2) Interrupted while still active (e.g. soft power-off failed without hard fallback).
+        req2,api2,engine2,_,_,invoke2=self.rig('active')
+        node2=req2['profile']['nodeUuid']
+        api2.inject('set_node_power_state',outcome='rejected')
+        failed2=invoke2(req2)
+        self.assertFalse(failed2['ok'])
+        self.assertEqual(api2.get_node(node2)['provision_state'],'active')
+        self.assertIs(api2.get_node(node2)['disable_power_off'],False)
+        finished2=invoke2(self.finish(req2,invoke2))
+        self.assertTrue(finished2['ok'],finished2)
+        n2=api2.get_node(node2)
+        self.assertEqual(n2['provision_state'],'active')
+        self.assertEqual(n2['power_state'],'power on')
+        self.assertTrue(n2['disable_power_off'])

@@ -716,8 +716,10 @@ export class Controller {
     const absent = '目前沒有客戶機檢測保留'
     // Ironic reports an emptied instance_info as {}; accept null as empty too.
     const emptyInfo = [sha256('{}'), sha256('null')].includes(n?.instanceInfoHash)
+    const vifMatches = (vifs.length === 1 && vifs[0] === backup?.data.vif_id)
+      || (forBurnin && vifs.length === 0 && n?.provision_state === 'available')
     const restoreReason = inconsistent || (!hold.blocked ? absent : busy || hardware || (!backup ? '無法核對保存的部署資料' : '')
-      || (vifs.length !== 1 || vifs[0] !== backup?.data.vif_id ? 'VIF 與保存資料不符' : '')
+      || (!vifMatches ? 'VIF 與保存資料不符' : '')
       || (unstable || n?.deploy_interface !== 'direct' || n?.power_state !== 'power off' || n?.automated_clean !== false
         || n?.boot_interface !== backup?.data.boot_interface
         || (!retryState && (n?.provision_state !== 'available' || !emptyInfo)) ? '需要 available／direct、關機且無部署資訊的閒置節點' : ''))

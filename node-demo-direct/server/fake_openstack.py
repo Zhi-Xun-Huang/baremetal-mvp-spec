@@ -135,7 +135,7 @@ class FakeOpenStack:
                 provision_state='available',target_provision_state=None,last_error=None,instance_info={},instance_uuid=None),node,target,**attrs)
         if self.staged and target in self.STAGES:
             return self._call('set_node_provision_state', lambda: self._stage(node, target), node, target, **attrs)
-        return self._call('set_node_provision_state', lambda: self._node(node).update(provision_state={'manage':'manageable','provide':'available','clean':'manageable','active':'active','deleted':'available'}[target],target_provision_state=None,last_error=None,**({'instance_info':{}} if target=='deleted' else {})) or (self.vifs.__setitem__(node,[]) if target=='deleted' else None),node,target,**attrs)
+        return self._call('set_node_provision_state', lambda: self._node(node).update(provision_state={'manage':'manageable','provide':'available','clean':'manageable','active':'active','deleted':'available'}[target],target_provision_state=None,last_error=None,**({'instance_info':{},'instance_uuid':None} if target=='deleted' else {})) or (self.vifs.__setitem__(node,[]) if target=='deleted' else None),node,target,**attrs)
     def _stage(self, node, target):
         value, stages = self._node(node), self.STAGES[target]
         if target == 'active' and self.max_active_deploys is not None:
