@@ -163,7 +163,7 @@ active（原磁碟開機）→ 解除圍欄
 | 08:37 | orchestrator 部署修正 `df295b0`（備份 `/root/w18-burnin-vif-fix-backup-202611160837.tgz`） |
 | 08:43 | 兩台以「結束跑測」還原成功：`hold-reattach-vif` → manage → 寫回 `instance_info` → adopt → 恢復 `disable_power_off` → 開機 |
 | 09:16–10:12 | aidchulk03 再跑一次 Level 4 並收尾，再次還原成功；判定 fail（GPU 1 `PCIE_DEGRADED`，其餘 7 張通過） |
-| 09:27– | aidchela01 再開一次 Level 0 手動模式，09:35 就緒；截至 15:23 仍未收尾（已超過畫面顯示的截止時間） |
+| 09:27– | aidchela01 再開一次 Level 0 手動模式，09:35 就緒；操作者刻意保持開啟（手動模式由操作者自行決定何時收尾），截至 15:23 尚未收尾 |
 | 09:39 | 修正 `b68cf4c` 生效（服務重啟） |
 
 ### 根因
@@ -190,4 +190,4 @@ active（原磁碟開機）→ 解除圍欄
 
 ### 遺留
 - 兩台各有一筆 07:48 的 `burnin` 工作維持 `unknown`；未擋住後續操作，紀錄保留。
-- aidchulk03 GPU 1 的 `PCIE_DEGRADED` 屬硬體結果，待操作者檢查。
+- aidchulk03 GPU 1 的 `PCIE_DEGRADED`：操作者確認與硬體組提供的機器資訊相符（已知有一張卡的通道降級），待操作者核對是否為同一通道。跑測判定正確反映了已知的硬體狀況。
