@@ -77,6 +77,7 @@ for(const origin of ['available','active','manageable']){
     assert.equal(ctl.state().burnin.startMode,origin)
     assert.equal(ctl.state().customerHold,undefined)
     assert.equal((await execute(start,origin==='active'?{customerDowntime:true}:{})).status,'completed')
+    assert.equal(ctl.state().jobs[0]?.action,'burnin')
     if(origin==='available'){
       assert.equal(ctl.state().burnin.finishPending,false)
       return

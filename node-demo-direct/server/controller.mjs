@@ -220,7 +220,7 @@ export class Controller {
       cycle:{number:cycleNumber,canStartNext:this.store.cycleCompletion().canStartNext,decommissioned:this.store.cycleCompletion().decommissioned,
         history:this.store.get('cycleArchives',[]).map(c=>({number:c.number,closedAt:c.closedAt,recycleJobId:c.recycleJobId}))},
       configDrive:{...this.configDriveVersion(),editable:configEditable,versions:this.configDriveVersions()},
-      stages: [], jobs:jobs.filter(job=>!isCustomerHoldAction(job.action)), evidence: structuredClone(this.baseEvidence), quarantine, updatedAt: new Date().toISOString(),
+      stages: [], jobs:this.store.jobs().filter(job=>!isCustomerHoldAction(job.action)), evidence: structuredClone(this.baseEvidence), quarantine, updatedAt: new Date().toISOString(),
       burnin:this.burninView(),
       power: this.powerView(snapshot, live, pending?.status === 'unknown' ? pending : null, Boolean(pending && pending.status !== 'unknown')),
       ipa:{expectedKernel:this.profile.kernel,expectedRamdisk:this.profile.ramdisk,...(snapshot?.ipa??{})} }
