@@ -1,6 +1,6 @@
 # W-18 客戶機檢測：保留原系統跑測（adopt 路線）設計
 
-狀態：已部署至 Demo（2026-11-11 11:57 UTC，`AIDC_CUSTOMER_HOLD=1`），**尚未在實機執行任何 hold 步驟**；實機驗證依第 8 節，每步需當次授權。
+狀態：已由 W-18b 取代呈現方式（2026-11-12）：獨立的「客戶機檢測」區塊已移除，保留／還原成為「開始跑測／結束跑測」的內部階段。已部署至 Demo（`AIDC_CUSTOMER_HOLD=1`、`AIDC_BURNIN_FROM_MANAGEABLE=1`）。**active 與 manageable 兩條跑測路徑尚無操作者的實機驗證回報**；實機驗證依第 8 節，每步需當次授權。
 
 ## 1. 目標與情境
 
@@ -110,3 +110,41 @@ active（原磁碟開機）→ 解除圍欄
 - 部署：14 個 server 檔與 dist；備份 `/root/w18-backup-202611111157.tgz`、`/root/demo.env.before-w18-202611111157`。同批上線 KVM 工作日誌收合、平台改名 AIDC BMaaS。
 - 審查補充的實機風險：實機 undeploy 若移除 VIF，還原會卡在 VIF 核對且目前無修復步驟；`disable_power_off` patch 走 system 範圍憑證，需確認權限。
 - 限制：只支援本機 worker 模式；圍欄只在 Demo 內有效。
+
+## 11. W-18b：跑測單一入口（2026-11-12）
+
+### 使用者決定
+使用者看過獨立的「客戶機檢測（保留原系統）」區塊後否決：不需要顯示背後的邏輯，只要「開始跑測」在任何可行的狀態都能按。結束跑測時由操作者決定是否自動開機回原系統。第 9 節的三項決定仍然有效，但第 3 項的「放棄保留」改為只在自動還原失敗時出現。
+
+### 行為
+| 機器狀態 | 開始跑測 | 結束跑測 |
+|---|---|---|
+| available | 與原本相同 | 與原本相同 |
+| active | 先保存部署資訊、正常關機、undeploy（不擦、不解 VIF），再開進跑測；確認時需勾「跑測期間會關機，客戶無法使用」，可選 ACPI 無回應時強制關機 | 跑測收尾後 manage、寫回部署資訊、adopt 回 active、恢復 `disable_power_off`；「結束後開機回原系統」預設勾選，可取消 |
+| manageable | 先準備網路（port、VIF、provide；不要求已擦除或盤點 30 分鐘內），再開進跑測 | 收尾後 manage 回 manageable；不解 VIF、不刪 port |
+| 其他（部署中、清洗中、failed、maintenance、enroll、有 target） | 不可執行，顯示原因 | — |
+
+- 開始與結束各是一個工作，內部分階段、可續作、不自動重試；來源狀態（origin）在開始計畫時凍結。
+- 沒有任何盤點紀錄的機器不能跑（跑測判定需要盤點基準）；盤點過期不擋。
+- 跑測未收尾期間，會寫磁碟的單機步驟與所有批次都被擋，原因顯示「跑測進行中，暫停會寫入磁碟的步驟；請先結束跑測」。
+- 自動還原失敗時，跑測卡片顯示「回到原系統未完成」，提供「重新嘗試」與「放棄還原」。
+- 獨立的 `hold_start`／`hold_restore` 不再對外提供；`hold_release` 只在還原未完成時接受。`state.customerHold` 視圖移除，改由 `state.burnin` 的 `origin`、`startMode`、`restorePending`、`restoreReason`、`releaseEnabled` 表示。
+
+### 開關
+- `AIDC_CUSTOMER_HOLD`：控制 active 來源。關閉時 active 機器顯示「已部署的機器暫不開放跑測」。
+- `AIDC_BURNIN_FROM_MANAGEABLE`：控制 manageable 來源。關閉時顯示「manageable 狀態的機器暫不開放跑測；請先完成第 5 步網路準備」。
+- 兩者關閉都不解除既存的圍欄。
+
+### 實作與驗證
+- T74 codex 後端；T75 agy 畫面（刪除 `CustomerHoldPanel.vue` 與其測試）；T76 codex 畫面測試 20 項；T77 claude 審查 blocker 0、should-fix 0、nit 4。
+- 主 agent 依審查修正三項：worker 端把清空的 `instance_info` 回傳 `null` 也視為空（原本只認 `{}`，會讓第一次對 active 機器跑測卡在圍欄）；manageable 開關關閉時的原因文字；結束跑測視窗的說明依來源顯示。
+- 未處理的 nit：`controller.mjs` 的 `prepareCustomerHold` 已無呼叫端，可清理。
+- 驗證（合成）：Node 913 項 912 通過、1 todo；Python 328 項；Playwright 385 項；`vue-tsc`、建置通過。
+- 部署：2026-11-12 03:30 UTC，12 個 server 檔與 dist，新增 `AIDC_BURNIN_FROM_MANAGEABLE=1`；備份 `/root/w18b-backup-202611120330.tgz`、`/root/demo.env.before-w18b-202611120330`。使用者決定兩個開關都開著，由操作者自行實機測試。
+
+### 仍待實機確認
+- 實機 undeploy 是否保留 VIF（若被移除，流程會停在圍欄內，不會擦除或重新部署）。
+- adopt 後能否從原磁碟開機（含 OS RAID1）、網路是否正常。
+- 修改 `disable_power_off` 的憑證權限。
+- manageable 來源的固定 IP port、provide 與 manage 讀回。
+- 建議第一次在資料可遺失的機器上做，並先在 OS 內放標記檔。
