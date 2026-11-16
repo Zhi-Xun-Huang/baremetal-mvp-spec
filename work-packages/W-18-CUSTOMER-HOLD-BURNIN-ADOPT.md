@@ -1,6 +1,6 @@
 # W-18 客戶機檢測：保留原系統跑測（adopt 路線）設計
 
-狀態：已由 W-18b 取代呈現方式（2026-11-12）：獨立的「客戶機檢測」區塊已移除，保留／還原成為「開始跑測／結束跑測」的內部階段。已部署至 Demo（`AIDC_CUSTOMER_HOLD=1`、`AIDC_BURNIN_FROM_MANAGEABLE=1`）。**active 與 manageable 兩條跑測路徑尚無操作者的實機驗證回報**；實機驗證依第 8 節，每步需當次授權。
+狀態：已部署至 Demo（`AIDC_CUSTOMER_HOLD=1`、`AIDC_BURNIN_FROM_MANAGEABLE=1`）。獨立的「客戶機檢測」區塊已由 W-18b 取代（第 11 節）。**active 來源已於 2026-11-16 在兩台實機走通**（第 12 節：首次執行卡住、修正後還原成功）；manageable 來源尚無實機驗證回報。
 
 ## 1. 目標與情境
 
@@ -148,3 +148,46 @@ active（原磁碟開機）→ 解除圍欄
 - 修改 `disable_power_off` 的憑證權限。
 - manageable 來源的固定 IP port、provide 與 manage 讀回。
 - 建議第一次在資料可遺失的機器上做，並先在 OS 內放標記檔。
+
+## 12. 首次實機執行與修正（2026-11-16）
+
+### 經過
+操作者在批次部署並驗收後，對兩台 active、開機中的機器（aidchulk03、aidchela01）按「開始跑測」，並勾選 ACPI 無回應時強制關機。
+
+| 時間（UTC） | 事件 |
+|---|---|
+| 07:48 | 兩台開始：停用自動清洗 → 要求正常關機 |
+| 07:52–07:53 | 約 5 分鐘 ACPI 無回應，依同意改為強制關機 → undeploy |
+| 07:55–07:58 | 兩台到達 available、關機，但 **VIF 已被 Ironic 移除**（`vifs: []`）。流程要求「原 VIF 仍在」，核對失敗，跑測工作成為 `unknown`（`BURNIN_STEP_UNCERTAIN`） |
+| — | 操作者看到的現象：機器被關機、無法做電源操作、無法結束跑測。機器停在圍欄內，未被擦除或重新部署 |
+| 08:37 | orchestrator 部署修正 `df295b0`（備份 `/root/w18-burnin-vif-fix-backup-202611160837.tgz`） |
+| 08:43 | 兩台以「結束跑測」還原成功：`hold-reattach-vif` → manage → 寫回 `instance_info` → adopt → 恢復 `disable_power_off` → 開機 |
+| 09:16–10:12 | aidchulk03 再跑一次 Level 4 並收尾，再次還原成功；判定 fail（GPU 1 `PCIE_DEGRADED`，其餘 7 張通過） |
+| 09:27– | aidchela01 再開一次 Level 0 手動模式，09:35 就緒；截至 15:23 仍未收尾（已超過畫面顯示的截止時間） |
+| 09:39 | 修正 `b68cf4c` 生效（服務重啟） |
+
+### 根因
+第 7 節與第 11 節列為「待實機確認」的項目成真：在這個環境（flat 網路），**Ironic 對 active 節點 undeploy 時會移除 VIF 參照**。合成測試的 undeploy 預設保留 VIF，所以沒有測到；T72 審查當時已指出「實機 undeploy 若掉 VIF，會卡在 VIF 核對且沒有修復步驟」。
+
+### 修正
+- `df295b0`（`server/remote.py`、`controller.mjs`）：
+  - undeploy 之後允許 VIF 暫時為空；新增 `hold-reattach-vif` 步驟：先核對保存的 Neutron port 仍屬於這台（network、project、固定 IP、subnet、`device_id`／`binding_host_id` 為空或本節點），且節點只有一張實體網卡、MAC 相符，再把原 VIF 掛回；不符則以 `CUSTOMER_HOLD_VIF_CHANGED` 停下。
+  - 還原階段（`hold_restore`）接受「available、VIF 為空」的中斷狀態，讓卡住的機器能以「結束跑測」收尾。
+  - `controller.mjs` 的還原資格：跑測來源下，VIF 為空且節點 available 時視為相符。
+  - 測試：`tests/test_unified_burnin.py`、`tests/unified-burnin.test.mjs` 新增對應案例；`fake_openstack.py` 的 undeploy 行為調整。
+- `b68cf4c`（`controller.mjs`）：`state.jobs` 原本誤用了排除跑測工作後的陣列，畫面看不到 `burnin`／`burnin_finish` 的工作日誌；改為回傳完整工作清單（階段計算仍排除跑測工作）。
+
+### 這次實機確認的事
+- undeploy 會移除 VIF：是（已處理）。
+- adopt 能回到 active 並開機：兩台、共三次還原都成功。
+- `disable_power_off` 還原：aidchulk03 還原後為 true（符合保存值）。
+- ACPI 正常關機在這兩台都逾時，靠強制關機備援完成。未勾選備援時流程會停在關機步驟。
+
+### 尚未確認
+- 還原後 OS 內資料是否完整、網路是否正常（需操作者登入檢查；本次沒有預先放標記檔）。
+- Level 0 手動模式超過截止時間後再收尾的行為。
+- manageable 來源的實機流程。
+
+### 遺留
+- 兩台各有一筆 07:48 的 `burnin` 工作維持 `unknown`；未擋住後續操作，紀錄保留。
+- aidchulk03 GPU 1 的 `PCIE_DEGRADED` 屬硬體結果，待操作者檢查。
