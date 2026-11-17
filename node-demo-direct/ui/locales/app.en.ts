@@ -337,6 +337,8 @@ const messages: Record<string, string> = {
   '第 7 步：批次驗收': 'Step 7: Batch Acceptance',
   '批次開始新一輪': 'Batch Start New Cycle',
   '開始新一輪生命週期流程': 'Start a new lifecycle cycle',
+  '全自動部署': 'Full Auto Deploy',
+  '從盤點、擦除、選用設定 IP、網路準備到部署一次確認全自動完成': 'Run inspect, erase, optional IP setup, network prep, and deploy automatically with one confirmation',
 }
 
 export default messages

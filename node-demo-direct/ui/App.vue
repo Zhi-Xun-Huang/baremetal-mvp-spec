@@ -26,7 +26,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { tr, locale, setLocale } from './i18n'
 import { theme, toggleTheme } from './theme'
 import { demoApi, operationId } from './client'
-import type { ActionId, ActionPlan, Acceptance, AssetMetadata, BatchDeployBatch, BatchReadyIpStatus, DemoState, GpuDetail, Job, Stage, StorageMode,StorageTarget,PowerTarget } from '../contracts/demo-api'
+import type { ActionId, ActionPlan, Acceptance, AssetMetadata, BatchAutoDeployStatus, BatchDeployBatch, BatchReadyIpStatus, DemoState, GpuDetail, Job, Stage, StorageMode,StorageTarget,PowerTarget } from '../contracts/demo-api'
 import FlowPanel from './components/FlowPanel.vue'
 import KvmPanel from './components/KvmPanel.vue'
 import JobLogPanel from './components/JobLogPanel.vue'
@@ -50,6 +50,8 @@ import BatchAcceptDialog from './components/BatchAcceptDialog.vue'
 import BatchCycleDialog from './components/BatchCycleDialog.vue'
 import BatchProgressBoard from './components/BatchProgressBoard.vue'
 import BatchReadyIpProgress from './components/BatchReadyIpProgress.vue'
+import BatchAutoDeployDialog from './components/BatchAutoDeployDialog.vue'
+import BatchAutoDeployProgress from './components/BatchAutoDeployProgress.vue'
 import {machineRemovalApi,onboardingApi,storageApprovalApi} from './onboarding-client'
 
 // Optional retry fields announced by the backend; read-only on this side.
@@ -302,7 +304,8 @@ const batchRecycleEnabled = computed(() => state.value?.capabilities.batchRecycl
 const batchAcceptEnabled = computed(() => state.value?.capabilities.batchAccept === true)
 const batchCycleEnabled = computed(() => state.value?.capabilities.batchCycle === true)
 const batchReadyWithIpEnabled = computed(() => state.value?.capabilities.batchReadyWithIp === true)
-const batchAnyEnabled = computed(() => batchDeployEnabled.value || batchInspectEnabled.value || batchReadyEnabled.value || batchPrepareEnabled.value || batchEraseEnabled.value || batchIpEnabled.value || batchRecycleEnabled.value || batchAcceptEnabled.value || batchCycleEnabled.value)
+const batchAutoDeployEnabled = computed(() => state.value?.capabilities.batchAutoDeploy === true)
+const batchAnyEnabled = computed(() => batchDeployEnabled.value || batchInspectEnabled.value || batchReadyEnabled.value || batchPrepareEnabled.value || batchEraseEnabled.value || batchIpEnabled.value || batchRecycleEnabled.value || batchAcceptEnabled.value || batchCycleEnabled.value || batchAutoDeployEnabled.value)
 const batchDispatchEnabled = computed(() => state.value?.capabilities.batchDispatch === true)
 const batchOpen = ref(false)
 const batchInspectOpen = ref(false)
@@ -313,6 +316,7 @@ const batchIpOpen = ref(false)
 const batchRecycleOpen = ref(false)
 const batchAcceptOpen = ref(false)
 const batchCycleOpen = ref(false)
+const batchAutoDeployOpen = ref(false)
 const batches = ref<BatchDeployBatch[]>([])
 const defaultBatchTemplate = ref('')
 let batchPollTimer: number | null = null
@@ -328,12 +332,25 @@ try {
 const activeChain = ref<BatchReadyIpStatus | null>(null)
 const boardSelectedBatchId = ref<string>('')
 
+/* ---------- W-21 Auto-Deploy Chain State & Polling ---------- */
+const AUTO_CHAIN_STORAGE_KEY = 'aidc_active_auto_deploy_chain'
+const activeAutoChainId = ref<string>('')
+try {
+  const savedAuto = sessionStorage.getItem(AUTO_CHAIN_STORAGE_KEY)
+  if (savedAuto) activeAutoChainId.value = savedAuto
+} catch { /* ignore */ }
+const activeAutoChain = ref<BatchAutoDeployStatus | null>(null)
+
 const hasUnfinishedBatch = computed(() =>
   batches.value.some(b => ['confirmed', 'dispatching', 'draining', 'paused_restart', 'needs_reconciliation'].includes(b.status)),
 )
 const hasUnfinishedChain = computed(() => {
   if (!activeChain.value) return Boolean(activeChainId.value)
   return ['ip_running', 'ip_done', 'ready_running'].includes(activeChain.value.phase)
+})
+const hasUnfinishedAutoChain = computed(() => {
+  if (!activeAutoChain.value) return Boolean(activeAutoChainId.value)
+  return activeAutoChain.value.phase === 'running'
 })
 const hasBlockingBatch = computed(() =>
   batches.value.some(b => ['dispatching', 'draining', 'paused_restart', 'needs_reconciliation'].includes(b.status))
@@ -350,7 +367,7 @@ function stopBatchPolling() {
 function scheduleBatchPoll() {
   stopBatchPolling()
   if (unmounted || document.hidden || !batchAnyEnabled.value) return
-  if (hasUnfinishedBatch.value || hasUnfinishedChain.value) {
+  if (hasUnfinishedBatch.value || hasUnfinishedChain.value || hasUnfinishedAutoChain.value) {
     batchPollTimer = window.setTimeout(() => { void loadBatches() }, BATCH_POLL_MS)
   }
 }
@@ -370,6 +387,27 @@ async function loadChainStatus() {
   }
 }
 
+async function loadAutoChainStatus() {
+  if (!activeAutoChainId.value) return
+  const prevPhase = activeAutoChain.value?.phase
+  try {
+    const res = await demoApi.batchAutoDeployGet(activeAutoChainId.value)
+    activeAutoChain.value = res
+    if (prevPhase === 'running' && res.phase !== 'running') {
+      try {
+        applyState(await demoApi.state())
+      } catch { /* ignore */ }
+    }
+  } catch (err: any) {
+    const msg = String(err?.message || err)
+    if (msg.includes('找不到') || msg.includes('not found') || msg.includes('404')) {
+      activeAutoChainId.value = ''
+      activeAutoChain.value = null
+      try { sessionStorage.removeItem(AUTO_CHAIN_STORAGE_KEY) } catch {}
+    }
+  }
+}
+
 const batchListFailed = ref(false)
 async function loadBatches() {
   if (unmounted || !batchAnyEnabled.value || batchFetchInFlight) return
@@ -382,6 +420,9 @@ async function loadBatches() {
     batchListFailed.value = false
     if (activeChainId.value) {
       await loadChainStatus()
+    }
+    if (activeAutoChainId.value) {
+      await loadAutoChainStatus()
     }
   } catch {
     // Keep the last snapshot, but never let a failed read look like "no batches".
@@ -441,6 +482,12 @@ watch(batchCycleEnabled, enabled => {
   }
 })
 
+watch(batchAutoDeployEnabled, enabled => {
+  if (!enabled) {
+    batchAutoDeployOpen.value = false
+  }
+})
+
 watch(batchAnyEnabled, enabled => {
   if (!enabled) {
     batchOpen.value = false
@@ -452,11 +499,17 @@ watch(batchAnyEnabled, enabled => {
     batchRecycleOpen.value = false
     batchAcceptOpen.value = false
     batchCycleOpen.value = false
+    batchAutoDeployOpen.value = false
     batches.value = []
     defaultBatchTemplate.value = ''
     activeChainId.value = ''
     activeChain.value = null
-    try { sessionStorage.removeItem(CHAIN_STORAGE_KEY) } catch {}
+    activeAutoChainId.value = ''
+    activeAutoChain.value = null
+    try {
+      sessionStorage.removeItem(CHAIN_STORAGE_KEY)
+      sessionStorage.removeItem(AUTO_CHAIN_STORAGE_KEY)
+    } catch {}
     stopBatchPolling()
   } else {
     void loadBatches()
@@ -512,6 +565,17 @@ function openBatchAcceptDialog() {
 function openBatchCycleDialog() {
   if (!batchCycleEnabled.value || !state.value?.capabilities.hardwareEnabled || anyBusy.value) return
   batchCycleOpen.value = true
+}
+
+async function openBatchAutoDeployDialog() {
+  if (!batchAutoDeployEnabled.value || !state.value?.capabilities.hardwareEnabled || anyBusy.value) return
+  if (!state.value.catalog.images.length && !state.value.catalog.error && !loadingImages.value) {
+    void loadImages()
+  }
+  if (!defaultBatchTemplate.value) {
+    await loadBatches()
+  }
+  batchAutoDeployOpen.value = true
 }
 
 async function onBatchLocalClosed() {
@@ -673,6 +737,43 @@ function onDismissChain() {
   activeChain.value = null
   try {
     sessionStorage.removeItem(CHAIN_STORAGE_KEY)
+  } catch { /* ignore */ }
+}
+
+async function onAutoChainSubmitted(chainId: string) {
+  batchAutoDeployOpen.value = false
+  activeAutoChainId.value = chainId
+  try {
+    sessionStorage.setItem(AUTO_CHAIN_STORAGE_KEY, chainId)
+  } catch { /* ignore */ }
+  await loadAutoChainStatus()
+  await loadBatches()
+  try {
+    applyState(await demoApi.state())
+  } catch { /* ignore */ }
+  scheduleBatchPoll()
+  schedulePoll()
+}
+
+async function onCancelAutoChain(chainId: string) {
+  try {
+    await demoApi.batchAutoDeployCancel(chainId)
+    await loadAutoChainStatus()
+    await loadBatches()
+  } catch (err) {
+    const isInternal = err instanceof TypeError || err instanceof SyntaxError
+      || (err instanceof Error && /^(Failed to fetch|NetworkError|Load failed|Unexpected token|JSON\.parse|AbortError)/i.test(err.message))
+    ElMessage.error(isInternal || !(err instanceof Error)
+      ? tr('操作未完成；無法連線或回應格式異常，請檢查目前狀態，不要重複送出。')
+      : tr(err.message))
+  }
+}
+
+function onDismissAutoChain() {
+  activeAutoChainId.value = ''
+  activeAutoChain.value = null
+  try {
+    sessionStorage.removeItem(AUTO_CHAIN_STORAGE_KEY)
   } catch { /* ignore */ }
 }
 
@@ -1591,6 +1692,21 @@ function fmtDiskSize(bytes: number): string {
             @close="onBatchLocalClosed"
             @select-node="id => { batchCycleOpen = false; void onSelectMachine(id) }"
           />
+          <BatchAutoDeployDialog
+            v-if="batchAutoDeployEnabled"
+            :open="batchAutoDeployOpen"
+            :assets="state.assets"
+            :catalog="state.catalog"
+            :default-template="defaultBatchTemplate"
+            :hardware-enabled="state.capabilities.hardwareEnabled"
+            :batch-ip-enabled="batchIpEnabled"
+            :busy="anyBusy"
+            :loading-images="loadingImages"
+            @close="batchAutoDeployOpen = false"
+            @submitted="onAutoChainSubmitted"
+            @select-node="id => { batchAutoDeployOpen = false; void onSelectMachine(id) }"
+            @refresh-images="loadImages"
+          />
           <NodeOnboarding v-if="onboardingOpen" :busy="busy" :insecure-lan="insecureLan" @cancel="onboardingOpen=false" @registered="onRegistered" />
           <RegistrationEditor v-if="registrationOpen" :pending="state.onboardingStatus?.editPendingNodeUuid===state.machine.id" @cancel="onRegistrationClosed" @saved="onRegistrationSaved" />
           <el-alert v-for="blocker in otherFleetBlockers" :key="blocker.jobId" :type="blocker.status==='unknown'?'warning':'info'" :closable="false" show-icon data-testid="fleet-blocker">
@@ -1812,10 +1928,37 @@ function fmtDiskSize(bytes: number): string {
                   <span>{{ btn.label }}</span>
                 </el-button>
               </template>
+              <span
+                v-if="batchAutoDeployEnabled && state.assets.length >= 1"
+                class="batch-auto-divider"
+                aria-hidden="true"
+              />
+              <el-button
+                v-if="batchAutoDeployEnabled && state.assets.length >= 1"
+                type="primary"
+                class="batch-auto-deploy-btn"
+                data-testid="batch-auto-deploy-open"
+                :disabled="anyBusy || !state.capabilities.hardwareEnabled"
+                :aria-label="tr('全自動部署')"
+                :title="tr('從盤點、擦除、選用設定 IP、網路準備到部署一次確認全自動完成')"
+                @click="openBatchAutoDeployDialog"
+              >
+                <span>{{ tr('全自動部署') }}</span>
+              </el-button>
             </div>
           </div>
           <p v-if="batchAnyEnabled && !state.capabilities.hardwareEnabled" class="op-note" data-testid="batch-open-disabled-reason">{{ tr('操作服務尚未啟用（唯讀模式），批次操作已停用。') }}</p>
         </section>
+        <BatchAutoDeployProgress
+          v-if="batchAnyEnabled && activeAutoChain"
+          :chain="activeAutoChain"
+          :assets="state.assets"
+          :busy="anyBusy"
+          @cancel="onCancelAutoChain"
+          @select-batch="onSelectChainBatch"
+          @select-node="onSelectMachine"
+          @dismiss="onDismissAutoChain"
+        />
         <BatchReadyIpProgress
           v-if="batchAnyEnabled && activeChain"
           :chain="activeChain"
@@ -2245,6 +2388,16 @@ function fmtDiskSize(bytes: number): string {
   background-color: var(--el-text-color-placeholder, #9ca3af);
   color: #ffffff;
   opacity: 0.7;
+}
+.batch-auto-divider {
+  width: 1px;
+  height: 24px;
+  background-color: var(--line);
+  margin: 0 4px;
+  align-self: center;
+}
+.batch-auto-deploy-btn {
+  font-weight: 600;
 }
 .machine-select {
   width: 100%;

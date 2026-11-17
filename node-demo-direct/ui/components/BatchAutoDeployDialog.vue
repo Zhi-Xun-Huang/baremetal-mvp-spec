@@ -1,0 +1,1597 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { tr, locale } from '../i18n'
+import { demoApi, operationId } from '../client'
+import { isPrivateV4, parseIpv4 } from '../ip-utils'
+import type {
+  BatchAutoDeployConfirmRequest,
+  BatchAutoDeployPlan,
+  BatchAutoDeployPreflightNode,
+  BatchAutoDeployRequest,
+  BatchNamingRule,
+  BatchPreflightIssue,
+  DemoState,
+  Disk,
+  OsImage,
+  StorageMode,
+  StorageTarget,
+} from '../../contracts/demo-api'
+
+const props = withDefaults(
+  defineProps<{
+    open: boolean
+    assets: DemoState['assets']
+    catalog: DemoState['catalog']
+    defaultTemplate: string
+    hardwareEnabled: boolean
+    batchIpEnabled?: boolean
+    busy: boolean
+    loadingImages: boolean
+  }>(),
+  {
+    batchIpEnabled: false,
+  },
+)
+
+const emit = defineEmits<{
+  (e: 'close'): void
+  (e: 'submitted', chainId: string): void
+  (e: 'select-node', nodeUuid: string): void
+  (e: 'refresh-images'): void
+}>()
+
+const BATCH_REASON_LABELS: Record<string, string> = {
+  AUTO_DISKS_NOT_APPROVED: '請先核定這台機器的磁碟',
+  AUTO_DISKS_MISMATCH: '本次盤點與核定的磁碟 WWN、序號或顆數不符',
+  AUTO_REQUIRES_MANAGEABLE_OFF: '全自動部署需要 manageable、關機的機器',
+  AUTO_IP_CONFLICT: '請核對部署 IP 與網卡，批次部署 IP 不可重複',
+  BATCH_NAMING_INVALID: '請核對主機命名規則或逐台主機名稱格式與唯一性',
+  BATCH_IMAGE_INCONSISTENT: '各節點映像基準不一致，請更新映像目錄',
+  BATCH_CONFIGDRIVE_INVALID: '無法產生部署 ConfigDrive',
+  BATCH_TEMPLATE_INVALID: '共用範本無效；請檢查 YAML、登入設定及密碼雜湊',
+  BATCH_STORAGE_TARGET_INVALID: '請選擇已核定的系統碟或 RAID1 成員',
+  BATCH_MEMBER_DRIFT: '節點、部署設定或核准內容已變更',
+  BATCH_PLAN_DRIFT: '全自動部署基準已變更，請重新準備',
+  BATCH_IN_PROGRESS: '已有批次或組合流程進行中',
+  BATCH_ACTION_DISABLED: '此批次動作目前未啟用',
+  BATCH_NODE_RESERVED: '批次仍保留這台機器，請等待批次結束或完成核對',
+  ADMINISTRATIVE_PENDING: '行政工作進行中',
+  NODE_NOT_FOUND: '找不到指定節點',
+  NODE_NOT_ENROLLED: '請先完成機器入庫',
+  INVENTORY_ONLY: '請先核定這台機器的儲存與部署設定',
+  HARDWARE_DISABLED: '操作服務尚未啟用',
+  JOB_UNKNOWN: '上次操作結果不明，請先逐台核對',
+  JOB_IN_PROGRESS: '本機正在受理或執行工作',
+  BURNIN_OPEN: '請先收尾 GPU 跑測',
+  CUSTOMER_HOLD: '客戶機圍欄中',
+  SNAPSHOT_REFRESH_REQUIRED: '需更新狀態',
+  SNAPSHOT_IDENTITY_MISMATCH: '節點快照身分不符',
+  INSPECT_STAGE_UNAVAILABLE: '目前狀態不可執行硬體盤點',
+  INSPECT_RETRY_SINGLE_NODE: '上次盤點未完成，請到單機頁重新嘗試',
+  ERASE_STAGE_UNAVAILABLE: '目前狀態不可執行擦除',
+  ERASE_DISKS_NOT_APPROVED: '請先到單機頁核定這台的磁碟',
+  ERASE_REQUIRES_MANAGEABLE_OFF: '擦除需要 manageable、關機且非 maintenance 的機器',
+  READY_STAGE_UNAVAILABLE: '目前狀態不可執行網路與部署準備',
+  DEPLOY_STAGE_UNAVAILABLE: '請在單機頁完成部署前步驟或處理原部署工作',
+  STORAGE_TARGET_UNAVAILABLE: '缺少可用的已核定儲存目標',
+  RAID_TOPOLOGY_UNSUPPORTED: '目前 IPA 不支援此 RAID1 部署拓撲',
+  IMAGE_CATALOG_UNAVAILABLE: '請先更新核准映像目錄',
+  IMAGE_NOT_APPROVED: '所選映像不在本機目前的核准目錄',
+  RAID_IMAGE_NOT_READY: '映像尚未核對 RAID1 開機需求',
+  BURNIN_NONE: '尚無自動 GPU 跑測判定',
+  BURNIN_MANUAL_ONLY: 'Level 0 手動模式沒有自動判定',
+  BURNIN_WARN: '最近一次 GPU 跑測有警告',
+  BURNIN_FAIL: '最近一次 GPU 跑測未通過',
+  BURNIN_INCOMPLETE: '最近一次 GPU 跑測判定不完整',
+  IP_REQUIRES_IDLE_NODE: '已部署或使用中的機器不能改部署 IP',
+  IP_PILOT_FIXED: '固定試點機的部署 IP 不可變更',
+  BATCH_DUPLICATE_IP: '同一批次不可使用重複的 IP',
+  IP_IN_USE_BY_NODE: '新 IP 已登記給另一台機器',
+  IP_IN_USE_BY_PORT: '新 IP 已由其他 Neutron port 使用',
+  IP_INVALID: '請輸入私有 IPv4 位址',
+  IP_OUTSIDE_SUBNET: '新 IP 不在此機器的子網內',
+  IP_RESERVED_ADDRESS: '新 IP 是網路、廣播或閘道位址',
+  IP_OUTSIDE_ALLOCATION_POOL: '新 IP 不在可配置範圍內',
+  IP_SUBNET_UNAVAILABLE: '無法核對 Neutron 子網與可配置範圍',
+  IP_NETWORK_READ_FAILED: '無法核對部署 IP 與網路狀態',
+  DUPLICATE_NODE_UUID: '批次內有重複的節點 UUID',
+}
+
+function translateIssueMessage(message: string): string {
+  const m = /^盤點將於 (\d+) 分鐘內過期，過期後這台會在入場時被擋下$/.exec(message)
+  if (m) {
+    return tr('盤點將於 {minutes} 分鐘內過期，過期後這台會在入場時被擋下', { minutes: m[1]! })
+  }
+  return tr(message)
+}
+
+function formatIssue(issue: BatchPreflightIssue): string {
+  if (issue.code.endsWith('_STAGE_UNAVAILABLE') && issue.message && issue.message !== issue.code) {
+    return `${tr(issue.message)}（${issue.code}）`
+  }
+  const known = BATCH_REASON_LABELS[issue.code]
+  if (known) return `${tr(known)}（${issue.code}）`
+  if (issue.message && issue.message !== issue.code) return `${translateIssueMessage(issue.message)}（${issue.code}）`
+  return issue.code
+}
+
+function safeErrorMessage(err: unknown): string {
+  if (err instanceof TypeError || err instanceof SyntaxError) {
+    return tr('操作未完成；無法連線或回應格式異常，請檢查目前狀態，不要重複送出。')
+  }
+  if (err instanceof Error) {
+    const msg = err.message
+    if (!msg || /^(Failed to fetch|NetworkError|Load failed|Unexpected token|JSON\.parse|AbortError)/i.test(msg)) {
+      return tr('操作未完成；無法連線或回應格式異常，請檢查目前狀態，不要重複送出。')
+    }
+    return tr(msg)
+  }
+  return tr('操作未完成；請查看目前狀態，不要重複送出。')
+}
+
+function fmtTime(value: string | null | undefined): string {
+  if (!value) return '—'
+  return new Date(value).toLocaleString(locale.value === 'en' ? 'en-US' : 'zh-TW', {
+    timeZone: 'Asia/Taipei',
+    hour12: false,
+  }) + ' (UTC+8)'
+}
+
+function formatSize(sizeBytes: number): string {
+  if (!Number.isFinite(sizeBytes) || sizeBytes <= 0) return ''
+  const giB = Math.round(sizeBytes / (1024 * 1024 * 1024))
+  return giB >= 1000 ? `${(giB / 1024).toFixed(1)} TB` : `${giB} GiB`
+}
+
+/* ---------- Step State ---------- */
+const step = ref<'select' | 'preflight' | 'confirm'>('select')
+const MAX_CONCURRENCY = 4
+const MAX_NODES = 8
+
+/* ---------- Step 1: Selection & Parameters ---------- */
+const concurrency = ref(2)
+const selectedImageId = ref('')
+const selectedNodeMap = ref<Record<string, boolean>>({})
+const selectedStorageModeMap = ref<Record<string, StorageMode | ''>>({})
+const selectedTargetMap = ref<Record<string, string>>({})
+const namingMode = ref<'rule' | 'per-node'>('rule')
+const namingPrefix = ref('')
+const namingStartIndex = ref(1)
+const namingPadWidth = ref(2)
+const nodeHostnameMap = ref<Record<string, string>>({})
+// Never persist template to localStorage / sessionStorage / URL or log to console.
+const templateText = ref('')
+
+// Optional Deployment IP
+const withIp = ref(false)
+const startIp = ref('')
+const startIpOverflow = ref(false)
+const nodeIpMap = ref<Record<string, string>>({})
+const manuallyEditedIp = ref<Record<string, boolean>>({})
+
+/* ---------- Step 2: Preflight Results ---------- */
+const preflightNodes = ref<Map<string, BatchAutoDeployPreflightNode>>(new Map())
+const preflightEligible = ref(false)
+const preflightCheckedUuids = ref<string[]>([])
+const preflightLoading = ref(false)
+
+/* ---------- Step 3: Frozen Plan & Confirmation ---------- */
+const frozenPlan = ref<BatchAutoDeployPlan | null>(null)
+const confirmWindow = ref(false)
+const confirmOverwrite = ref(false)
+const confirmRelease = ref(false)
+const planIdempotencyKey = ref('')
+const dialogError = ref('')
+const localBusy = ref(false)
+const nowMs = ref(Date.now())
+let countdownTimer: number | null = null
+let requestSeq = 0
+
+const anyBusy = computed(() => props.busy || localBusy.value)
+const images = computed<OsImage[]>(() => props.catalog.images ?? [])
+const selectedImage = computed<OsImage | undefined>(() => images.value.find(img => img.id === selectedImageId.value))
+
+const allAssetIds = computed(() => props.assets.map(a => a.machine.id).filter(Boolean))
+const allSelected = computed(() =>
+  allAssetIds.value.length > 0 && allAssetIds.value.every(id => selectedNodeMap.value[id] === true),
+)
+const someSelected = computed(() =>
+  !allSelected.value && allAssetIds.value.some(id => selectedNodeMap.value[id] === true),
+)
+
+function onToggleAll(value: unknown) {
+  const checked = value === true
+  const next = { ...selectedNodeMap.value }
+  for (const id of allAssetIds.value) {
+    next[id] = checked
+  }
+  selectedNodeMap.value = next
+}
+
+const selectedNodeUuids = computed(() =>
+  props.assets.map(a => a.machine.id).filter(id => selectedNodeMap.value[id] === true),
+)
+
+function currentNodeIp(asset: DemoState['assets'][number]): string {
+  return asset.machine.deploymentIp || asset.machine.managementIp || ''
+}
+
+/* ---------- Storage Target Helpers ---------- */
+function serializeTarget(target: StorageTarget): string {
+  return `${target.kind}:${[...target.memberWwns].sort().join('+')}`
+}
+
+function directTargets(disks: Disk[]): StorageTarget[] {
+  return disks
+    .filter(d => typeof d.wwn === 'string' && d.wwn.trim())
+    .map(d => ({ kind: 'disk' as const, memberWwns: [d.wwn] }))
+}
+
+function raidTargets(disks: Disk[]): StorageTarget[] {
+  const valid = disks.filter(d => typeof d.wwn === 'string' && d.wwn.trim())
+  const res: StorageTarget[] = []
+  for (let i = 0; i < valid.length; i++) {
+    for (let j = i + 1; j < valid.length; j++) {
+      res.push({
+        kind: 'raid',
+        memberWwns: [valid[i]!.wwn, valid[j]!.wwn].sort(),
+      })
+    }
+  }
+  return res
+}
+
+function targetOptionsForNode(nodeUuid: string, mode: StorageMode | '', disks: Disk[]): StorageTarget[] {
+  if (mode === 'direct') return directTargets(disks)
+  if (mode === 'raid1') return raidTargets(disks)
+  return []
+}
+
+function formatDiskShort(wwn: string, disks: Disk[]): string {
+  const d = disks.find(x => x.wwn === wwn)
+  const shortWwn = wwn.length > 10 ? `…${wwn.slice(-10)}` : wwn
+  if (!d) return shortWwn
+  const sizeText = formatSize(d.sizeBytes)
+  return [d.model, d.serial, sizeText, shortWwn].filter(Boolean).join(' · ')
+}
+
+function formatTargetOption(target: StorageTarget, disks: Disk[]): string {
+  if (target.kind === 'raid') {
+    return target.memberWwns.map(w => formatDiskShort(w, disks)).join(' + ')
+  }
+  const wwn = target.memberWwns[0] ?? ''
+  return formatDiskShort(wwn, disks)
+}
+
+function resolveChosenTarget(nodeUuid: string, mode: StorageMode | '', disks: Disk[]): StorageTarget | null {
+  const options = targetOptionsForNode(nodeUuid, mode, disks)
+  if (!options.length) return null
+  if (mode === 'direct' && options.length === 1) {
+    return options[0]!
+  }
+  const key = selectedTargetMap.value[nodeUuid]
+  if (!key) return null
+  return options.find(t => serializeTarget(t) === key) ?? null
+}
+
+function onModeChange(nodeUuid: string, newMode: StorageMode | '') {
+  selectedTargetMap.value[nodeUuid] = ''
+  if (newMode === 'direct') {
+    const asset = props.assets.find(a => a.machine.id === nodeUuid)
+    const options = asset ? directTargets(asset.machine.disks) : []
+    if (options.length === 1) {
+      selectedTargetMap.value[nodeUuid] = serializeTarget(options[0]!)
+    }
+  }
+}
+
+/* ---------- IP Increment Helpers ---------- */
+function applyStartIp(force = true) {
+  startIpOverflow.value = false
+  const parsed = parseIpv4(startIp.value)
+  if (!parsed) return
+  const [a, b, c, d] = parsed
+  const selected = props.assets.filter(asset => selectedNodeMap.value[asset.machine.id] === true)
+  let offset = 0
+  for (const asset of selected) {
+    const uuid = asset.machine.id
+    const nextLast = d + offset
+    if (nextLast > 254) {
+      startIpOverflow.value = true
+      break
+    }
+    if (force || !manuallyEditedIp.value[uuid]) {
+      nodeIpMap.value[uuid] = `${a}.${b}.${c}.${nextLast}`
+    }
+    offset++
+  }
+  if (force) {
+    for (const asset of selected) {
+      manuallyEditedIp.value[asset.machine.id] = false
+    }
+  }
+}
+
+function onStartIpInput() {
+  if (parseIpv4(startIp.value)) {
+    applyStartIp(false)
+  }
+}
+
+function onNodeIpInput(uuid: string) {
+  manuallyEditedIp.value[uuid] = true
+}
+
+function isUnchangedIp(asset: DemoState['assets'][number]): boolean {
+  const custom = nodeIpMap.value[asset.machine.id]?.trim()
+  const base = currentNodeIp(asset)
+  return !custom || custom === base
+}
+
+function isInvalidNodeIp(nodeUuid: string): boolean {
+  if (!props.batchIpEnabled || !withIp.value) return false
+  const custom = nodeIpMap.value[nodeUuid]?.trim()
+  if (!custom) return false
+  return !isPrivateV4(custom)
+}
+
+function effectiveExpectedIp(asset: DemoState['assets'][number]): string {
+  if (props.batchIpEnabled && withIp.value) {
+    const custom = nodeIpMap.value[asset.machine.id]?.trim()
+    if (custom) return custom
+  }
+  return currentNodeIp(asset)
+}
+
+function isDuplicateNodeIp(nodeUuid: string): boolean {
+  if (!props.batchIpEnabled || !withIp.value) return false
+  if (!selectedNodeMap.value[nodeUuid]) return false
+  const asset = props.assets.find(a => a.machine.id === nodeUuid)
+  if (!asset) return false
+  const myIp = effectiveExpectedIp(asset)
+  if (!myIp) return false
+  return selectedNodeUuids.value.some(otherId => {
+    if (otherId === nodeUuid) return false
+    const otherAsset = props.assets.find(a => a.machine.id === otherId)
+    return otherAsset ? effectiveExpectedIp(otherAsset) === myIp : false
+  })
+}
+
+const hasInvalidFormatIps = computed(() =>
+  selectedNodeUuids.value.some(id => isInvalidNodeIp(id)),
+)
+
+const hasDuplicateIps = computed(() =>
+  selectedNodeUuids.value.some(id => isDuplicateNodeIp(id)),
+)
+
+const tooManySelected = computed(() => selectedNodeUuids.value.length > MAX_NODES)
+
+const missingStorageSelection = computed(() => {
+  for (const id of selectedNodeUuids.value) {
+    const asset = props.assets.find(a => a.machine.id === id)
+    if (!asset) return true
+    const mode = selectedStorageModeMap.value[id]
+    if (!mode) return true
+    if (!resolveChosenTarget(id, mode, asset.machine.disks)) return true
+  }
+  return false
+})
+
+const canRunPreflight = computed(() => {
+  if (!props.hardwareEnabled || anyBusy.value || preflightLoading.value) return false
+  if (!selectedNodeUuids.value.length || tooManySelected.value) return false
+  if (!selectedImageId.value || !templateText.value.trim()) return false
+  if (missingStorageSelection.value) return false
+  if (hasInvalidFormatIps.value || hasDuplicateIps.value) return false
+  return true
+})
+
+/* ---------- Countdown & Confirmation ---------- */
+function stopCountdown() {
+  if (countdownTimer !== null) {
+    window.clearInterval(countdownTimer)
+    countdownTimer = null
+  }
+}
+
+function startCountdown() {
+  stopCountdown()
+  nowMs.value = Date.now()
+  countdownTimer = window.setInterval(() => {
+    nowMs.value = Date.now()
+  }, 1000)
+}
+
+const remainingSeconds = computed(() => {
+  if (!frozenPlan.value) return 0
+  const expires = Date.parse(frozenPlan.value.expiresAt)
+  if (!Number.isFinite(expires)) return 0
+  return Math.max(0, Math.ceil((expires - nowMs.value) / 1000))
+})
+
+const planExpired = computed(() => Boolean(frozenPlan.value && remainingSeconds.value <= 0))
+
+function resetConfirmationGates() {
+  confirmWindow.value = false
+  confirmOverwrite.value = false
+  confirmRelease.value = false
+}
+
+function invalidatePlan() {
+  requestSeq++
+  if (frozenPlan.value) {
+    frozenPlan.value = null
+    planIdempotencyKey.value = ''
+    resetConfirmationGates()
+    stopCountdown()
+  }
+}
+
+function clearSensitiveAndReset() {
+  requestSeq++
+  stopCountdown()
+  step.value = 'select'
+  concurrency.value = 2
+  selectedImageId.value = ''
+  selectedNodeMap.value = {}
+  selectedStorageModeMap.value = {}
+  selectedTargetMap.value = {}
+  namingMode.value = 'rule'
+  namingPrefix.value = ''
+  namingStartIndex.value = 1
+  namingPadWidth.value = 2
+  nodeHostnameMap.value = {}
+  templateText.value = ''
+  withIp.value = false
+  startIp.value = ''
+  startIpOverflow.value = false
+  nodeIpMap.value = {}
+  manuallyEditedIp.value = {}
+  preflightNodes.value = new Map()
+  preflightEligible.value = false
+  preflightCheckedUuids.value = []
+  preflightLoading.value = false
+  frozenPlan.value = null
+  planIdempotencyKey.value = ''
+  resetConfirmationGates()
+  dialogError.value = ''
+  localBusy.value = false
+}
+
+watch(() => props.open, isOpen => {
+  if (isOpen) {
+    clearSensitiveAndReset()
+    templateText.value = props.defaultTemplate || ''
+  } else {
+    clearSensitiveAndReset()
+  }
+}, { immediate: true })
+
+watch(() => props.defaultTemplate, nextTpl => {
+  if (props.open && !templateText.value && nextTpl && step.value === 'select') {
+    templateText.value = nextTpl
+  }
+})
+
+/* ---------- Request Payload Builder ---------- */
+function buildNamingRule(): BatchNamingRule | undefined {
+  if (namingMode.value !== 'rule') return undefined
+  const prefix = namingPrefix.value.trim()
+  if (!prefix) return undefined
+  return {
+    prefix,
+    startIndex: Number.isInteger(namingStartIndex.value) && namingStartIndex.value >= 0 ? namingStartIndex.value : 1,
+    padWidth: Number.isInteger(namingPadWidth.value) && namingPadWidth.value >= 1 ? namingPadWidth.value : 2,
+  }
+}
+
+function buildRequestPayload(): BatchAutoDeployRequest | null {
+  if (!selectedImageId.value || !selectedNodeUuids.value.length) return null
+  const members: BatchAutoDeployRequest['members'] = []
+  for (const nodeUuid of selectedNodeUuids.value) {
+    const asset = props.assets.find(a => a.machine.id === nodeUuid)
+    if (!asset) return null
+    const mode = selectedStorageModeMap.value[nodeUuid] as StorageMode | ''
+    if (!mode) return null
+    const target = resolveChosenTarget(nodeUuid, mode, asset.machine.disks)
+    if (!target) return null
+    const customHostname = namingMode.value === 'per-node' ? nodeHostnameMap.value[nodeUuid]?.trim() : ''
+    const customIp = props.batchIpEnabled && withIp.value ? nodeIpMap.value[nodeUuid]?.trim() : ''
+    const baseIp = currentNodeIp(asset)
+    const ipChanged = Boolean(customIp && customIp !== baseIp)
+    members.push({
+      nodeUuid,
+      storageMode: mode,
+      storageTarget: target,
+      ...(customHostname ? { hostname: customHostname } : {}),
+      ...(ipChanged ? { ip: customIp } : {}),
+    })
+  }
+  const namingRule = buildNamingRule()
+  const safeConcurrency = Math.min(Math.max(1, Math.trunc(concurrency.value || 1)), MAX_CONCURRENCY)
+  return {
+    imageId: selectedImageId.value,
+    template: templateText.value,
+    concurrency: safeConcurrency,
+    ...(namingRule ? { namingRule } : {}),
+    members,
+  }
+}
+
+/* ---------- Step 2: Run Preflight ---------- */
+async function executePreflight(advanceStep: boolean) {
+  const payload = buildRequestPayload()
+  if (!payload) return
+  const seq = ++requestSeq
+  preflightLoading.value = true
+  dialogError.value = ''
+  try {
+    const res = await demoApi.batchAutoDeployPreflight(payload)
+    if (seq !== requestSeq || !props.open) return
+    const nextMap = new Map<string, BatchAutoDeployPreflightNode>()
+    for (const row of res.nodes) {
+      nextMap.set(row.nodeUuid, row)
+    }
+    preflightNodes.value = nextMap
+    preflightEligible.value = res.eligible
+    preflightCheckedUuids.value = payload.members.map(m => m.nodeUuid)
+    if (advanceStep) {
+      step.value = 'preflight'
+    }
+  } catch (err) {
+    if (seq === requestSeq) {
+      dialogError.value = safeErrorMessage(err)
+    }
+  } finally {
+    if (seq === requestSeq) preflightLoading.value = false
+  }
+}
+
+async function onGoToPreflight() {
+  if (!canRunPreflight.value) return
+  await executePreflight(true)
+}
+
+async function onRetryPreflight() {
+  if (!selectedNodeUuids.value.length || anyBusy.value || preflightLoading.value) return
+  await executePreflight(false)
+}
+
+function onBackToSelect() {
+  if (anyBusy.value || preflightLoading.value) return
+  invalidatePlan()
+  dialogError.value = ''
+  step.value = 'select'
+}
+
+const selectionChangedSincePreflight = computed(() => {
+  if (selectedNodeUuids.value.length !== preflightCheckedUuids.value.length) return true
+  return selectedNodeUuids.value.some((id, idx) => preflightCheckedUuids.value[idx] !== id)
+})
+
+const canCreatePlanFromPreflight = computed(() => {
+  if (!props.hardwareEnabled || anyBusy.value || preflightLoading.value) return false
+  if (!selectedNodeUuids.value.length || tooManySelected.value) return false
+  if (selectionChangedSincePreflight.value) return false
+  if (!preflightEligible.value) return false
+  return selectedNodeUuids.value.every(id => preflightNodes.value.get(id)?.eligible === true)
+})
+
+/* ---------- Step 3: Create Plan & Confirm ---------- */
+async function onCreatePlan() {
+  if (!canCreatePlanFromPreflight.value) return
+  const payload = buildRequestPayload()
+  if (!payload) return
+  const seq = ++requestSeq
+  localBusy.value = true
+  dialogError.value = ''
+  try {
+    const res = await demoApi.batchAutoDeployPlan(payload)
+    if (seq !== requestSeq || !props.open) return
+    if (!res.eligible || !res.plan) {
+      const nextMap = new Map<string, BatchAutoDeployPreflightNode>()
+      for (const row of res.nodes) {
+        nextMap.set(row.nodeUuid, row)
+      }
+      preflightNodes.value = nextMap
+      preflightEligible.value = res.eligible
+      preflightCheckedUuids.value = payload.members.map(m => m.nodeUuid)
+      dialogError.value = tr('部分所選機器未通過預檢，請檢視原因後取消勾選或修改設定並重試。')
+      frozenPlan.value = null
+      planIdempotencyKey.value = ''
+      resetConfirmationGates()
+      return
+    }
+    frozenPlan.value = res.plan
+    planIdempotencyKey.value = operationId()
+    resetConfirmationGates()
+    startCountdown()
+    step.value = 'confirm'
+  } catch (err) {
+    if (seq === requestSeq) {
+      dialogError.value = safeErrorMessage(err)
+    }
+  } finally {
+    if (seq === requestSeq) localBusy.value = false
+  }
+}
+
+function onBackToPreflight() {
+  if (localBusy.value) return
+  invalidatePlan()
+  dialogError.value = ''
+  step.value = 'preflight'
+}
+
+const confirmSubmitReady = computed(() => {
+  const plan = frozenPlan.value
+  if (!plan || !props.hardwareEnabled || anyBusy.value || planExpired.value) return false
+  if (!confirmWindow.value || !confirmOverwrite.value) return false
+  if (plan.releaseNetworkRequired && !confirmRelease.value) return false
+  return true
+})
+
+async function onSubmitConfirm() {
+  const plan = frozenPlan.value
+  if (!plan || !confirmSubmitReady.value) return
+  if (Date.parse(plan.expiresAt) <= Date.now()) {
+    dialogError.value = tr('計畫已到期，請重新準備。')
+    return
+  }
+  const idemKey = planIdempotencyKey.value || (planIdempotencyKey.value = operationId())
+  localBusy.value = true
+  dialogError.value = ''
+  try {
+    const payload: BatchAutoDeployConfirmRequest = {
+      planId: plan.id,
+      digest: plan.digest,
+      confirmation: plan.confirmation,
+      idempotencyKey: idemKey,
+      exclusiveWindow: true,
+      overwriteDisks: true,
+      ...(plan.releaseNetworkRequired ? { releaseNetwork: true } : {}),
+    }
+    const res = await demoApi.batchAutoDeployConfirm(payload)
+    clearSensitiveAndReset()
+    emit('submitted', res.chainId)
+  } catch (err) {
+    dialogError.value = safeErrorMessage(err)
+  } finally {
+    localBusy.value = false
+  }
+}
+
+function onCloseDialog() {
+  if (localBusy.value) return
+  clearSensitiveAndReset()
+  emit('close')
+}
+
+function onSwitchToNode(nodeUuid: string) {
+  if (localBusy.value) return
+  clearSensitiveAndReset()
+  emit('select-node', nodeUuid)
+}
+
+function machineName(nodeUuid: string): string {
+  return props.assets.find(a => a.machine.id === nodeUuid)?.machine.name ?? nodeUuid
+}
+
+onBeforeUnmount(() => {
+  clearSensitiveAndReset()
+})
+</script>
+
+<template>
+  <el-dialog
+    :model-value="open"
+    :title="
+      step === 'confirm'
+        ? tr('全自動批次部署 · 核對凍結計畫')
+        : step === 'preflight'
+          ? tr('全自動批次部署 · 預檢結果')
+          : tr('全自動批次部署 · 選擇機器與參數')
+    "
+    width="min(980px, 95vw)"
+    :close-on-click-modal="false"
+    :close-on-press-escape="!localBusy"
+    :show-close="!localBusy"
+    data-testid="batch-auto-deploy-dialog"
+    @close="onCloseDialog"
+  >
+    <el-alert
+      v-if="!hardwareEnabled"
+      class="demo-alert"
+      type="warning"
+      :closable="false"
+      show-icon
+      data-testid="batch-auto-deploy-hardware-disabled"
+      :title="tr('操作服務尚未啟用（唯讀模式）：所有寫入與全自動部署建立動作已停用。')"
+    />
+
+    <el-alert
+      v-if="dialogError"
+      class="demo-alert"
+      type="error"
+      :closable="false"
+      show-icon
+      data-testid="batch-auto-deploy-dialog-error"
+      :title="tr('操作未完成')"
+      :description="dialogError"
+    />
+
+    <!-- STEP 1: Selection & Parameters -->
+    <div v-if="step === 'select'" class="batch-stage-select" data-testid="batch-auto-deploy-step-select">
+      <div class="auto-param-row">
+        <div class="auto-param-field">
+          <div class="confirm-subhead">{{ tr('1. 選擇共用核准映像') }}</div>
+          <div class="deploy-toolbar">
+            <el-select
+              v-model="selectedImageId"
+              data-testid="batch-auto-deploy-image-select"
+              :placeholder="tr('選擇核准清單內的作業系統映像')"
+              class="deploy-select"
+              :disabled="anyBusy || loadingImages"
+            >
+              <el-option v-for="img in images" :key="img.id" :value="img.id" :label="img.name" />
+            </el-select>
+            <el-button
+              data-testid="batch-auto-deploy-images-refresh"
+              :loading="loadingImages"
+              :disabled="anyBusy"
+              @click="emit('refresh-images')"
+            >
+              {{ tr('重新讀取映像目錄') }}
+            </el-button>
+          </div>
+          <div v-if="selectedImage" class="selected-image-detail" data-testid="batch-auto-deploy-selected-image">
+            <strong>{{ selectedImage.name }}</strong> · {{ selectedImage.architecture }} · {{ selectedImage.variant }}
+            <span class="mono">（{{ selectedImage.id }}）</span>
+          </div>
+        </div>
+
+        <div class="auto-concurrency-field">
+          <div class="confirm-subhead">{{ tr('同時執行台數') }}</div>
+          <el-input-number
+            v-model="concurrency"
+            data-testid="batch-auto-deploy-concurrency"
+            :min="1"
+            :max="MAX_CONCURRENCY"
+            :disabled="anyBusy"
+          />
+        </div>
+      </div>
+
+      <!-- Optional Deployment IP Switch -->
+      <div v-if="batchIpEnabled" class="auto-ip-toggle-box">
+        <el-switch
+          v-model="withIp"
+          data-testid="batch-auto-deploy-with-ip"
+          :disabled="anyBusy"
+          :active-text="tr('同時設定部署 IP')"
+        />
+        <div v-if="withIp" class="batch-ip-start-box">
+          <div class="batch-field-label">{{ tr('起始 IP（自動遞增配置）') }}</div>
+          <div class="batch-ip-start-row">
+            <el-input
+              v-model="startIp"
+              data-testid="batch-auto-deploy-ip-start"
+              placeholder="10.0.0.10"
+              :disabled="anyBusy"
+              class="start-ip-input"
+              @input="onStartIpInput"
+            />
+            <el-button
+              data-testid="batch-auto-deploy-ip-apply-start"
+              :disabled="anyBusy || !parseIpv4(startIp)"
+              @click="applyStartIp(true)"
+            >
+              {{ tr('重新套用起始 IP') }}
+            </el-button>
+          </div>
+          <div v-if="startIpOverflow" class="batch-ip-overflow-warn">
+            {{ tr('IP 末碼超過 254，部分機器未能自動配置，請手動調整。') }}
+          </div>
+        </div>
+      </div>
+
+      <!-- Naming Mode Selection -->
+      <div class="confirm-subhead">{{ tr('2. 主機命名方式（擇一）') }}</div>
+      <div class="auto-naming-mode-row">
+        <el-radio-group
+          v-model="namingMode"
+          data-testid="batch-auto-deploy-naming-mode"
+          :disabled="anyBusy"
+        >
+          <el-radio value="rule">{{ tr('主機命名規則（留空則沿用各機原名稱）') }}</el-radio>
+          <el-radio value="per-node">{{ tr('逐台指定 Hostname') }}</el-radio>
+        </el-radio-group>
+      </div>
+      <div v-if="namingMode === 'rule'" class="batch-naming-grid">
+        <div class="batch-naming-field">
+          <label class="batch-field-label">{{ tr('主機名稱前綴（例如 worker-）') }}</label>
+          <el-input
+            v-model="namingPrefix"
+            data-testid="batch-auto-deploy-naming-prefix"
+            maxlength="48"
+            :placeholder="tr('留空則使用各機原名稱')"
+            :disabled="anyBusy"
+          />
+        </div>
+        <div class="batch-naming-field">
+          <label class="batch-field-label">{{ tr('起始編號') }}</label>
+          <el-input-number
+            v-model="namingStartIndex"
+            data-testid="batch-auto-deploy-naming-start"
+            :min="0"
+            :max="99999"
+            :disabled="anyBusy || !namingPrefix.trim()"
+            style="width: 100%"
+          />
+        </div>
+        <div class="batch-naming-field">
+          <label class="batch-field-label">{{ tr('編號位數（補零）') }}</label>
+          <el-input-number
+            v-model="namingPadWidth"
+            data-testid="batch-auto-deploy-naming-pad"
+            :min="1"
+            :max="10"
+            :disabled="anyBusy || !namingPrefix.trim()"
+            style="width: 100%"
+          />
+        </div>
+      </div>
+
+      <!-- Machine List & Storage Mode/Target Selection -->
+      <div class="batch-subhead-row">
+        <div class="confirm-subhead">
+          {{ tr('3. 勾選機器與每台儲存模式（已選 {count} / {total} 台）', { count: selectedNodeUuids.length, total: assets.length }) }}
+        </div>
+      </div>
+      <p v-if="tooManySelected" class="op-note is-warning">
+        {{ tr('單批最多僅能選取 {max} 台機器。', { max: MAX_NODES }) }}
+      </p>
+
+      <el-checkbox
+        v-if="allAssetIds.length"
+        class="batch-select-all"
+        :model-value="allSelected"
+        :indeterminate="someSelected"
+        data-testid="batch-auto-deploy-select-all"
+        :disabled="anyBusy"
+        @change="onToggleAll"
+      >
+        {{ tr('全部勾選（{count} 台）', { count: allAssetIds.length }) }}
+      </el-checkbox>
+
+      <div class="batch-node-list">
+        <div
+          v-for="asset in assets"
+          :key="asset.machine.id"
+          class="batch-node-card"
+          :class="{ 'is-selected': selectedNodeMap[asset.machine.id] }"
+          :data-testid="`batch-auto-deploy-node-${asset.machine.id}`"
+        >
+          <div class="batch-node-head">
+            <el-checkbox
+              v-model="selectedNodeMap[asset.machine.id]"
+              :data-testid="`batch-auto-deploy-check-${asset.machine.id}`"
+              :disabled="anyBusy"
+            >
+              <strong>{{ asset.machine.name }}</strong>
+              <span class="mono batch-node-uuid">（{{ asset.machine.id }}）</span>
+            </el-checkbox>
+            <div class="batch-node-badges">
+              <el-tag size="small" type="primary" effect="light">{{ asset.machine.provisionState }}</el-tag>
+              <el-tag size="small" type="info" effect="light">{{ asset.machine.powerState }}</el-tag>
+              <el-tag size="small" type="info" effect="plain">
+                {{ tr('{n} 顆磁碟', { n: asset.machine.disks.length }) }}
+              </el-tag>
+              <el-button
+                size="small"
+                link
+                type="primary"
+                :disabled="anyBusy"
+                @click="onSwitchToNode(asset.machine.id)"
+              >
+                {{ tr('切換至此機') }}
+              </el-button>
+            </div>
+          </div>
+
+          <div class="batch-node-meta">
+            <span>{{ tr('目前 IP：') }}<span class="mono">{{ currentNodeIp(asset) || tr('未取得') }}</span></span>
+            <span>PXE MAC：<span class="mono">{{ asset.machine.pxeMac || asset.machine.mac || tr('未取得') }}</span></span>
+          </div>
+
+          <!-- Storage Mode & Target -->
+          <div class="batch-node-storage">
+            <div class="batch-field-row">
+              <label class="batch-field-label">{{ tr('儲存方式：') }}</label>
+              <el-select
+                v-model="selectedStorageModeMap[asset.machine.id]"
+                :data-testid="`batch-auto-deploy-mode-${asset.machine.id}`"
+                size="small"
+                class="batch-mode-select"
+                :placeholder="tr('請選擇儲存方式')"
+                :disabled="anyBusy || !selectedNodeMap[asset.machine.id]"
+                @change="(val: StorageMode | '') => onModeChange(asset.machine.id, val)"
+              >
+                <el-option
+                  value="direct"
+                  :disabled="!asset.machine.disks.length"
+                  :label="tr('單碟部署（direct）')"
+                />
+                <el-option
+                  value="raid1"
+                  :disabled="asset.machine.disks.length < 2"
+                  :label="tr('建立 OS RAID1')"
+                />
+              </el-select>
+            </div>
+
+            <div
+              v-if="selectedStorageModeMap[asset.machine.id]"
+              class="batch-field-row"
+              style="margin-top: 6px"
+            >
+              <label class="batch-field-label">
+                {{ selectedStorageModeMap[asset.machine.id] === 'raid1' ? tr('RAID1 成員：') : tr('OS 目標碟：') }}
+              </label>
+              <el-select
+                v-model="selectedTargetMap[asset.machine.id]"
+                :data-testid="`batch-auto-deploy-target-${asset.machine.id}`"
+                size="small"
+                class="batch-target-select"
+                :placeholder="selectedStorageModeMap[asset.machine.id] === 'raid1' ? tr('請選擇 RAID1 成員磁碟') : tr('請明確選擇 OS 目標碟')"
+                :disabled="
+                  anyBusy
+                    || !selectedNodeMap[asset.machine.id]
+                    || (selectedStorageModeMap[asset.machine.id] === 'direct' && directTargets(asset.machine.disks).length === 1)
+                "
+              >
+                <el-option
+                  v-for="target in targetOptionsForNode(asset.machine.id, selectedStorageModeMap[asset.machine.id]!, asset.machine.disks)"
+                  :key="serializeTarget(target)"
+                  :value="serializeTarget(target)"
+                  :label="formatTargetOption(target, asset.machine.disks)"
+                />
+              </el-select>
+            </div>
+
+            <!-- Per-node Hostname (when namingMode === 'per-node') -->
+            <div
+              v-if="namingMode === 'per-node' && selectedNodeMap[asset.machine.id]"
+              class="batch-field-row"
+              style="margin-top: 6px"
+            >
+              <label class="batch-field-label">{{ tr('主機名稱：') }}</label>
+              <el-input
+                v-model="nodeHostnameMap[asset.machine.id]"
+                :data-testid="`batch-auto-deploy-hostname-${asset.machine.id}`"
+                size="small"
+                maxlength="63"
+                class="batch-hostname-input"
+                :placeholder="asset.machine.name"
+                :disabled="anyBusy"
+              />
+            </div>
+
+            <!-- Per-node Deployment IP (when batchIpEnabled && withIp) -->
+            <div
+              v-if="batchIpEnabled && withIp && selectedNodeMap[asset.machine.id]"
+              class="batch-field-row"
+              style="margin-top: 6px"
+            >
+              <label class="batch-field-label">{{ tr('部署 IP：') }}</label>
+              <el-input
+                v-model="nodeIpMap[asset.machine.id]"
+                :data-testid="`batch-auto-deploy-ip-value-${asset.machine.id}`"
+                size="small"
+                class="node-ip-field"
+                :placeholder="currentNodeIp(asset) || tr('留空沿用原 IP')"
+                :disabled="anyBusy"
+                @input="onNodeIpInput(asset.machine.id)"
+              />
+              <el-tag
+                v-if="isInvalidNodeIp(asset.machine.id)"
+                size="small"
+                type="danger"
+                effect="plain"
+              >
+                {{ tr('請輸入私有 IPv4 位址') }}
+              </el-tag>
+              <el-tag
+                v-else-if="isDuplicateNodeIp(asset.machine.id)"
+                size="small"
+                type="danger"
+                effect="plain"
+              >
+                {{ tr('批次內重複 IP') }}
+              </el-tag>
+              <el-tag
+                v-else-if="isUnchangedIp(asset)"
+                size="small"
+                type="info"
+                effect="plain"
+              >
+                {{ tr('沿用原 IP') }}
+              </el-tag>
+              <el-tag
+                v-else
+                size="small"
+                type="primary"
+                effect="plain"
+              >
+                {{ tr('變更 IP') }}
+              </el-tag>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ConfigDrive Template -->
+      <div class="confirm-subhead">{{ tr('4. 共用 ConfigDrive 範本（user_data / #cloud-config）') }}</div>
+      <el-input
+        v-model="templateText"
+        type="textarea"
+        :rows="8"
+        data-testid="batch-auto-deploy-template"
+        class="batch-template-input"
+        :disabled="anyBusy"
+        :placeholder="tr('請輸入 #cloud-config 共用範本')"
+      />
+    </div>
+
+    <!-- STEP 2: Preflight Results -->
+    <div v-else-if="step === 'preflight'" class="batch-stage-preflight" data-testid="batch-auto-deploy-preflight">
+      <el-alert
+        class="demo-alert"
+        :type="!selectionChangedSincePreflight && preflightEligible ? 'success' : 'warning'"
+        :closable="false"
+        show-icon
+        :title="
+          selectionChangedSincePreflight
+            ? tr('已變更勾選機器，請點擊「重新預檢」更新資格。')
+            : preflightEligible
+              ? tr('所有已選機器均通過全自動部署預檢，可產生凍結計畫。')
+              : tr('部分所選機器未通過預檢，請取消勾選不合格機器後按「重新預檢」，或返回修改設定。')
+        "
+      />
+
+      <div class="batch-node-list">
+        <div
+          v-for="uuid in preflightCheckedUuids"
+          :key="uuid"
+          class="batch-node-card"
+          :class="{
+            'is-selected': selectedNodeMap[uuid] && preflightNodes.get(uuid)?.eligible,
+            'is-ineligible': preflightNodes.get(uuid) && !preflightNodes.get(uuid)?.eligible,
+          }"
+          :data-testid="`batch-auto-deploy-preflight-node-${uuid}`"
+        >
+          <div class="batch-node-head">
+            <el-checkbox
+              v-model="selectedNodeMap[uuid]"
+              :disabled="anyBusy || preflightLoading"
+            >
+              <strong>{{ machineName(uuid) }}</strong>
+              <span class="mono batch-node-uuid">（{{ uuid }}）</span>
+            </el-checkbox>
+            <div class="batch-node-badges">
+              <el-tag
+                size="small"
+                :type="preflightNodes.get(uuid)?.eligible ? 'success' : 'danger'"
+                effect="dark"
+              >
+                {{ preflightNodes.get(uuid)?.eligible ? tr('可進入流程') : tr('不符合資格') }}
+              </el-tag>
+              <el-tag v-if="preflightNodes.get(uuid)?.provisionState" size="small" type="primary" effect="light">
+                {{ preflightNodes.get(uuid)!.provisionState }}
+              </el-tag>
+              <el-tag v-if="preflightNodes.get(uuid)?.powerState" size="small" type="info" effect="light">
+                {{ preflightNodes.get(uuid)!.powerState }}
+              </el-tag>
+              <el-tag v-if="preflightNodes.get(uuid)?.diskCount !== undefined" size="small" type="info" effect="plain">
+                {{ tr('{n} 顆核定磁碟', { n: preflightNodes.get(uuid)!.diskCount ?? 0 }) }}
+              </el-tag>
+            </div>
+          </div>
+
+          <div v-if="preflightNodes.get(uuid)" class="batch-node-meta">
+            <span>
+              IP：<span class="mono">{{ preflightNodes.get(uuid)!.originalIp || '—' }}</span>
+              <template v-if="preflightNodes.get(uuid)!.expectedIp && preflightNodes.get(uuid)!.expectedIp !== preflightNodes.get(uuid)!.originalIp">
+                → <span class="mono">{{ preflightNodes.get(uuid)!.expectedIp }}</span>
+                <el-tag v-if="preflightNodes.get(uuid)!.releaseNetwork" size="small" type="warning" effect="plain" style="margin-left: 4px">
+                  {{ tr('需釋放舊網路') }}
+                </el-tag>
+              </template>
+            </span>
+          </div>
+
+          <div
+            v-if="preflightNodes.get(uuid)?.reasons?.length"
+            class="batch-node-issues is-error"
+            :data-testid="`batch-auto-deploy-preflight-reasons-${uuid}`"
+          >
+            <div class="batch-issue-title">{{ tr('不可進入原因：') }}</div>
+            <ul>
+              <li v-for="reason in preflightNodes.get(uuid)!.reasons" :key="reason.code">
+                {{ formatIssue(reason) }}
+              </li>
+            </ul>
+          </div>
+
+          <div
+            v-if="preflightNodes.get(uuid)?.warnings?.length"
+            class="batch-node-issues is-warning"
+          >
+            <div class="batch-issue-title">{{ tr('提醒事項：') }}</div>
+            <ul>
+              <li v-for="warn in preflightNodes.get(uuid)!.warnings" :key="warn.code">
+                {{ formatIssue(warn) }}
+              </li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- STEP 3: Frozen Plan Confirmation -->
+    <div v-else class="batch-stage-confirm" data-testid="batch-auto-deploy-review">
+      <div v-if="frozenPlan" class="batch-plan-header">
+        <div>
+          <strong>{{ tr('凍結計畫 ID：') }}</strong><span class="mono">{{ frozenPlan.id }}</span>
+          <span class="batch-plan-sep">·</span>
+          <strong>{{ tr('同時執行：') }}</strong>{{ tr('{n} 台', { n: frozenPlan.concurrency }) }}
+        </div>
+        <el-tag
+          :type="planExpired ? 'danger' : 'warning'"
+          effect="dark"
+          data-testid="batch-auto-deploy-countdown"
+        >
+          {{ planExpired ? tr('計畫已到期，請重新準備') : tr('剩餘 {seconds} 秒到期', { seconds: remainingSeconds }) }}
+        </el-tag>
+      </div>
+
+      <el-alert
+        v-if="planExpired"
+        class="demo-alert"
+        type="error"
+        :closable="false"
+        show-icon
+        data-testid="batch-auto-deploy-expired-alert"
+        :title="tr('此凍結計畫已超過 120 秒有效期限，請返回上一步重新產生計畫。')"
+      />
+
+      <template v-if="frozenPlan">
+        <div class="confirm-subhead">
+          {{ tr('逐台全自動部署明細（共 {count} 台）', { count: frozenPlan.members.length }) }}
+        </div>
+        <div class="batch-plan-members">
+          <div
+            v-for="member in frozenPlan.members"
+            :key="member.nodeUuid"
+            class="batch-plan-member-card"
+            :data-testid="`batch-auto-deploy-plan-member-${member.nodeUuid}`"
+          >
+            <div class="batch-plan-member-chain">
+              <strong>{{ member.nodeName }}</strong>
+              <span>·</span>
+              <span>Hostname: <strong class="mono">{{ member.hostname }}</strong></span>
+              <span>·</span>
+              <span>
+                IP:
+                <span class="mono">{{ member.originalIp }}</span>
+                <template v-if="member.originalIp !== member.expectedIp">
+                  → <strong class="mono">{{ member.expectedIp }}</strong>
+                  <el-tag size="small" :type="member.releaseNetwork ? 'warning' : 'info'" style="margin-left: 4px">
+                    {{ member.releaseNetwork ? tr('釋放舊網路') : tr('保留舊網路') }}
+                  </el-tag>
+                </template>
+                <template v-else>
+                  <el-tag size="small" type="info" effect="plain" style="margin-left: 4px">
+                    {{ tr('沿用原 IP') }}
+                  </el-tag>
+                </template>
+              </span>
+            </div>
+
+            <div class="batch-plan-member-sub">
+              <span>{{ tr('映像：') }}<strong>{{ member.image.name }}</strong></span>
+              <span>·</span>
+              <span>
+                {{ tr('儲存模式：') }}<strong>{{ member.storageMode === 'raid1' ? 'OS RAID1' : tr('單碟部署') }}</strong>
+                （<span class="mono">{{ member.storageTarget.memberWwns.join(' + ') }}</span>）
+              </span>
+            </div>
+
+            <div class="approved-disks-box">
+              <div class="approved-disks-title">
+                {{ tr('已核定磁碟（共 {count} 顆）：', { count: member.disks.length }) }}
+              </div>
+              <ul class="approved-disks-list">
+                <li v-for="disk in member.disks" :key="disk.wwn">
+                  <span class="disk-model">{{ disk.model }}</span>
+                  <span class="batch-plan-sep">·</span>
+                  <span class="mono">{{ tr('序號：') }}{{ disk.serial }}</span>
+                  <span v-if="disk.size_bytes" class="batch-plan-sep">·</span>
+                  <span v-if="disk.size_bytes">{{ formatSize(disk.size_bytes) }}</span>
+                </li>
+              </ul>
+            </div>
+          </div>
+        </div>
+
+        <div class="batch-confirm-gates">
+          <el-checkbox
+            v-model="confirmWindow"
+            data-testid="batch-auto-deploy-confirm-window"
+            class="confirm-check"
+            :disabled="anyBusy || planExpired"
+          >
+            {{ tr('我了解此全自動批次部署在獨佔維護時段內執行，期間其他寫入操作將暫停（到期：{time}）。', { time: fmtTime(frozenPlan.expiresAt) }) }}
+          </el-checkbox>
+
+          <el-checkbox
+            v-model="confirmOverwrite"
+            data-testid="batch-auto-deploy-confirm-overwrite"
+            class="confirm-check"
+            :disabled="anyBusy || planExpired"
+          >
+            {{ tr('我了解這些磁碟會被擦除並覆寫') }}
+          </el-checkbox>
+
+          <el-checkbox
+            v-if="frozenPlan.releaseNetworkRequired"
+            v-model="confirmRelease"
+            data-testid="batch-auto-deploy-confirm-release"
+            class="confirm-check"
+            :disabled="anyBusy || planExpired"
+          >
+            {{ tr('我確認釋放舊 Neutron port 與解除舊 VIF（此動作不可逆）。') }}
+          </el-checkbox>
+        </div>
+      </template>
+    </div>
+
+    <template #footer>
+      <div class="dialog-foot">
+        <el-button :disabled="localBusy" @click="onCloseDialog">{{ tr('取消') }}</el-button>
+
+        <template v-if="step === 'select'">
+          <el-button
+            type="primary"
+            data-testid="batch-auto-deploy-preflight-btn"
+            :disabled="!canRunPreflight"
+            :loading="preflightLoading"
+            @click="onGoToPreflight"
+          >
+            {{ tr('下一步：預檢資格') }}
+          </el-button>
+        </template>
+
+        <template v-else-if="step === 'preflight'">
+          <el-button
+            data-testid="batch-auto-deploy-back-select"
+            :disabled="anyBusy || preflightLoading"
+            @click="onBackToSelect"
+          >
+            {{ tr('返回設定') }}
+          </el-button>
+          <el-button
+            data-testid="batch-auto-deploy-recheck"
+            :disabled="anyBusy || !selectedNodeUuids.length"
+            :loading="preflightLoading"
+            @click="onRetryPreflight"
+          >
+            {{ tr('重新預檢') }}
+          </el-button>
+          <el-button
+            type="primary"
+            data-testid="batch-auto-deploy-plan-create"
+            :disabled="!canCreatePlanFromPreflight"
+            :loading="localBusy"
+            @click="onCreatePlan"
+          >
+            {{ tr('產生凍結計畫') }}
+          </el-button>
+        </template>
+
+        <template v-else>
+          <el-button
+            data-testid="batch-auto-deploy-back-preflight"
+            :disabled="localBusy"
+            @click="onBackToPreflight"
+          >
+            {{ tr('返回預檢') }}
+          </el-button>
+          <el-button
+            type="primary"
+            data-testid="batch-auto-deploy-confirm-submit"
+            :disabled="!confirmSubmitReady"
+            :loading="localBusy"
+            @click="onSubmitConfirm"
+          >
+            {{ tr('確認並啟動全自動部署') }}
+          </el-button>
+        </template>
+      </div>
+    </template>
+  </el-dialog>
+</template>
+
+<style scoped>
+.auto-param-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  align-items: flex-start;
+  margin-bottom: 12px;
+}
+.auto-param-field {
+  flex: 1;
+  min-width: 240px;
+}
+.auto-concurrency-field {
+  min-width: 150px;
+}
+.deploy-toolbar {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.deploy-select {
+  flex: 1;
+  min-width: 200px;
+  max-width: 100%;
+}
+.selected-image-detail {
+  margin-top: 6px;
+  font-size: 12.5px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.auto-ip-toggle-box {
+  margin-bottom: 14px;
+  padding: 10px 12px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.batch-ip-start-box {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--line);
+}
+.batch-ip-start-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.start-ip-input,
+.node-ip-field,
+.batch-hostname-input {
+  max-width: 220px;
+  width: 100%;
+}
+.batch-ip-overflow-warn {
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--danger);
+}
+.auto-naming-mode-row {
+  margin-bottom: 8px;
+}
+.batch-naming-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 10px;
+  margin-bottom: 14px;
+}
+.batch-subhead-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.batch-select-all {
+  margin-bottom: 8px;
+}
+.batch-node-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 8px 0 14px;
+}
+.batch-node-card {
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--card);
+}
+.batch-node-card.is-selected {
+  border-color: var(--teal-500);
+  background: var(--surface-tint);
+}
+.batch-node-card.is-ineligible {
+  opacity: 0.85;
+  background: var(--surface-subtle);
+}
+.batch-node-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.batch-node-uuid {
+  font-size: 12px;
+  color: var(--muted);
+  word-break: break-all;
+}
+.batch-node-badges {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.batch-node-meta {
+  margin-top: 6px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  font-size: 12.5px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.batch-node-storage {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--line);
+}
+.batch-field-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.batch-field-label {
+  display: block;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--navy-900);
+}
+.batch-mode-select {
+  max-width: 240px;
+  width: 100%;
+}
+.batch-target-select {
+  flex: 1;
+  min-width: 200px;
+  max-width: 100%;
+}
+.batch-template-input {
+  margin-top: 6px;
+}
+.batch-node-issues {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+.batch-node-issues.is-error {
+  border: 1px solid var(--danger);
+  color: var(--danger);
+  background: var(--surface-subtle);
+}
+.batch-node-issues.is-warning {
+  border: 1px solid var(--asset-dirty-warning);
+  color: var(--ink);
+  background: var(--surface-subtle);
+}
+.batch-issue-title {
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+.batch-node-issues ul {
+  margin: 0;
+  padding-left: 18px;
+}
+.batch-plan-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--surface-tint);
+  border: 1px solid var(--line);
+  margin-bottom: 10px;
+  overflow-wrap: anywhere;
+}
+.batch-plan-sep {
+  margin: 0 6px;
+  color: var(--muted);
+}
+.batch-plan-members {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+.batch-plan-member-card {
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--surface-subtle);
+  overflow-wrap: anywhere;
+}
+.batch-plan-member-chain {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
+.batch-plan-member-sub {
+  margin-top: 6px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.approved-disks-box {
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--line);
+  font-size: 12.5px;
+}
+.approved-disks-title {
+  font-weight: 600;
+  color: var(--navy-900);
+  margin-bottom: 4px;
+}
+.approved-disks-list {
+  margin: 0;
+  padding-left: 18px;
+}
+.batch-confirm-gates {
+  border-top: 1px dashed var(--line);
+  padding-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.batch-confirm-gates :deep(.el-checkbox) {
+  height: auto;
+  white-space: normal;
+  align-items: flex-start;
+}
+.batch-confirm-gates :deep(.el-checkbox__label) {
+  white-space: normal;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 640px) {
+  .batch-node-head :deep(.el-checkbox),
+  .auto-naming-mode-row :deep(.el-radio) {
+    max-width: 100%;
+    height: auto;
+    white-space: normal;
+  }
+  .batch-node-head :deep(.el-checkbox__label),
+  .auto-naming-mode-row :deep(.el-radio__label) {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+}
+</style>

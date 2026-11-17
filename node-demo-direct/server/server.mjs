@@ -288,6 +288,7 @@ export function createApi(controller, {
     const readyIpQuery = /^\/demo-api\/batch\/ready-ip\/([0-9a-fA-F-]{36})$/.exec(path ?? '')
     const readyIpCancel = /^\/demo-api\/batch\/ready-ip\/([0-9a-fA-F-]{36})\/cancel$/.exec(path ?? '')
     const isReadyIp = isReadyIpCheck || isReadyIpPlan || isReadyIpConfirm || Boolean(readyIpQuery || readyIpCancel)
+    const autoRoute = /^\/demo-api\/batch\/auto-deploy\/(preflight|plans|execute|[0-9a-fA-F-]{36})(\/cancel)?$/.exec(path ?? '')
     const isPreflight = isBatchPreflight || isInspectPreflight || isReadyPreflight || isPreparePreflight || isErasePreflight || isIpPreflight || isRecyclePreflight
     const isPlan = isBatchPlan || isInspectPlan || isReadyPlan || isPreparePlan || isErasePlan || isIpPlan || isRecyclePlan
     const isBatchConfirm = path === '/demo-api/batch-deploy/execute'
@@ -295,7 +296,7 @@ export function createApi(controller, {
     const batchCancel = /^\/demo-api\/batch-deploy\/batches\/([0-9a-f-]{36})\/cancel$/.exec(path ?? '')
     const batchRecovery = /^\/demo-api\/batch-deploy\/batches\/([0-9a-f-]{36})\/(reconcile|close)$/.exec(path ?? '')
     const isBatchList = path === '/demo-api/batch-deploy/batches'
-    const isBatch = isPreflight || isPlan || isBatchConfirm || isBatchList || isBatchLocal || isReadyIp || Boolean(batchQuery) || Boolean(batchCancel) || Boolean(batchRecovery)
+    const isBatch = isPreflight || isPlan || isBatchConfirm || isBatchList || isBatchLocal || isReadyIp || Boolean(autoRoute || batchQuery || batchCancel || batchRecovery)
     if (isInspect && !(batchDeploy && batchInspect)) return send(404, { error: '批次盤點服務未啟用' })
     if (isReady && !(batchDeploy && batchReady)) return send(404, { error: '批次網路準備服務未啟用' })
     if (isPrepare && !(batchDeploy && batchPrepare)) return send(404, { error: '批次回收服務未啟用' })
@@ -307,7 +308,10 @@ export function createApi(controller, {
     if (isReadyIp && (!(batchDeploy && batchIp && batchReady && batchReadyWithIp) || typeof controller.batchChain !== 'function')) {
       return send(404, { error: '批次網路準備與部署 IP 整合尚未啟用' })
     }
-    if (path?.startsWith('/demo-api/batch/') && !isInspect && !isReady && !isPrepare && !isErase && !isIp && !isRecycle && !isBatchLocal && !isReadyIp) return send(404, { error: '不存在的批次動作' })
+    if (autoRoute && (!(batchDeploy && batchDispatch && batchInspect && batchErase && batchReady) ||
+        typeof controller.batchAutoDeploy !== 'function' || controller.batchAutoDeployEnabled !== true))
+      return send(404, { error: '全自動批次部署尚未啟用' })
+    if (path?.startsWith('/demo-api/batch/') && !isInspect && !isReady && !isPrepare && !isErase && !isIp && !isRecycle && !isBatchLocal && !isReadyIp && !autoRoute) return send(404, { error: '不存在的批次動作' })
     if ((isBatchPlan || isBatchConfirm || batchRecovery) && !batchDeploy) return send(404, { error: '批次計畫服務未啟用' })
     let target
     if (!isBatch) {
@@ -329,6 +333,10 @@ export function createApi(controller, {
       try { return send(200, controller.batchChain().get(readyIpQuery[1])) }
       catch { return send(404, { error: '找不到指定組合批次' }) }
     }
+    if (req.method === 'GET' && autoRoute && !autoRoute[2] && autoRoute[1].length === 36) {
+      try { return send(200, controller.batchAutoDeploy().get(autoRoute[1])) }
+      catch { return send(404, { error: '找不到指定全自動批次' }) }
+    }
     if (req.method === 'GET' && path === '/demo-api/bootstrap') return send(200, { csrf: activeCsrf, ...(sessionUser ? { username: sessionUser } : {}), state: target.state() })
     if (req.method === 'GET' && path === '/demo-api/state') return send(200, target.state())
     if(req.method==='GET' && /^\/api\/burnin\/[0-9a-f-]{36}\/report$/.test(path??'')){
@@ -343,12 +351,12 @@ export function createApi(controller, {
     if (!isJsonContentType(req.headers['content-type'])) return send(415, { error: '只接受 JSON' })
     const chunks = []; let size = 0, tooLarge = false
     try {
-      const limit = path === '/demo-api/configdrive/save' || isPlan || isReadyIpPlan ? 1024 * 1024 : 12_000
+      const limit = path === '/demo-api/configdrive/save' || isPlan || isReadyIpPlan || autoRoute ? 1024 * 1024 : 12_000
       for await (const chunk of req) { size += chunk.length; if (size > limit) { tooLarge = true; break } chunks.push(chunk) }
       if (tooLarge) return send(413, { error: '輸入超出界限' })
       let value
       try { value = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}') }
-      catch { if (isPlan || isInspect || isReady || isPrepare || isErase || isIp || isRecycle || isBatchLocal || isReadyIp || isBatchConfirm || batchCancel || batchRecovery) return send(400, { error: '輸入必須是有效 JSON' }); throw new Error('輸入必須是有效 JSON') }
+      catch { if (isPlan || isInspect || isReady || isPrepare || isErase || isIp || isRecycle || isBatchLocal || isReadyIp || autoRoute || isBatchConfirm || batchCancel || batchRecovery) return send(400, { error: '輸入必須是有效 JSON' }); throw new Error('輸入必須是有效 JSON') }
       if (!value || Array.isArray(value) || typeof value !== 'object') return send(400, { error: '輸入必須是物件' })
       if (isBatchLocal) {
         const method = isAcceptCheck || isCycleCheck ? 'batchLocalPreflight' : 'batchLocalExecute'
@@ -362,6 +370,15 @@ export function createApi(controller, {
         if (isReadyIpPlan) return send(200, await chain.plan(value, operator))
         if (isReadyIpConfirm) return send(202, await chain.confirm(value, operator, { dispatch: batchDispatch }))
         return send(200, chain.cancel(readyIpCancel[1], value))
+      }
+      if (autoRoute) {
+        const [, operation, cancel] = autoRoute
+        const chain = controller.batchAutoDeploy(), operator = sessionUser ?? 'local'
+        if (cancel && operation.length === 36) return send(200, chain.cancel(operation, value))
+        if (!cancel && operation === 'preflight') return send(200, await chain.preflight(value))
+        if (!cancel && operation === 'plans') return send(200, await chain.plan(value, operator))
+        if (!cancel && operation === 'execute') return send(202, await chain.confirm(value, operator))
+        return send(404, { error: '不存在的操作' })
       }
       if (isPreflight) {
         if (typeof controller.batchPreflight !== 'function') return send(404, { error: '批次預檢服務未啟用' })
@@ -480,7 +497,7 @@ export function createApi(controller, {
       return send(404, { error: '不存在的操作' })
     } catch (error) {
       const publicBatchError = error.status >= 400 && error.status < 500
-      if (isReadyIp) return send(publicBatchError ? error.status : 500, {
+      if (isReadyIp || autoRoute) return send(publicBatchError ? error.status : 500, {
         code: publicBatchError ? error.code : 'BATCH_PLAN_STOPPED',
         error: publicBatchError ? error.message : '組合批次未完成，請核對後重新準備',
       })

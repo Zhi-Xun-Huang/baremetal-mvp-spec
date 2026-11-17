@@ -1,6 +1,6 @@
 # W-21 全自動批次部署設計
 
-狀態：設計稿（2026-11-16），尚未實作。
+狀態：已實作並通過合成驗證（2026-11-17），**尚未部署**；開關 `AIDC_BATCH_AUTO_DEPLOY` 預設關閉。尚無實機驗證。
 
 ## 1. 背景
 批次步驟 2–8、批次設定部署 IP、批次網路準備整合 IP（W-20）都已上線，操作者回報實機沒有問題。目前從盤點到部署要開四個對話框、確認四次。使用者要求做成一次確認、自動跑完。
@@ -79,3 +79,18 @@ W-20 的串接對整個流程只有一個 30 分鐘期限，不適用於會跑�
 1. 整體上限 12 小時是否合適。
 2. 第 3 段重新盤點會讓每台多開關機一次（約 6–9 分鐘）；是否接受，或改為只在盤點確實過期時才插入（本設計採後者）。
 3. 第一次實機驗證建議先用 1–2 台、資料可遺失的機器。
+
+## 8. 實作與驗證結果（2026-11-17）
+
+- **T106 後端（codex）**：新增 `server/batch-auto-deploy.mjs`，流程 `inspect → erase → reinspect → ip → ready → deploy`（第 3、4 段可為 `skipped`），整體狀態 `running／completed／partial／stopped／cancelled`。端點 `/demo-api/batch/auto-deploy/preflight`、`plans`、`execute`、`GET /{chainId}`、`/{chainId}/cancel`。每段批次的建立與流程切換在同一個 SQLite 交易；流程有唯一執行中索引，與 W-20 組合批次雙向互斥。盤點工作完成時記錄工作與盤點摘要的對應，用來確認報告由本段盤點產生。
+- **磁碟比對**：盤點後及擦除派發當下（`beforeBegin`）都核對新盤點通過 `approvalDisks` 全部條件，且 WWN／序號配對集合同時等於確認時凍結的內容與目前核定、顆數等於 `diskCount`。
+- **重新盤點**：擦除後若任一可繼續成員的盤點不完整、過期或剩餘時效不超過 10 分鐘，插入一次重新盤點。10 分鐘是暫估值，沒有實機時間可校準；改 IP 耗時長時，該台可能在網路準備前被原生預檢擋下退出（不會造成錯誤動作）。
+- **期限**：使用者未另行指定，採設計建議值：每段 30 分鐘啟動期限、整體 12 小時。
+- **T107 畫面（agy）**：`BatchAutoDeployDialog.vue`（選擇、預檢、確認三步）、`BatchAutoDeployProgress.vue`（六段進度、每台所在段與退出原因、取消），入口只在 `capabilities.batchAutoDeploy` 為真時顯示。
+- **T108 唯讀審查（claude）**：blocker 0、should-fix 0、nit 2。11 項判斷全數通過，包含「磁碟集合不符的機器不會進入擦除」「同一段不會啟動兩次」。nit 1（成員完成時間缺失時原因誤標）已於 T109 修正為 `AUTO_STAGE_FAILED`；nit 2 即上述 10 分鐘預留，保留。
+- **T109 補測試（codex）**：後端新增 8 項（執行中遇整體上限、unknown、重啟；IP／網路準備／部署段的 unknown），畫面測試 15 項；修正 390px 英文版對話框溢出。
+- **驗證（合成）**：Node 1,318 項（1,316 通過、0 失敗、2 既有 TODO，主 agent 重跑確認）；`vue-tsc` 通過（主 agent 重跑確認）；Playwright 完整 UI 492／492、`vite build` 通過（codex 回報）。本批沒有 Python 變更。
+
+### 已知事項
+- 合成重啟測試中發現：已關閉的 Controller 收到舊 bridge 回覆時，`Controller.run` 的 `finally` 會讀取已關閉的資料庫（`database is not open`）。屬 Controller 關閉順序的既有行為，未在本批處理。
+- 第一次實機驗證建議先用 1–2 台、資料可遺失的機器。

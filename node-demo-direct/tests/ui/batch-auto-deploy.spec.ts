@@ -1,0 +1,357 @@
+import { test, expect, type Page, type Route } from '@playwright/test'
+import type { BatchAutoDeployPlan, BatchAutoDeployRequest, BatchAutoDeployStatus, DemoState, OsImage } from '../../contracts/demo-api'
+
+test.use({ serviceWorkers: 'block' })
+
+const origin = 'http://127.0.0.1:5374'
+const routeBase = 'batch/auto-deploy/'
+const chainId = '00000000-0000-4000-8000-000000000010'
+const planId = '00000000-0000-4000-8000-000000000011'
+const key = 'aidc_active_auto_deploy_chain'
+const image: OsImage = {
+  id:'00000000-0000-4000-8000-000000000012', name:'Synthetic Rocky', distro:'Rocky', variant:'OS', architecture:'x86_64',
+  sha512:'a'.repeat(128), virtualSizeBytes:4*1024**3, minDiskGiB:10,
+  approvalSource:'Synthetic allowlist', architectureSource:'Synthetic catalog', raidImageReady:true,
+}
+const template = '#cloud-config\n'
+const nodeId = (i:number) => '00000000-0000-4000-8000-00000000000' + i
+const ipFor = (i:number) => '10.89.7.' + (11+i)
+const stamp = () => new Date().toISOString()
+const noHan = /\p{Script=Han}/u
+
+function state({ enabled=true, ip=true }={}): DemoState {
+  const assets = [0,1].map(i => {
+    const machine: DemoState['machine'] = {
+      id:nodeId(i), name:'Synthetic node '+i, vendor:'Synthetic', model:'Fixture', serial:'SYN-'+i,
+      managementIp:'192.0.2.'+(20+i), deploymentIp:ipFor(i), mac:'02:00:00:00:00:0'+i, bmcUrl:'',
+      cpu:'Synthetic CPU', cpuThreads:8, memoryGiB:32, gpus:[],
+      disks:[0,1].map(j=>({model:'Synthetic NVMe '+j,serial:i+'-DISK-'+j,wwn:'synthetic-'+i+'-'+j,sizeBytes:1e12,role:''})),
+      provisionState:'manageable', powerState:'power off', lastError:null, raidInterface:'agent',
+      disablePowerOff:false, enrolled:true, metadata:{customer:'',site:'',rack:'',owner:'',notes:''},
+    }
+    return { machine, readOnly:false, note:'' }
+  })
+  return {
+    fleetEnabled:true, machine:assets[0]!.machine, assets,
+    connection:{connected:true,checkedAt:stamp(),error:null,historical:false},
+    capabilities:{hardwareEnabled:true,storageMode:'direct',raidEnabled:true,raidReason:'',
+      batchDeploy:true,batchDispatch:true,batchAutoDeploy:enabled,batchIp:ip},
+    stages:[],jobs:[],evidence:[],quarantine:false,updatedAt:stamp(),
+    catalog:{images:[image],checkedAt:stamp(),error:null,notice:''},
+  }
+}
+
+type Call = { path:string; method:string; body:unknown }
+type Handler = (route:Route, call:Call) => Promise<void>
+const json = (value:unknown):Handler => route=>route.fulfill({json:value})
+
+function rows(input:BatchAutoDeployRequest, reject?:string) {
+  return input.members.map(m=>({nodeUuid:m.nodeUuid,eligible:m.nodeUuid!==reject,mode:'first',restoreAvailable:false,
+    reasons:m.nodeUuid===reject?[{code:'AUTO_DISKS_NOT_APPROVED',message:'請先核定這台機器的磁碟'}]:[],
+    warnings:[],provisionState:'manageable',powerState:'power off',diskCount:2,
+    originalIp:ipFor(m.nodeUuid===nodeId(0)?0:1),expectedIp:m.ip ?? ipFor(m.nodeUuid===nodeId(0)?0:1),
+    releaseNetwork:Boolean(m.ip)}))
+}
+
+function plan(input:BatchAutoDeployRequest):BatchAutoDeployPlan {
+  return {
+    id:planId,action:'batch_auto_deploy',digest:'b'.repeat(64),createdBy:'synthetic',
+    createdAt:stamp(),expiresAt:new Date(Date.now()+120_000).toISOString(),confirmation:'AUTO-DEPLOY '+input.members.length,
+    ipaHash:'ipa',concurrency:input.concurrency ?? 1,imageId:input.imageId,templateHash:'template',
+    releaseNetworkRequired:input.members.some(m=>Boolean(m.ip)),
+    members:input.members.map((m,i)=>{
+      const index=m.nodeUuid===nodeId(0)?0:1
+      const machine=state().assets[index]!.machine
+      return {...m,nodeName:machine.name,cycleNumber:1,identityHash:'identity',registrationRevision:null,
+        originalIp:ipFor(index),expectedIp:m.ip ?? ipFor(index),releaseNetwork:Boolean(m.ip),ipNetworkHash:m.ip?'network':null,
+        hostname:m.hostname ?? 'rack-'+String((input.namingRule?.startIndex ?? 1)+i).padStart(2,'0'),mac:machine.mac,
+        disks:machine.disks.map(d=>({wwn:d.wwn,serial:d.serial,model:d.model,transport:'nvme',size_bytes:d.sizeBytes})),
+        image,imageHash:'image',configDriveSha256:'drive'}
+    }),
+  }
+}
+
+const stepIds = ['inspect','erase','reinspect','ip','ready','deploy'] as const
+function progress(phase:BatchAutoDeployStatus['phase']='running'):BatchAutoDeployStatus {
+  const terminal = phase==='completed' || phase==='partial'
+  const stopped = phase==='stopped'
+  const statuses = ['completed','completed','skipped','skipped',stopped?'needs_reconciliation':terminal?'completed':'dispatching',
+    terminal?'completed':undefined] as const
+  return {chainId,planId,phase,reason:stopped?'AUTO_RECONCILIATION_REQUIRED':null,
+    message:stopped?'本段有結果待核對，已停止後續步驟':null,
+    deadline:stamp(),stageDeadline:stamp(),
+    steps:stepIds.flatMap((stage,i)=>statuses[i]?[{stage,status:statuses[i]!,batchId:null,batch:null}]:[]),
+    members:[{nodeUuid:nodeId(0),hostname:'rack-01',expectedIp:ipFor(0),stage:terminal?'deploy':'ready',
+      status:terminal?'succeeded':stopped?'unknown':'running',exclusion:null},
+    {nodeUuid:nodeId(1),hostname:'rack-02',expectedIp:ipFor(1),stage:'erase',status:'excluded',
+      exclusion:{nodeUuid:nodeId(1),stage:'erase',code:'AUTO_DISKS_MISMATCH',message:'本次盤點與核定的磁碟 WWN、序號或顆數不符'}}]}
+}
+
+async function open(page:Page, options:{enabled?:boolean;ip?:boolean;phase?:BatchAutoDeployStatus['phase'];missing?:boolean}={},
+                    handlers:Record<string,Handler>={}) {
+  const initial=state(options), calls:Call[]=[]
+  let phase=options.phase ?? 'running'
+  let missing=options.missing ?? false
+  if (options.phase || options.missing) await page.addInitScript(({key,id})=>{
+    if (!sessionStorage.getItem('synthetic-chain-seeded')) {
+      sessionStorage.setItem(key,id)
+      sessionStorage.setItem('synthetic-chain-seeded','true')
+    }
+  },{key,id:chainId})
+  await page.context().routeWebSocket('**/*',socket=>socket.close())
+  await page.context().route('**/*',async route=>{
+    const request=route.request(), url=new URL(request.url())
+    if(url.origin!==origin || url.pathname.startsWith('/api/'))return route.abort()
+    if(!url.pathname.startsWith('/demo-api/'))return route.continue()
+    const path=url.pathname.slice('/demo-api/'.length)
+    const call={path,method:request.method(),body:request.postDataJSON()}
+    calls.push(call)
+    if(handlers[path])return handlers[path]!(route,call)
+    if(path==='bootstrap')return route.fulfill({json:{csrf:'SYN-CSRF',state:initial}})
+    if(path==='state'||path==='images')return route.fulfill({json:initial})
+    if(path==='batch-deploy/batches')return route.fulfill({json:{batches:[],defaultTemplate:template}})
+    if(path===routeBase+'preflight')return route.fulfill({json:{eligible:true,nodes:rows(call.body as BatchAutoDeployRequest)}})
+    if(path===routeBase+'plans')return route.fulfill({json:{eligible:true,nodes:rows(call.body as BatchAutoDeployRequest),
+      plan:plan(call.body as BatchAutoDeployRequest)}})
+    if(path===routeBase+'execute')return route.fulfill({status:202,json:{chainId}})
+    if(path===routeBase+chainId)return missing
+      ? route.fulfill({status:404,json:{error:'找不到指定全自動批次'}}) : route.fulfill({json:progress(phase)})
+    if(path===routeBase+chainId+'/cancel'){
+      phase='cancelled'
+      return route.fulfill({json:progress(phase)})
+    }
+    return route.fulfill({status:404,json:{error:'Unexpected synthetic route'}})
+  })
+  await page.goto('/')
+  await page.getByTestId('tab-batch').click()
+  return {at:(suffix:string)=>calls.filter(c=>c.path===routeBase+suffix), gone:()=>{missing=true}}
+}
+
+const by = (p:Page,suffix:string) => p.getByTestId('batch-auto-deploy-'+suffix)
+const field = (p:Page,suffix:string) => by(p,suffix).and(p.locator('input,textarea'))
+async function choose(page:Page,suffix:string,option:string|RegExp) {
+  await by(page,suffix).click()
+  await page.getByRole('option',{name:option,exact:typeof option==='string'}).click()
+}
+async function configure(page:Page,{english=false,raid=false}={}) {
+  await by(page,'open').click()
+  await choose(page,'image-select',/Synthetic Rocky/)
+  await by(page,'select-all').click()
+  for(const i of [0,1]){
+    const useRaid=raid && i===1
+    await choose(page,'mode-'+nodeId(i),useRaid ? '建立 OS RAID1' : english ? /direct/i : '單碟部署（direct）')
+    await choose(page,'target-'+nodeId(i),useRaid ? /1-DISK-0.*1-DISK-1/ : new RegExp(i+'-DISK-0'))
+  }
+  await field(page,'naming-prefix').fill('rack-')
+}
+async function freeze(page:Page) {
+  await by(page,'preflight-btn').click()
+  await expect(by(page,'preflight')).toBeVisible()
+  await by(page,'plan-create').click()
+  await expect(by(page,'review')).toBeVisible()
+}
+async function consent(page:Page) {
+  await by(page,'confirm-window').click()
+  await by(page,'confirm-overwrite').click()
+}
+const expectedRequest:BatchAutoDeployRequest = {imageId:image.id,template,concurrency:2,namingRule:{prefix:'rack-',startIndex:1,padWidth:2},
+  members:[0,1].map(i=>({nodeUuid:nodeId(i),storageMode:'direct',storageTarget:{kind:'disk',memberWwns:['synthetic-'+i+'-0']}}))}
+const expectedConfirm={planId,digest:'b'.repeat(64),confirmation:'AUTO-DEPLOY 2',exclusiveWindow:true,overwriteDisks:true,
+  idempotencyKey:expect.stringMatching(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i)}
+
+test('feature off hides the entry and never requests auto deploy',async ({page})=>{
+  const api=await open(page,{enabled:false})
+  await expect(by(page,'open')).toHaveCount(0)
+  for(const endpoint of ['preflight','plans','execute'])expect(api.at(endpoint)).toHaveLength(0)
+})
+
+test('three-step direct and RAID1 plan freezes visible details and submits exact consent',async ({page})=>{
+  const api=await open(page)
+  await configure(page,{raid:true})
+  await freeze(page)
+  const input=structuredClone(expectedRequest)
+  input.members[1]={nodeUuid:nodeId(1),storageMode:'raid1',storageTarget:{kind:'raid',memberWwns:['synthetic-1-0','synthetic-1-1']}}
+  for(const path of ['preflight','plans'])expect(api.at(path)).toEqual([{method:'POST',path:routeBase+path,body:input}])
+  for(const i of [0,1]){
+    const member=by(page,'plan-member-'+nodeId(i))
+    for(const expected of ['Synthetic NVMe 0',i+'-DISK-0',i+'-DISK-1',i===0?'單碟部署':'OS RAID1','Synthetic Rocky','rack-0'+(i+1),ipFor(i)])
+      await expect(member).toContainText(expected)
+  }
+  const submit=by(page,'confirm-submit')
+  await expect(by(page,'confirm-release')).toHaveCount(0)
+  await expect(submit).toBeDisabled()
+  await by(page,'confirm-overwrite').click()
+  await expect(submit).toBeDisabled()
+  await by(page,'confirm-overwrite').click()
+  await by(page,'confirm-window').click()
+  await expect(submit).toBeDisabled()
+  await by(page,'confirm-overwrite').click()
+  await submit.click()
+  await expect(by(page,'chain')).toBeVisible()
+  expect(api.at('execute')).toEqual([{method:'POST',path:routeBase+'execute',body:expectedConfirm}])
+})
+
+test('preflight blocks ineligible row until unchecked and explicitly rechecked',async ({page})=>{
+  const api=await open(page,{},{
+    [routeBase+'preflight']:(route,call)=>{
+      const nodes=rows(call.body as BatchAutoDeployRequest,nodeId(1))
+      return route.fulfill({json:{eligible:nodes.every(n=>n.eligible),nodes}})
+    },
+  })
+  await configure(page)
+  await by(page,'preflight-btn').click()
+  await expect(by(page,'preflight-reasons-'+nodeId(1))).toContainText('AUTO_DISKS_NOT_APPROVED')
+  const create=by(page,'plan-create')
+  await expect(create).toBeDisabled()
+  await by(page,'preflight-node-'+nodeId(1)).locator('label.el-checkbox').click()
+  await expect(create).toBeDisabled()
+  await by(page,'recheck').click()
+  await expect(create).toBeEnabled()
+  expect(api.at('preflight').at(-1)?.body).toEqual({...expectedRequest,members:[expectedRequest.members[0]]})
+  await create.click()
+  await expect(by(page,'plan-member-'+nodeId(0))).toBeVisible()
+  await expect(by(page,'plan-member-'+nodeId(1))).toHaveCount(0)
+})
+
+test('optional IP auto-increments, keeps a manual override, and requires release consent',async ({page})=>{
+  const api=await open(page)
+  await configure(page)
+  await by(page,'with-ip').click()
+  await field(page,'ip-start').fill('10.89.7.50')
+  const first=field(page,'ip-value-'+nodeId(0)), second=field(page,'ip-value-'+nodeId(1))
+  await expect(first).toHaveValue('10.89.7.50')
+  await expect(second).toHaveValue('10.89.7.51')
+  await second.fill('10.89.7.77')
+  await field(page,'ip-start').fill('10.89.7.60')
+  await expect(second).toHaveValue('10.89.7.77')
+  await expect(first).toHaveValue('10.89.7.60')
+  await first.fill(ipFor(0))
+  await expect(by(page,'node-'+nodeId(0))).toContainText('沿用原 IP')
+  await freeze(page)
+  const request=structuredClone(expectedRequest)
+  request.members[1]!.ip='10.89.7.77'
+  for(const path of ['preflight','plans'])expect(api.at(path)[0]?.body).toEqual(request)
+  await consent(page)
+  await expect(by(page,'confirm-submit')).toBeDisabled()
+  await by(page,'confirm-release').click()
+  await by(page,'confirm-submit').click()
+  await expect(by(page,'chain')).toBeVisible()
+  expect(api.at('execute')[0]?.body).toEqual({...expectedConfirm,releaseNetwork:true})
+})
+
+test('batchIp off hides all IP controls and omits the field',async ({page})=>{
+  const api=await open(page,{ip:false})
+  await configure(page)
+  await expect(by(page,'with-ip')).toHaveCount(0)
+  await expect(by(page,'ip-start')).toHaveCount(0)
+  await expect(by(page,'ip-value-'+nodeId(0))).toHaveCount(0)
+  await freeze(page)
+  expect(api.at('plans')[0]?.body).toEqual(expectedRequest)
+})
+
+test('plan locks submit after 120 seconds without any execute request',async ({page})=>{
+  await page.clock.install()
+  const api=await open(page)
+  await configure(page)
+  await freeze(page)
+  await expect(by(page,'countdown')).toContainText(/1[12]\d/)
+  await consent(page)
+  await expect(by(page,'confirm-submit')).toBeEnabled()
+  await page.clock.fastForward(120_100)
+  await expect(by(page,'expired-alert')).toBeVisible()
+  await expect(by(page,'confirm-submit')).toBeDisabled()
+  expect(api.at('execute')).toHaveLength(0)
+})
+
+for(const [phase,label] of Object.entries({running:'執行中',completed:'已全數完成',partial:'部分完成',stopped:'已停止',cancelled:'已取消'}) as Array<[BatchAutoDeployStatus['phase'],string]>){
+  test('progress displays '+phase,async ({page})=>{
+    await open(page,{phase})
+    await expect(by(page,'phase')).toHaveText(label)
+    await expect(by(page,'steps').locator('[data-testid^="batch-auto-deploy-step-"]')).toHaveCount(6)
+    const statuses=['已完成','已完成','已略過','已略過',phase==='stopped'?'待核對或收尾':phase==='completed'||phase==='partial'?'已完成':'派發中',
+      phase==='completed'||phase==='partial'?'已完成':'尚未開始']
+    for(const [i,stage] of stepIds.entries())await expect(by(page,'step-'+stage)).toContainText(statuses[i]!)
+    await expect(by(page,'member-'+nodeId(0))).toContainText(phase==='completed'||phase==='partial'?'部署':'網路準備')
+    await expect(by(page,'member-exclusion-'+nodeId(1))).toContainText('[擦除]')
+    await expect(by(page,'member-exclusion-'+nodeId(1))).toContainText('AUTO_DISKS_MISMATCH')
+    if(phase==='stopped')await expect(by(page,'stopped-alert')).toContainText('已停止後續步驟')
+    if(phase==='completed'||phase==='partial')await expect(by(page,'acceptance-notice')).toBeVisible()
+    if(phase!=='running')await expect(by(page,'cancel')).toHaveCount(0)
+  })
+}
+
+test('cancellation requires a second confirmation',async ({page})=>{
+  const api=await open(page,{phase:'running'})
+  const prompt=page.getByRole('dialog',{name:'取消全自動批次部署'})
+  await by(page,'cancel').click()
+  await expect(prompt).toBeVisible()
+  await prompt.getByRole('button',{name:'返回'}).click()
+  await expect(prompt).toBeHidden()
+  expect(api.at(chainId+'/cancel')).toEqual([])
+  await by(page,'cancel').click()
+  await prompt.getByRole('button',{name:'確定取消'}).click()
+  await expect(by(page,'phase')).toHaveText('已取消')
+  expect(api.at(chainId+'/cancel')).toEqual([{path:routeBase+chainId+'/cancel',method:'POST',body:{}}])
+})
+
+test('submitted chain survives reload and a 404 clears the saved chain',async ({page})=>{
+  const api=await open(page)
+  await configure(page)
+  await freeze(page)
+  await consent(page)
+  await by(page,'confirm-submit').click()
+  await expect(by(page,'chain')).toBeVisible()
+  expect(await page.evaluate(key=>sessionStorage.getItem(key),key)).toBe(chainId)
+  await page.reload()
+  await expect(by(page,'chain')).toBeVisible()
+  expect(api.at('execute')).toHaveLength(1)
+  api.gone()
+  await page.reload()
+  await expect.poll(()=>page.evaluate(key=>sessionStorage.getItem(key),key)).toBeNull()
+  await expect(by(page,'chain')).toHaveCount(0)
+})
+
+test('execution error displays the business reason',async ({page})=>{
+  const api=await open(page,{},{
+    [routeBase+'execute']:route=>route.fulfill({status:409,json:{code:'BATCH_PLAN_DRIFT',error:'全自動部署基準已變更，請重新準備'}}),
+  })
+  await configure(page)
+  await freeze(page)
+  await consent(page)
+  await by(page,'confirm-submit').click()
+  await expect(by(page,'dialog-error')).toContainText('全自動部署基準已變更，請重新準備')
+  await expect(by(page,'review')).toBeVisible()
+  expect(api.at('execute')).toHaveLength(1)
+})
+
+async function fits390(page:Page,suffix:string) {
+  await expect(by(page,suffix)).toBeVisible()
+  await expect.poll(()=>by(page,suffix).evaluate(el=>{
+    const box=el.getBoundingClientRect()
+    return Math.max(document.documentElement.scrollWidth-innerWidth,el.scrollWidth-el.clientWidth,
+      box.right-innerWidth,-box.left)
+  })).toBeLessThanOrEqual(1)
+}
+
+test('English dark 390px shows all three steps and progress without untranslated Chinese or overflow',async ({page})=>{
+  await page.setViewportSize({width:390,height:844})
+  await open(page)
+  await page.getByTestId('language-toggle').click()
+  await page.getByTestId('theme-toggle').click()
+  await expect(page.locator('html')).toHaveAttribute('data-theme','dark')
+  await configure(page,{english:true})
+  await by(page,'with-ip').click()
+  await field(page,'ip-start').fill('10.89.7.60')
+  for(const step of ['step-select','preflight','review']){
+    await expect(by(page,step)).toBeVisible()
+    await expect(by(page,'dialog')).not.toContainText(noHan)
+    await fits390(page,'dialog')
+    if(step==='step-select')await by(page,'preflight-btn').click()
+    if(step==='preflight')await by(page,'plan-create').click()
+  }
+  await consent(page)
+  await by(page,'confirm-release').click()
+  await by(page,'confirm-submit').click()
+  await expect(by(page,'chain')).not.toContainText(noHan)
+  await fits390(page,'chain')
+})

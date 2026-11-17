@@ -36,6 +36,15 @@ export class BatchStore {
         ip_batch_id TEXT UNIQUE REFERENCES batch_runs(id),
         ready_batch_id TEXT UNIQUE REFERENCES batch_runs(id),
         reason TEXT, excluded TEXT NOT NULL DEFAULT '[]'
+      );
+      CREATE TABLE IF NOT EXISTS batch_auto_chains (
+        id TEXT PRIMARY KEY, plan TEXT NOT NULL, request TEXT NOT NULL, state TEXT NOT NULL,
+        idem TEXT UNIQUE, request_digest TEXT, phase TEXT, reason TEXT,
+        current_batch_id TEXT UNIQUE REFERENCES batch_runs(id)
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS batch_auto_one_running ON batch_auto_chains((1)) WHERE phase='running';
+      CREATE TABLE IF NOT EXISTS batch_auto_reservations (
+        node_uuid TEXT PRIMARY KEY, chain_id TEXT NOT NULL REFERENCES batch_auto_chains(id)
       );`)
     this.transaction(() => {
       const columns = this.db.prepare('PRAGMA table_info(batch_runs)').all().map(column => column.name)
@@ -83,7 +92,7 @@ export class BatchStore {
       throw error
     }
     const conflict = this.db.prepare('SELECT 1 FROM batch_members WHERE node_uuid=? AND reserved=1')
-    if (stored.plan.members.some(member => conflict.get(member.nodeUuid))) {
+    if (stored.plan.members.some(member => conflict.get(member.nodeUuid) || fleet.batchAutoReserved?.(member.nodeUuid))) {
       throw batchError(409, 'BATCH_NODE_RESERVED', '節點已由另一個未結束批次保留')
     }
     const batchId = randomUUID(), confirmedAt = new Date(options.now ?? Date.now()).toISOString()
@@ -99,6 +108,12 @@ export class BatchStore {
   stopIpChain(batchId, reason, phase = 'stopped') {
     this.db.prepare("UPDATE batch_chains SET phase=?,reason=? WHERE ip_batch_id=? AND phase IN ('ip_running','ip_done')")
       .run(phase, reason, batchId)
+  }
+
+  stopAutoChain(batchId) {
+    const result = this.db.prepare(`UPDATE batch_auto_chains SET phase='stopped',reason='AUTO_RECONCILIATION_REQUIRED'
+      WHERE current_batch_id=? AND phase='running' RETURNING id`).get(batchId)
+    if (result) this.db.prepare('DELETE FROM batch_auto_reservations WHERE chain_id=?').run(result.id)
   }
 
   get(id) {
@@ -217,6 +232,7 @@ export class BatchStore {
       const result = this.db.prepare("UPDATE batch_members SET status=?,result_code=?,reserved=?,finished_at=? WHERE id=? AND batch_id=? AND status IN ('admitting','running')")
         .run(status, code, unsafe ? 1 : 0, new Date().toISOString(), memberId, id)
       if (result.changes && status === 'unknown') this.stopIpChain(id, 'IP_REQUIRES_RECONCILIATION')
+      if (result.changes && (status === 'unknown' || unsafe)) this.stopAutoChain(id)
       if (unsafe) this.db.prepare("UPDATE batch_runs SET status='draining',stop_reason=COALESCE(stop_reason,?) WHERE id=? AND status IN ('dispatching','draining')").run(code, id)
     })
   }
@@ -255,6 +271,7 @@ export class BatchStore {
       if ((batch.stopReason && batch.stopReason !== 'BATCH_RESTART_PAUSED') || batch.counts.unknown) {
         this.db.prepare("UPDATE batch_runs SET status='needs_reconciliation' WHERE id=?").run(id)
         this.stopIpChain(id, 'IP_REQUIRES_RECONCILIATION')
+        this.stopAutoChain(id)
       } else if (!batch.counts.pending) {
         this.finalize(id)
       }
@@ -269,6 +286,7 @@ export class BatchStore {
       const interrupted = this.db.prepare("SELECT id FROM batch_runs WHERE status IN ('dispatching','draining')").all()
       for (const { id } of interrupted) {
         this.db.prepare("UPDATE batch_runs SET status='paused_restart',stop_reason=COALESCE(stop_reason,'BATCH_RESTART_PAUSED') WHERE id=?").run(id)
+        this.stopAutoChain(id)
         this.db.prepare("UPDATE batch_members SET status='unknown',result_code='BATCH_ADMISSION_INTERRUPTED' WHERE batch_id=? AND status='admitting'").run(id)
         const running = this.db.prepare("SELECT id,node_uuid,job_id FROM batch_members WHERE batch_id=? AND status='running'").all(id)
         for (const member of running) {

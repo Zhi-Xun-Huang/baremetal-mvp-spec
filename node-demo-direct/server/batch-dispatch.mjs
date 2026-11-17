@@ -104,6 +104,7 @@ export class BatchDispatcher {
       if (this.stopped) return
       if (controller.connected !== true) throw batchError(503, 'BATCH_LIVE_READ_FAILED', '無法取得節點最新狀態')
       this.checkAdmissionWindow(id)
+      this.fleet.autoDeployChain?.guard(id, controller)
       this.verifyMember(plan,frozen)
       const context={plan,frozen,controller,fleet:this.fleet,id,isStopped:()=>this.stopped}
       const child=await adapter.prepare(context)
@@ -122,6 +123,7 @@ export class BatchDispatcher {
         if (this.stopped) throw batchError(409, 'BATCH_STOPPED_BEFORE_EXECUTE', '批次已停止，這台未送出')
         this.db.assertBeforeBegin(id, member.id)
         this.checkAdmissionWindow(id)
+        this.fleet.autoDeployChain?.guard(id, controller)
         adapter.beforeBegin?.({ ...context, child: storedChild, liveState })
       }
       const value = { planId: child.id, confirmation: child.confirmation,

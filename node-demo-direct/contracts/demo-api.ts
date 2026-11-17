@@ -198,6 +198,37 @@ export interface BatchReadyIpStatus {
     readyStatus: BatchMemberStatus|null; exclusion: BatchPreflightIssue|null }>;
 }
 export interface BatchConfirmResponse { batchId: string }
+export interface BatchAutoDeployRequest extends Omit<BatchPlanRequest, 'members'> {
+  members: Array<BatchPlanRequest['members'][number] & { storageMode: StorageMode; ip?: string }>;
+}
+export interface BatchAutoDeployPreflightNode extends BatchInspectPreflightNode {
+  provisionState?: string|null; powerState?: string|null; diskCount?: number;
+  originalIp?: string; expectedIp?: string; releaseNetwork?: boolean;
+}
+export interface BatchAutoDeployPreflightResponse { eligible: boolean; nodes: BatchAutoDeployPreflightNode[] }
+export interface BatchAutoDeployMember {
+  nodeUuid: string; nodeName: string; hostname: string; mac: string; cycleNumber: number;
+  identityHash: string; registrationRevision: string|null; originalIp: string; expectedIp: string;
+  storageMode: StorageMode; storageTarget: StorageTarget; releaseNetwork: boolean; ipNetworkHash: string|null;
+  disks: Array<{ wwn: string; serial: string; model: string; transport: string; size_bytes: number }>;
+  image: OsImage; imageHash: string; configDriveSha256: string;
+}
+export interface BatchAutoDeployPlan {
+  id: string; action: 'batch_auto_deploy'; digest: string; createdBy: string; createdAt: string; expiresAt: string;
+  confirmation: string; ipaHash: string; concurrency: number; imageId: string; templateHash: string;
+  releaseNetworkRequired: boolean; members: BatchAutoDeployMember[];
+}
+export interface BatchAutoDeployPlanResponse extends BatchAutoDeployPreflightResponse { plan: BatchAutoDeployPlan|null }
+export interface BatchAutoDeployConfirmRequest extends BatchReadyIpConfirmRequest { overwriteDisks: true }
+export interface BatchAutoDeployConfirmResponse { chainId: string }
+export type BatchAutoDeployStage = 'inspect'|'erase'|'reinspect'|'ip'|'ready'|'deploy';
+export interface BatchAutoDeployStatus {
+  chainId: string; planId: string; phase: 'running'|'stopped'|'cancelled'|'partial'|'completed';
+  deadline: string; stageDeadline: string; reason: string|null; message: string|null;
+  steps: Array<{ stage: BatchAutoDeployStage; status: 'started'|'skipped'|BatchRunStatus; batchId: string|null; batch: BatchDeployBatch|null }>;
+  members: Array<{ nodeUuid: string; hostname: string; expectedIp: string; stage: BatchAutoDeployStage|null;
+    status: BatchMemberStatus|'excluded'; exclusion: (BatchPreflightIssue & { nodeUuid: string; stage: BatchAutoDeployStage })|null }>;
+}
 export type BatchMemberStatus = 'pending'|'admitting'|'running'|'blocked'|'succeeded'|'failed'|'unknown'|'cancelled'
 export type BatchRunStatus = 'confirmed'|'dispatching'|'draining'|'paused_restart'|'needs_reconciliation'|'completed'|'partial'|'cancelled'|'closed_unresolved'
 export interface BatchListResponse { batches: BatchDeployBatch[]; defaultTemplate: string }
@@ -289,7 +320,7 @@ export interface DemoState {
     raidSummary?: string
   };
   connection: { connected: boolean; checkedAt: string | null; error: string | null; historical: boolean };
-  capabilities: { hardwareEnabled: boolean; storageMode: StorageMode; raidEnabled: boolean; raidReason: string;inventoryOnly?:boolean;batchDeploy?:boolean;batchDispatch?:boolean;batchInspect?:boolean;batchReady?:boolean;batchPrepare?:boolean;batchErase?:boolean;batchIp?:boolean;batchRecycle?:boolean;batchAccept?:boolean;batchCycle?:boolean;batchReadyWithIp?:boolean;burninFromActive?:boolean;burninFromManageable?:boolean };
+  capabilities: { hardwareEnabled: boolean; storageMode: StorageMode; raidEnabled: boolean; raidReason: string;inventoryOnly?:boolean;batchDeploy?:boolean;batchDispatch?:boolean;batchInspect?:boolean;batchReady?:boolean;batchPrepare?:boolean;batchErase?:boolean;batchIp?:boolean;batchRecycle?:boolean;batchAccept?:boolean;batchCycle?:boolean;batchReadyWithIp?:boolean;batchAutoDeploy?:boolean;burninFromActive?:boolean;burninFromManageable?:boolean };
   storage?: { mode: StorageMode; configured: boolean; configuredAt: string | null; syncVerified: false; summary: string;target?:StorageTarget|null;deployTarget?:StorageTarget|null };
   stages: Stage[]; jobs: Job[]; evidence: Evidence[];
   assets: Array<{ machine: DemoState['machine']; readOnly: boolean; note: string }>;

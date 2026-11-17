@@ -1,5 +1,6 @@
 import { randomUUID, createHash } from 'node:crypto'
 import { actions, stagesFor, preparePlan, verifyConfirmation, snapshotHash, storageTarget, inventoryFresh, burninEligibility, BURNIN_DEADLINES, retryIdle, registrationRetryIdle, approvalDisks } from './domain.mjs'
+import { batchDigest } from './batch-core.mjs'
 import { CUSTOMER_HOLD_REASON, CUSTOMER_HOLD_INCONSISTENT, customerHoldActions, customerHoldFenced, isCustomerHoldAction } from './domain.mjs'
 import { historicalMachine, historicalAssets, pilot } from './pilot-config.mjs'
 import {validateConfigDrive,saveConfigDriveVersion,readConfigDriveVersion,defaultConfigDrive,deleteConfigDriveVersion} from './configdrive.mjs'
@@ -517,7 +518,10 @@ export class Controller {
         || r.snapshot?.node.power_state!=='power off' || (plan.restoreAvailable && !r.vif))) throw new Error('重新盤點結果不完整；不放行後續操作')
       if (plan.resumeNetworkOnly && (r.networkOnly!==true || r.storageMode!=='direct' || r.recycleSourceJobId!==plan.recycleSourceJobId
           || !r.inventory || !r.vif)) throw new Error('網路續作結果不完整；原工作保留，不自動重跑')
-      if (r.inventory) this.store.set('inventory', r.inventory)
+      if (r.inventory) {
+        this.store.set('inventory', r.inventory)
+        if (plan.action === 'inspect') this.store.set('inspectInventory:' + id, batchDigest(r.inventory))
+      }
       if (r.eraseReport) this.store.set('eraseReport', r.eraseReport)
       if (plan.action === 'erase') {
         if (r.storageMode !== plan.storageMode || (plan.storageMode === 'raid1' && !r.raidCreated)) throw new Error('儲存配置結果不完整，不可放行部署')

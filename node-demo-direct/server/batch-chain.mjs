@@ -193,6 +193,8 @@ export class BatchChain {
       if (raced) return raced
       const now = this.now(), row = this.read(value.planId)
       requireConfirmation(row, value, operator, now)
+      if (this.db.prepare("SELECT 1 FROM batch_auto_chains WHERE phase='running'").get())
+        throw conflict('BATCH_IN_PROGRESS', '已有全自動批次部署進行中')
       if (!captured.eligible || batchDigest(captured.ip?.plan.members ?? []) !== batchDigest(row.plan.ipMembers)
           || batchDigest(captured.ip?.privatePlan.request ?? null) !== batchDigest(row.ipPlan?.request ?? null)
           || batchDigest(row.ipPlan?.members ?? []) !== batchDigest(row.plan.ipMembers)
