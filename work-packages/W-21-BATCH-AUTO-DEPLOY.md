@@ -191,3 +191,22 @@ W-20 的串接對整個流程只有一個 30 分鐘期限，不適用於會跑�
 ### 驗證與部署
 - Node 1,356 項（1,354 通過、0 失敗、2 既有 TODO）、Python 357、`vue-tsc`、Playwright 完整 UI 498／498：主 agent 於合併後版本執行。
 - 使用者指示「可以部屬了」。部署前確認主機 3 個 server 檔（去除 CR）等於前一版、兩台手動部署已完成、無執行中工作或全自動流程。更新 `server/batch-auto-deploy.mjs`、`batch-deploy.mjs`、`controller.mjs` 與 `dist`。備份 `/root/w21e-backup-202611170925.tgz`。部署後服務 active、檔案核對通過、無錯誤日誌。
+
+## 14. 版面簡化與共用 ConfigDrive 範本清單（2026-11-17，已提交、**未部署**）
+
+### 版面簡化（使用者核可第 1、2、4 項；T120 agy、T123 唯讀審查 blocker 0、should-fix 0）
+- 移除獨立「批次設定部署 IP」按鈕與對話框。
+- (5) 批次網路準備回到單純版本；W-20「同時設定部署 IP」與其進度卡自畫面移除。後端 `batch/ip`、`batch/ready-ip` 保留（全自動部署內部使用批次 IP）；升版時若有進行中的 W-20 組合，其子批次仍以一般批次顯示並可核對。
+- 全自動模式只顯示全自動卡片；各段可在卡片內展開原生批次看板。不屬於流程的未結束批次兩種模式都可見。
+- 第 3、5、6、7 項（開關合併、死碼與舊詞條、pilot 與已登錄節點兩套路徑）留待後續。
+
+### 共用 ConfigDrive 範本清單（使用者選「已存範本清單」；T121 codex、T122 唯讀審查 blocker 0、should-fix 0）
+- 原設計：批次範本不保存，每次從系統預設開始，需重填帳號與金鑰。套用結果本來就以 `batch:` 版本存在伺服器，故改為伺服器端保存不增加暴露面。
+- fleet 表 `batch_configdrive_templates`（上限 50 份、每份 256 KiB），API `/demo-api/batch-deploy/templates`（清單、取得、新增、改名、以 expectedSha256 更新、刪除），沿用認證、Host／Origin、CSRF；新增與更新跑部署相同的範本驗證。
+- 兩個部署對話框共用範本選單，預設帶入上次使用；上次使用只在 execute 被受理且送出內容與某份範本完全相同時更新。範本不進瀏覽器儲存、URL、日誌。資料庫與其備份會保存範本明文（SSH 公鑰、密碼雜湊），刪除後舊備份仍可能保留。
+
+### 整合時發現
+- T120 完整 UI 測試有 2 項失敗（`batch-deploy.spec.ts` 05 start／pad）。agy 與審查都判為既有相容性問題；主 agent 以改動前後的 `BatchDeployDialog.vue` 對照驗證，確認是 T121 把選擇頁由 `v-if` 改為 `v-show` 所致：Element Plus 數字欄位啟用後未移除 `aria-disabled`，以前靠重建掩蓋。修正為啟用狀態改變時重建這兩個欄位。
+
+### 驗證（主 agent 於合併後版本執行）
+Node 1,362 項（1,360 通過、0 失敗、2 既有 TODO）、Python 357、`vue-tsc`、Playwright 完整 UI 466／466（刪除了兩份已移除功能的測試檔）。
