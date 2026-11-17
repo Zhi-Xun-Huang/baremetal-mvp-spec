@@ -354,7 +354,7 @@ test('without batchAutoDeploy capability, toggle is hidden and fixed to manual m
   ])
 })
 
-test('default full-auto mode shows only 3 buttons; manual mode shows all manual buttons without auto deploy', async ({ page }) => {
+test('default full-auto mode shows auto deploy, accept, recycle and start-cycle; manual mode shows all manual buttons without auto deploy', async ({ page }) => {
   await setupApp(page, { batchAutoDeploy: true })
 
   await expect(page.getByTestId('batch-mode-toggle')).toBeVisible()
@@ -362,6 +362,7 @@ test('default full-auto mode shows only 3 buttons; manual mode shows all manual 
     '全自動部署',
     '7批次驗收',
     '8批次退役回收',
+    '批次開始新一輪',
   ])
 
   await page.getByTestId('batch-mode-manual').click()
@@ -383,6 +384,7 @@ test('default full-auto mode shows only 3 buttons; manual mode shows all manual 
     '全自動部署',
     '7批次驗收',
     '8批次退役回收',
+    '批次開始新一輪',
   ])
 })
 
@@ -414,6 +416,7 @@ test('localStorage persists mode across reloads and falls back to auto on corrup
     '全自動部署',
     '7批次驗收',
     '8批次退役回收',
+    '批次開始新一輪',
   ])
 
   // Throwing localStorage getter/setter uses default without crashing
@@ -433,6 +436,7 @@ test('localStorage persists mode across reloads and falls back to auto on corrup
     '全自動部署',
     '7批次驗收',
     '8批次退役回收',
+    '批次開始新一輪',
   ])
   await page.getByTestId('batch-mode-manual').click()
   await expect(page.getByTestId('batch-auto-deploy-open')).toHaveCount(0)

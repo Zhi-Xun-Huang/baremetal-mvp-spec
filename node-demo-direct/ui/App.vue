@@ -743,7 +743,7 @@ const batchActionButtons = computed<BatchActionButton[]>(() => [
   },
 ])
 
-const AUTO_MODE_BUTTON_IDS = new Set(['batchAccept', 'batchRecycle'])
+const AUTO_MODE_BUTTON_IDS = new Set(['batchAccept', 'batchRecycle', 'batchCycle'])
 const visibleBatchActionButtons = computed(() =>
   batchMode.value === 'auto'
     ? batchActionButtons.value.filter(btn => AUTO_MODE_BUTTON_IDS.has(btn.id))
