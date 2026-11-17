@@ -1,6 +1,6 @@
 # W-21 全自動批次部署設計
 
-狀態：已實作並通過合成驗證（2026-11-17），**尚未部署**；開關 `AIDC_BATCH_AUTO_DEPLOY` 預設關閉。尚無實機驗證。
+狀態：已部署至 Demo（2026-11-17 00:15 UTC，`AIDC_BATCH_AUTO_DEPLOY=1`），待實機驗證。
 
 ## 1. 背景
 批次步驟 2–8、批次設定部署 IP、批次網路準備整合 IP（W-20）都已上線，操作者回報實機沒有問題。目前從盤點到部署要開四個對話框、確認四次。使用者要求做成一次確認、自動跑完。
@@ -94,3 +94,10 @@ W-20 的串接對整個流程只有一個 30 分鐘期限，不適用於會跑�
 ### 已知事項
 - 合成重啟測試中發現：已關閉的 Controller 收到舊 bridge 回覆時，`Controller.run` 的 `finally` 會讀取已關閉的資料庫（`database is not open`）。屬 Controller 關閉順序的既有行為，未在本批處理。
 - 第一次實機驗證建議先用 1–2 台、資料可遺失的機器。
+
+## 9. 部署（2026-11-17 00:15 UTC）
+- 使用者指示「部署並打開開關」。
+- 部署前核對：主機 `server/` 內容等於上次部署的 `b68cf4c`（其中 7 個未改動的檔只差 CRLF 換行，去除 CR 後與 git 相同）；無執行中工作或批次；aidchela01 的 Level 0 手動跑測仍開著（操作者刻意保留），重啟不影響。
+- 新增 `server/batch-auto-deploy.mjs`，更新 `batch-chain.mjs`、`batch-dispatch.mjs`、`batch-store.mjs`、`controller.mjs`、`fleet.mjs`、`server.mjs` 與 `dist`；新增 `AIDC_BATCH_AUTO_DEPLOY=1`。
+- 備份：`/root/w21-backup-202611170014.tgz`、`/root/demo.env.before-w21-202611170014`。
+- 部署後：服務 active、新檔雜湊核對通過、無錯誤日誌、資料表 `batch_auto_chains`／`batch_auto_reservations` 已建立；跑測與批次狀態不變。
