@@ -163,3 +163,11 @@ W-20 的串接對整個流程只有一個 30 分鐘期限，不適用於會跑�
 - 更新 `server/batch-auto-deploy.mjs`、`batch-store.mjs`、`store.mjs`、`remote.py` 與 `dist`；開關不變。`remote.py` 每次工作由 Demo 讀出送往控制機，部署 Demo 即生效。
 - 備份 `/root/w21c-backup-202611170717.tgz`。部署後服務 active、檔案核對通過、無錯誤日誌。
 - 待辦：aidchulk03 的 BIOS 開機順序（PXE 選到 BMC 虛擬網卡）仍未修正，重試前需先處理，否則可能再次逾時。
+
+### 12a. clean failed 重試的第二、三個問題（2026-11-17 07:59 UTC 部署）
+上一項修正部署後，aidchulk03 重試通過前置檢查，但又連續停在兩個地方（皆未擦除）：
+- 07:44 工作 400e365f：重試把 `clean failed` 以 `manage` 恢復，Ironic 已到 manageable，但**保留 last_error**（Ironic 對沒有 conductor callback 的直接轉換不清 last_error；clean／provide／deploy 開始時會清）。`wait_state` 因 last_error 存在判為 `CLI_WRITE_RESULT_UNCERTAIN`。
+- 07:45 工作 5e6b1c85：節點 manageable、關機但 last_error 仍在；`_RECOVERED_ERROR` 只在同一工作內恢復時設定，新工作 `manageable()` → `REQUIRES_MANAGEABLE_OFF`，之後每次重試都會卡住。
+- 修正（commit `ee238dc`）：`wait_state` 將等於本工作已知錯誤的 last_error 標為 `RECOVERED`（不寫入原文），不視為失敗；`recover_retry` 在操作者確認的重試開始時，若節點已是 manageable／available 且帶 last_error，記為本工作的已知錯誤。不同的新錯誤仍停止；再次清洗失敗仍以 `clean failed` 狀態判為失敗。`fake_openstack.py` 改為 manage 保留 last_error（與 Ironic 一致）——合成假物件原本會清掉，是測試沒抓到的原因。
+- 驗證：新增 2 項測試（修正前失敗、修正後通過）；Python 357、Node 1,336 通過（0 失敗）；T115 唯讀審查 blocker 0、should-fix 0、nit 1（容許範圍不限於清洗失敗留下的錯誤，已在註解說明）。
+- 部署：只替換 `server/remote.py`、`server/fake_openstack.py`（`remote.py` 每次工作開始時讀取，不需重啟）。備份 `/root/w21d-backup-202611170757.tgz`。
