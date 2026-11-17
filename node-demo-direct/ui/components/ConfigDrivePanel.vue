@@ -118,6 +118,7 @@ watch(()=>[props.active,props.nodeId,props.version?.id,props.version?.sha256,pro
     <template v-if="versions.length">
       <div class="panel-head" style="margin-top:16px"><strong>{{ tr('已儲存版本') }}</strong>
         <el-tag type="info" size="small" effect="plain">{{ tr('{count} 個', {count:versions.length}) }}</el-tag></div>
+      <p class="op-note">{{ tr('批次部署產生的版本（名稱以 batch: 開頭）在被新的版本取代後會自動刪除；改名即可保留。') }}</p>
       <el-table :data="versions" size="small" border data-testid="configdrive-versions">
         <el-table-column :label="tr('名稱')" min-width="180">
           <template #default="{ row }">

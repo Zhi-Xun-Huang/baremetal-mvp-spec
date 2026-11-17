@@ -1,7 +1,7 @@
 // KVM power control jobs and multi-version ConfigDrive (synthetic data only).
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, renameSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
@@ -143,6 +143,42 @@ test('a store with one legacy saved ConfigDrive lists it as its only version', a
   const saved = ctl.saveConfigDrive({ text: doc('SYN-A'), expectedVersionId: ctl.configDriveVersion().id }).configDrive
   store.db.prepare("DELETE FROM kv WHERE key='configDriveVersions'").run()
   assert.deepEqual(ctl.state().configDrive.versions.map(v => v.id), [saved.id])
+})
+
+function saveNamed(ctl, name, label) {
+  return ctl.saveConfigDrive({ text:doc(name), expectedVersionId:ctl.configDriveVersion().id, label }).configDrive
+}
+
+for (const change of ['save','activate']) test(`ConfigDrive ${change} prunes only replaced batch versions and files`, async t => {
+  const { ctl, store }=rig(t)
+  const manual=saveNamed(ctl,'SYN-MANUAL','manual')
+  const renamed=saveNamed(ctl,'SYN-KEEP','batch:preserved')
+  ctl.renameConfigDrive({ versionId:renamed.id, label:'preserved' })
+  const old=saveNamed(ctl,'SYN-OLD','batch:old')
+  const active=change==='save' ? saveNamed(ctl,'SYN-NEW','batch:new') :
+    ctl.activateConfigDrive({ versionId:manual.id, expectedVersionId:old.id }).configDrive
+  assert.deepEqual(active.versions.map(v=>v.id), [manual.id,renamed.id,...(change==='save'?[active.id]:[])])
+  assert.equal(active.id,change==='save'?active.versions.at(-1).id:manual.id)
+  assert.equal(active.pruneWarning,undefined)
+  for (const version of active.versions) assert.ok(existsSync(join(store.folder,'configdrives',version.id+'.json')))
+  assert.equal(existsSync(join(store.folder,'configdrives',old.id+'.json')),false)
+})
+
+for (const change of ['save','activate']) test(`ConfigDrive ${change} stays active when pruning a file fails`, async t => {
+  const { ctl, store }=rig(t)
+  const manual=saveNamed(ctl,'SYN-MANUAL','manual')
+  const old=saveNamed(ctl,'SYN-OLD','batch:old')
+  const path=join(store.folder,'configdrives',old.id+'.json')
+  renameSync(path,path+'.original')
+  mkdirSync(path)
+  const result=change==='save' ? saveNamed(ctl,'SYN-NEW','manual-new') :
+    ctl.activateConfigDrive({versionId:manual.id,expectedVersionId:old.id}).configDrive
+  assert.notEqual(result.id,old.id)
+  assert.equal(ctl.configDriveVersion().id,result.id)
+  assert.equal((await ctl.readConfigDrive()).text,doc(change==='save'?'SYN-NEW':'SYN-MANUAL'))
+  assert.ok(result.versions.some(v=>v.id===old.id))
+  assert.match(result.pruneWarning,/1/)
+  assert.equal(ctl.state().configDrive.pruneWarning,result.pruneWarning)
 })
 
 test('renaming keeps id, content and prepared deploy plans; deleting removes only non-active versions', async t => {

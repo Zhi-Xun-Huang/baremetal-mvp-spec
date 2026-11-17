@@ -8,6 +8,7 @@ import { approvalDisks, inventoryFresh, storageTarget } from './domain.mjs'
 import { currentIpa } from './ipa-baseline.mjs'
 
 const stages = ['prepare', 'inspect', 'erase', 'reinspect', 'ip', 'ready', 'deploy']
+const inspectionPrecedesIp = stages.slice(0, stages.indexOf('ip')).includes('inspect')
 const windowMs = 30 * 60_000
 const totalMs = 12 * 60 * 60_000
 const readyBudgetMs = 10 * 60_000
@@ -78,6 +79,13 @@ function configDrive(template, member, ip = member.expectedIp) {
     nodes: [{ nodeUuid: member.nodeUuid, nodeName: member.nodeName, ip, mac: member.mac }],
     hostnames: [member.hostname] })
   return rendered.ok ? rendered.items[0].sha256 : null
+}
+
+function projectIpObservation(observation) {
+  if (!observation || !inspectionPrecedesIp) return observation
+  // Every member reaching IP has completed inspection, which detaches the
+  // Ironic VIF before cleaning and leaves the Neutron port in place.
+  return { ...observation, state: 'manageable', networkAttached: false, oldVif: null, releaseNetwork: false }
 }
 
 function idleOff(node, provisionState) {
@@ -237,6 +245,8 @@ export class BatchAutoDeploy {
         add('RAID_IMAGE_NOT_READY', '映像尚未核對 RAID1 開機需求')
       const observed = observations.get(nodeUuid)
       if (observed && !observed.row.eligible) reasons.push(...observed.row.reasons)
+      const initialNetwork = observed?.observation
+      const ipNetwork = projectIpObservation(initialNetwork)
       const expectedIp = selected.ip ?? profile.ip
       if (!normalizeBatchIPv4(expectedIp) || !normalizeBatchMac(profile.mac) ||
           request.members.some(m => m.nodeUuid !== nodeUuid &&
@@ -248,11 +258,10 @@ export class BatchAutoDeploy {
         initialProvisionState: node?.provision_state ?? null, initialPowerState: node?.power_state ?? null, prepareRequired,
         originalIp: profile.ip, expectedIp, storageMode: selected.storageMode, storageTarget: target,
         disks: inventoryApproved ? structuredClone(disks) : [], image, imageHash: batchDigest(image),
-        // Prepare changes the expected provision state, while the IP phase
-        // still verifies every field of the frozen network observation.
-        ipNetworkHash: observed?.observation
-          ? batchDigest(prepareRequired ? { ...observed.observation, state: 'manageable' } : observed.observation) : null,
-        releaseNetwork: observed?.observation?.releaseNetwork === true }
+        // Confirmation still rejects any replacement of the initial attachment.
+        ...(initialNetwork?.oldVif ? { initialIpVif: initialNetwork.oldVif } : {}),
+        ipNetworkHash: ipNetwork ? batchDigest(ipNetwork) : null,
+        releaseNetwork: ipNetwork?.releaseNetwork === true }
       const hash = configDrive(request.template, member)
       if (!hash) add('BATCH_CONFIGDRIVE_INVALID', '無法產生部署 ConfigDrive')
       frozen.push({ ...member, configDriveSha256: hash })

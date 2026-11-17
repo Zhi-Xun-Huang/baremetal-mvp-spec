@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -156,6 +156,19 @@ test('durable legacy fence blocks each normal write and all four batch adapters'
   await assert.rejects(ctl.prepare('burnin'),{message:CUSTOMER_HOLD_REASON})
   assert.equal(ctl.customerHoldView().restoreEnabled,true)
   assert.equal(ctl.customerHoldView().active,true)
+})
+
+test('customer hold prevents ConfigDrive replacement and pruning',async t=>{
+  const r=fixture(t), {ctl,store,profile}=r
+  const text=JSON.stringify({meta_data:{uuid:profile.nodeUuid},user_data:'#cloud-config\n'})
+  const manual=ctl.saveConfigDrive({text,expectedVersionId:ctl.configDriveVersion().id}).configDrive
+  const batch=ctl.saveConfigDrive({text,expectedVersionId:manual.id,label:'batch:old'}).configDrive
+  await r.execute(await r.prepare('hold_start'))
+  assert.throws(()=>ctl.activateConfigDrive({versionId:manual.id,expectedVersionId:batch.id}),{message:CUSTOMER_HOLD_REASON})
+  assert.throws(()=>ctl.saveConfigDrive({text,expectedVersionId:batch.id}),{message:CUSTOMER_HOLD_REASON})
+  assert.equal(ctl.configDriveVersion().id,batch.id)
+  assert.deepEqual(ctl.configDriveVersions(),batch.versions)
+  assert.ok(existsSync(join(store.folder,'configdrives',batch.id+'.json')))
 })
 
 for (const state of ['manageable','adopt failed']) {

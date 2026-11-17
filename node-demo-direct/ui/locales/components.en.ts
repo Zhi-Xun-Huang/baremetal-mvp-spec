@@ -276,6 +276,7 @@ const componentsEn: Record<string, string> = {
   '尚未建立（可自動產生預設內容）': 'Not created (a default draft can be generated)',
   '沿用原始 ConfigDrive': 'Original ConfigDrive',
   '已儲存版本': 'Saved version',
+  '批次部署產生的版本（名稱以 batch: 開頭）在被新的版本取代後會自動刪除；改名即可保留。': 'Versions created by batch deployment (names starting with batch:) are automatically deleted when replaced. Rename a version to keep it.',
   'ConfigDrive（部署時寫入的 cloud-init 設定）': 'ConfigDrive (cloud-init settings written at deploy)',
   '版本 {id} · SHA256 {sha}': 'Version {id} · SHA256 {sha}',
   '目前不能編輯：需完成擦除（第 4 步），且沒有執行中或結果未知的工作；已部署的機器要先回收。': 'Not editable now: complete erase (step 4) with no running or unknown job; a deployed machine must be recycled first.',

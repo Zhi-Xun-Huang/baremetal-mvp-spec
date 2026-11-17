@@ -220,7 +220,8 @@ export class Controller {
         summary:storageMode==='raid1'?'兩顆成員的 OS RAID1；data RAID 不在本流程內。':'單碟 OS；其他磁碟不寫 OS，擦除仍涵蓋全機已核定磁碟。'},
       cycle:{number:cycleNumber,canStartNext:this.store.cycleCompletion().canStartNext,decommissioned:this.store.cycleCompletion().decommissioned,
         history:this.store.get('cycleArchives',[]).map(c=>({number:c.number,closedAt:c.closedAt,recycleJobId:c.recycleJobId}))},
-      configDrive:{...this.configDriveVersion(),editable:configEditable,versions:this.configDriveVersions()},
+      configDrive:{...this.configDriveVersion(),editable:configEditable,versions:this.configDriveVersions(),
+        ...(this.configDrivePruneWarning?{pruneWarning:this.configDrivePruneWarning}:{})},
       stages: [], jobs:this.store.jobs().filter(job=>!isCustomerHoldAction(job.action)), evidence: structuredClone(this.baseEvidence), quarantine, updatedAt: new Date().toISOString(),
       burnin:this.burninView(),
       power: this.powerView(snapshot, live, pending?.status === 'unknown' ? pending : null, Boolean(pending && pending.status !== 'unknown')),
@@ -1178,8 +1179,8 @@ export class Controller {
   }
   shutdown() { this.stopping = true; for (const timer of this.timers) clearInterval(timer); this.timers.clear(); this.bridge.close?.() }
   configDriveVersion() {return this.store.get('configDrive') ?? (this.profile.registeredNode||this.profile.inventoryOnly?{id:'unconfigured',sha256:''}:{id:'baseline',sha256:this.profile.configDriveSha256})}
-  // Every saved version stays on disk (immutable, 0600); the active one is used by the
-  // next deploy plan. Older single-version stores list just their active version.
+  // Saved content is immutable (0600); the active version is used by the next deploy plan.
+  // Older single-version stores list just their active version.
   configDriveVersions() {
     const list=this.store.get('configDriveVersions'), active=this.store.get('configDrive')
     if(Array.isArray(list)) return list
@@ -1216,9 +1217,28 @@ export class Controller {
     const versions=this.configDriveVersions()
     if(versions.length>=CONFIGDRIVE_MAX_VERSIONS) throw new Error(`ConfigDrive 最多保存 ${CONFIGDRIVE_MAX_VERSIONS} 個版本`)
     const version={...saveConfigDriveVersion(this.store.folder,value.text,this.profile.nodeUuid),...(label?{label}:{})}
-    this.store.set('configDriveVersions',[...versions,version])
+    const savedVersions=[...versions,version]
+    this.store.set('configDriveVersions',savedVersions)
     this.store.set('configDrive',version)
+    this.pruneConfigDriveVersions(version.id,savedVersions)
     return this.state()
+  }
+  pruneConfigDriveVersions(activeId,versions) {
+    this.configDrivePruneWarning=undefined
+    const removed=new Set()
+    let failures=0
+    for(const version of versions) {
+      if(version.id===activeId || typeof version.label!=='string' || !version.label.startsWith('batch:')) continue
+      try {
+        deleteConfigDriveVersion(this.store.folder,version.id)
+        removed.add(version.id)
+      } catch { failures++ }
+    }
+    if(removed.size) {
+      try { this.store.set('configDriveVersions',versions.filter(v=>!removed.has(v.id))) }
+      catch { failures+=removed.size }
+    }
+    if(failures) this.configDrivePruneWarning=`未能清理 ${failures} 個舊的批次 ConfigDrive 版本。`
   }
   // Renames a saved version; content, id and SHA-256 never change, so plans stay valid.
   renameConfigDrive(value) {
@@ -1250,10 +1270,14 @@ export class Controller {
     this.assertCustomerHoldWritable()
     if(!value || Object.keys(value).some(k=>!['versionId','expectedVersionId'].includes(k))) throw new Error('ConfigDrive 版本切換欄位不符')
     if(value.expectedVersionId!==this.configDriveVersion().id) throw new Error('ConfigDrive 版本已變更，請重新讀取')
-    const version=this.configDriveVersions().find(v=>v.id===value.versionId)
+    const versions=this.configDriveVersions()
+    const version=versions.find(v=>v.id===value.versionId)
     if(!version) throw new Error('找不到指定的 ConfigDrive 版本')
     readConfigDriveVersion(this.store.folder,version,this.profile.nodeUuid)
-    this.store.set('configDrive',version)
+    if(version.id!==value.expectedVersionId) {
+      this.store.set('configDrive',version)
+      this.pruneConfigDriveVersions(version.id,versions)
+    }
     return this.state()
   }
   startCycle(value) {

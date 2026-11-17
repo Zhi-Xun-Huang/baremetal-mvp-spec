@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
 import { join } from 'node:path'
-import { readdirSync } from 'node:fs'
+import { existsSync, readdirSync, writeFileSync } from 'node:fs'
 import { request } from 'node:http'
 import { spawn } from 'node:child_process'
 import { rig, deferred } from './helpers/batch-rig.mjs'
@@ -12,6 +12,7 @@ import { Controller } from '../server/controller.mjs'
 import { BatchDispatcher } from '../server/batch-dispatch.mjs'
 import { BatchStore } from '../server/batch-store.mjs'
 import { defaultBatchTemplate } from '../server/batch-configdrive.mjs'
+import { saveConfigDriveVersion } from '../server/configdrive.mjs'
 import { createApi } from '../server/server.mjs'
 
 const confirm = plan => ({ planId: plan.id, digest: plan.digest, confirmation: plan.confirmation,
@@ -106,6 +107,58 @@ function syntheticRig(t, { count = 3, concurrency = 2, enabled = true } = {}) {
   }
   return { ...base, nodes, input, image, plan, value, clock, snapshots, factory, rows, folder, start, deployments, finish, get, cleanupState }
 }
+
+for (const mode of ['active','at cap','new content']) test(`batch deployment selects ConfigDrive by verified SHA: ${mode}`, async t => {
+  const r=syntheticRig(t,{count:1,concurrency:1}), [controller]=r.nodes
+  const { text }=r.fleet.batchDatabase().plan(r.plan.id).plan.configDrives[0]
+  const other=text+'\n'
+  const save=(body,label)=>controller.saveConfigDrive({text:body,label,expectedVersionId:controller.configDriveVersion().id}).configDrive
+  const reused=mode==='new content'?null:save(text,'keep')
+  let previous, before
+  if(mode==='active') {
+    // Mimic pre-upgrade metadata that still has a replaced batch version.
+    previous={...saveConfigDriveVersion(controller.store.folder,other,controller.profile.nodeUuid),label:'batch:legacy'}
+    before=[...controller.configDriveVersions(),previous]
+    controller.store.set('configDriveVersions',before)
+  } else {
+    const last=mode==='at cap'?49:1
+    for(let index=0;index<last;index++) previous=save(other+' '.repeat(index),`manual-${index}`)
+    before=controller.configDriveVersions()
+    if(mode==='at cap') assert.equal(before.length,50)
+    else previous=save(other,'batch:previous')
+  }
+  const { batchId }=r.start()
+  await until(()=>r.deployments().length===1 || r.get(batchId).members[0].status==='blocked')
+  assert.equal(r.deployments().length,1,JSON.stringify(r.get(batchId).members))
+  const active=controller.configDriveVersion(), selection=r.deployments()[0].payload.configDriveSelection
+  assert.equal(selection.id,active.id)
+  assert.equal(selection.sha256,r.plan.members[0].configDrive.sha256)
+  assert.equal(Buffer.from(selection.dataBase64,'base64').toString('utf8'),text)
+  if(reused) {
+    assert.equal(active.id,reused.id)
+    assert.deepEqual(controller.configDriveVersions(),before)
+  } else {
+    assert.equal(active.label,'batch:'+batchId)
+    assert.deepEqual(controller.configDriveVersions(),[...before,active])
+  }
+  assert.equal(existsSync(join(controller.store.folder,'configdrives',previous.id+'.json')),mode!=='new content')
+  r.finish(0)
+  await until(()=>r.get(batchId).status==='completed')
+  assert.equal(r.get(batchId).members[0].status,'succeeded')
+})
+
+test('batch does not activate an inactive ConfigDrive whose saved bytes fail SHA verification', async t => {
+  const r=syntheticRig(t,{count:1,concurrency:1}), [controller]=r.nodes
+  const { text }=r.fleet.batchDatabase().plan(r.plan.id).plan.configDrives[0]
+  const old=controller.saveConfigDrive({text,expectedVersionId:controller.configDriveVersion().id}).configDrive
+  const active=controller.saveConfigDrive({text:text+'\n',expectedVersionId:old.id,label:'batch:keep'}).configDrive
+  writeFileSync(join(controller.store.folder,'configdrives',old.id+'.json'),text+'  ')
+  const { batchId }=r.start()
+  await until(()=>r.get(batchId).members[0].status==='blocked')
+  assert.equal(r.deployments().length,0)
+  assert.equal(controller.configDriveVersion().id,active.id)
+  assert.deepEqual(controller.configDriveVersions(),active.versions)
+})
 
 for (const concurrency of [1, 2]) test(`S1/S2 slot limit ${concurrency} lasts until job terminal, with isolated results and just-in-time ConfigDrive`, async t => {
   const r = syntheticRig(t, { concurrency }), { batchId } = r.start()

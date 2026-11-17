@@ -13,6 +13,7 @@ import { BatchAutoDeploy } from '../server/batch-auto-deploy.mjs'
 import { BatchDispatcher } from '../server/batch-dispatch.mjs'
 import { createApi } from '../server/server.mjs'
 import { batchDigest } from '../server/batch-core.mjs'
+import { renderBatchConfigDrives } from '../server/batch-configdrive.mjs'
 
 const flags = { batchAutoDeploy:true, batchDeploy:true, batchDispatch:true, batchInspect:true,
   batchErase:true, batchReady:true, batchIp:true, batchReadyWithIp:true, batchPrepare:true }
@@ -41,6 +42,7 @@ function fixture(t, { count=2, withIp=false, raid=false, leaveVif=false, availab
   const image = { id:randomUUID(), name:'synthetic-os', sha512:'a'.repeat(128), raidImageReady:true }
   const snapshots = new Map(), edits = new Map(), failures = new Map(), catalog = new Map(), calls = []
   const gates = new Map()
+  const ipOverrides = new Map()
   let root, fleet, offset = 0
   const time = () => Date.now()+offset
   const template = { nodeUuid:randomUUID(), nodeName:'synthetic-template', disks:[] }
@@ -52,7 +54,7 @@ function fixture(t, { count=2, withIp=false, raid=false, leaveVif=false, availab
       disks, storageApproval:{diskCount:disks.length,reportSha256:'b'.repeat(64)}, approvedImages:[image] }
     snapshots.set(nodeUuid, { node:{ uuid:nodeUuid, name:nodeName, provision_state:available.includes(index)?'available':'manageable',
       power_state:'power off', maintenance:false, automated_clean:false, deploy_interface:'direct',instanceInfoHash:batchDigest({}) },
-      vifs:leaveVif && index===0 ? [{ ID:randomUUID() }] : [] })
+      vifs:(leaveVif===true && index===0 || Array.isArray(leaveVif) && leaveVif.includes(index)) ? [{ ID:randomUUID() }] : [] })
     return { profile, displayName:nodeName }
   })
   const snapshot = id => ({ ...structuredClone(snapshots.get(id)), checkedAt:new Date().toISOString() })
@@ -69,11 +71,13 @@ function fixture(t, { count=2, withIp=false, raid=false, leaveVif=false, availab
     if (action === 'snapshot') return { ok:true, snapshot:snapshot(id) }
     if (action === 'catalog') return { ok:true, catalog:{ images:[catalog.get(id) ?? image], checkedAt:new Date().toISOString(), error:null } }
     if (action === 'ip-preview') {
+      const override = ipOverrides.get(id)
+      if (override?.reason) return {ok:false,reason:override.reason}
       const oldVif = state.vifs[0]?.ID ?? null
       return { ok:true, observation:{ nodeUuid:id, oldIp:profile.ip, newIp:payload.newIp, state:state.node.provision_state,
         networkAttached:!!oldVif, oldVif, releaseNetwork:!!oldVif && profile.ip !== payload.newIp,
         subnetCidr:'10.89.7.0/24', gatewayIp:'10.89.7.1',
-        allocationPools:[{start:'10.89.7.10',end:'10.89.7.100'}], physicalPortId:id } }
+        allocationPools:[{start:'10.89.7.10',end:'10.89.7.100'}], physicalPortId:id, ...override } }
     }
     calls.push({ id, action, payload })
     await gates.get(action)?.promise
@@ -89,8 +93,12 @@ function fixture(t, { count=2, withIp=false, raid=false, leaveVif=false, availab
       state.node.provision_state='manageable'
       return {ok:true,result:{snapshot:snapshot(id)}}
     }
-    if (action === 'inspect') return { ok:true, result:{ inventory:inventory(profile), snapshot:snapshot(id),
-      refreshInventory:payload.refreshInventory, storageMode:payload.storageMode } }
+    if (action === 'inspect') {
+      // Cleaning detaches the Ironic VIF reference before returning its snapshot.
+      state.vifs=[]
+      return { ok:true, result:{ inventory:inventory(profile), snapshot:snapshot(id),
+        refreshInventory:payload.refreshInventory, storageMode:payload.storageMode } }
+    }
     if (action === 'erase') return { ok:true, result:{ storageMode:payload.storageMode, raidCreated:payload.storageMode==='raid1',
       snapshot:snapshot(id), receiptDirectory:'synthetic' } }
     if (action === 'set_ip') {
@@ -170,7 +178,7 @@ function fixture(t, { count=2, withIp=false, raid=false, leaveVif=false, availab
     assert.notEqual(state(id).phase,'running')
     return state(id)
   }
-  return { input, rows, node, edits, calls, failures, snapshots, catalog, chain, state, make, begin, settle, run, gates,
+  return { input, rows, node, edits, calls, failures, snapshots, catalog, chain, state, make, begin, settle, run, gates, ipOverrides,
     get fleet(){return fleet}, jump(ms){offset=ms}, restart(){close();open()} }
 }
 
@@ -192,6 +200,26 @@ for (const withIp of [false,true]) test('native chain completes across every sta
   assert.equal(f.calls.filter(c=>c.action==='deploy').length,2)
   assert.equal(f.calls.filter(c=>c.action==='set_ip').length,withIp?1:0)
   assert.equal(f.fleet.batchAutoReserved(f.rows[0].profile.nodeUuid),false)
+})
+
+test('native chain deploys with an existing ConfigDrive that matches its frozen SHA',async t=>{
+  const f=fixture(t,{count:1}), controller=f.node(0), plan=await f.make()
+  const {nodeUuid,nodeName,hostname,expectedIp,mac,configDriveSha256}=plan.members[0]
+  const rendered=renderBatchConfigDrives({templateUserData:f.input.template,
+    nodes:[{nodeUuid,nodeName,ip:expectedIp,mac}],hostnames:[hostname]})
+  assert.equal(rendered.ok,true)
+  const {text,sha256}=rendered.items[0]
+  assert.equal(sha256,configDriveSha256)
+  const saved=controller.saveConfigDrive({text,expectedVersionId:controller.configDriveVersion().id,label:'keep'}).configDrive
+  const replaced=controller.saveConfigDrive({text:text+'\n',expectedVersionId:saved.id,label:'batch:old'}).configDrive
+  assert.notEqual(replaced.sha256,saved.sha256)
+  const id=await f.begin(plan), result=await f.run(id)
+  assert.equal(result.phase,'completed',JSON.stringify(result.members))
+  const deploys=f.calls.filter(call=>call.action==='deploy')
+  assert.equal(deploys.length,1)
+  assert.equal(deploys[0].payload.configDriveSelection.id,saved.id)
+  assert.equal(deploys[0].payload.configDriveSelection.sha256,configDriveSha256)
+  assert.deepEqual(controller.configDriveVersions().map(version=>version.id),[saved.id])
 })
 
 for (const [name,change] of Object.entries({
@@ -282,7 +310,28 @@ test('catalogue changes after inspection exclude the member before erase',async 
   assert.equal(f.calls.some(c=>c.id===nodeUuid && c.action==='erase'),false)
 })
 
-test('changed old VIF is outside the frozen IP release consent',async t=>{
+test('T117 available members with VIFs change IP after inspection detaches both VIFs',async t=>{
+  const f=fixture(t,{available:[0,1],withIp:true,leaveVif:[0,1]})
+  f.input.members[1].ip='10.89.7.56'
+  const plan=await f.make(), id=await f.begin(plan)
+  const result=await f.run(id,{afterStep(stage){
+    if(stage==='inspect') assert.ok([...f.snapshots.values()].every(snapshot=>snapshot.vifs.length===0))
+  }})
+  assert.equal(result.phase,'completed',JSON.stringify(result.members.map(m=>m.exclusion)))
+  assert.equal(plan.releaseNetworkRequired,false)
+  assert.ok(plan.members.every(m=>!m.releaseNetwork))
+  const ipWrites=f.calls.filter(c=>c.action==='set_ip')
+  assert.deepEqual(ipWrites.map(c=>c.payload.expected.newIp).sort(),['10.89.7.55','10.89.7.56'])
+  for(const {payload} of ipWrites) {
+    assert.equal(payload.releaseNetwork,false)
+    assert.equal(payload.expected.state,'manageable')
+    assert.equal(payload.expected.networkAttached,false)
+    assert.equal(payload.expected.oldVif,null)
+  }
+  assert.equal(f.calls.filter(c=>c.action==='deploy').length,2)
+})
+
+test('T117 a VIF attached after inspection is outside the frozen IP observation',async t=>{
   const f=fixture(t,{withIp:true,leaveVif:true}), id=await f.begin(), nodeUuid=f.rows[0].profile.nodeUuid
   const result=await f.run(id,{afterStep(stage){
     if(stage==='erase')f.snapshots.get(nodeUuid).vifs=[{ID:randomUUID()}]
@@ -291,6 +340,37 @@ test('changed old VIF is outside the frozen IP release consent',async t=>{
   assert.equal(result.members[0].exclusion.code,'BATCH_MEMBER_DRIFT')
   assert.equal(f.calls.some(c=>c.action==='set_ip'),false)
   assert.deepEqual(f.calls.filter(c=>c.action==='deploy').map(c=>c.id),[f.rows[1].profile.nodeUuid])
+})
+
+for (const [label,override,code] of [
+  ['subnet',{subnetCidr:'10.89.7.0/25'},'BATCH_MEMBER_DRIFT'],
+  ['allocation pool',{allocationPools:[{start:'10.89.7.11',end:'10.89.7.100'}]},'BATCH_MEMBER_DRIFT'],
+  ['gateway',{gatewayIp:'10.89.7.2'},'BATCH_MEMBER_DRIFT'],
+  ['IP conflict',{reason:'IP_IN_USE_BY_PORT'},'IP_IN_USE_BY_PORT'],
+]) test(`T117 rejects ${label} drift after inspection`,async t=>{
+  const f=fixture(t,{count:1,withIp:true,leaveVif:true}), id=await f.begin()
+  const result=await f.run(id,{afterStep(stage){
+    if(stage==='erase')f.ipOverrides.set(f.rows[0].profile.nodeUuid,override)
+  }})
+  assert.equal(result.members[0].exclusion.stage,'ip')
+  assert.equal(result.members[0].exclusion.code,code)
+  assert.equal(f.calls.some(c=>['set_ip','ready','deploy'].includes(c.action)),false)
+})
+
+for (const withIp of [true,false]) test(`T117 initially detached node keeps IP behavior, IP change=${withIp}`,async t=>{
+  const f=fixture(t,{count:1,available:[0],withIp}), plan=await f.make()
+  assert.equal(plan.releaseNetworkRequired,false)
+  const result=await f.run(await f.begin(plan))
+  assert.equal(result.phase,'completed',JSON.stringify(result.members))
+  assert.equal(result.steps.find(s=>s.stage==='ip').status,withIp?'completed':'skipped')
+  assert.equal(f.calls.filter(c=>c.action==='set_ip').length,Number(withIp))
+})
+
+test('T117 a VIF replacement before auto confirmation still causes plan drift',async t=>{
+  const f=fixture(t,{count:1,available:[0],withIp:true,leaveVif:true}), plan=await f.make()
+  f.snapshots.get(f.rows[0].profile.nodeUuid).vifs=[{ID:randomUUID()}]
+  await assert.rejects(f.begin(plan),{code:'BATCH_PLAN_DRIFT'})
+  assert.deepEqual(f.calls,[])
 })
 
 test('mismatched second inspection excludes the member from ready and deploy',async t=>{

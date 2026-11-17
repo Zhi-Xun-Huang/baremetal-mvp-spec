@@ -137,14 +137,20 @@ export const deployBatchAction = Object.freeze({
   async prepare({plan, frozen, controller, fleet, id, isStopped}) {
     await controller.refreshImages()
     if (isStopped()) return null
-      const drive = verifyDeploymentMember(plan, frozen, fleet)
-      if (controller.configDriveVersions().length >= CONFIGDRIVE_MAX_VERSIONS) {
+    const drive = verifyDeploymentMember(plan, frozen, fleet)
+    const active = controller.configDriveVersion()
+    if (active.sha256 !== frozen.configDrive.sha256) {
+      const versions = controller.configDriveVersions()
+      const reusable = versions.find(version => version.sha256 === frozen.configDrive.sha256)
+      if (reusable) {
+        controller.activateConfigDrive({ versionId: reusable.id, expectedVersionId: active.id })
+      } else if (versions.length >= CONFIGDRIVE_MAX_VERSIONS) {
         throw batchError(409, 'BATCH_CONFIGDRIVE_VERSIONS_FULL', '節點的 ConfigDrive 版本已達上限，請先刪除舊版本')
+      } else {
+        controller.saveConfigDrive({ text: drive.text, expectedVersionId: active.id, label: 'batch:' + id })
       }
-      controller.saveConfigDrive({ text: drive.text, expectedVersionId: controller.configDriveVersion().id, label: 'batch:' + id })
-      const child = await controller.prepare('deploy', plan.image.id, undefined, frozen.storageTarget)
-
-    return child
+    }
+    return controller.prepare('deploy', plan.image.id, undefined, frozen.storageTarget)
   },
   verify({plan, frozen, child, controller, fleet}) {
     const saved = controller.store.getPlan(child.id)

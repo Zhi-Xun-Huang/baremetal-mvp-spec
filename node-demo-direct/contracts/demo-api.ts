@@ -213,6 +213,7 @@ export interface BatchAutoDeployMember {
   initialProvisionState: 'available'|'manageable'; initialPowerState: 'power off'; prepareRequired: boolean;
   startCycleRequired: boolean; expectedCycleNumber: number;
   storageMode: StorageMode; storageTarget: StorageTarget; releaseNetwork: boolean; ipNetworkHash: string|null;
+  initialIpVif?: string;
   disks: Array<{ wwn: string; serial: string; model: string; transport: string; size_bytes: number }>;
   image: OsImage; imageHash: string; configDriveSha256: string;
 }
@@ -308,7 +309,7 @@ export interface DemoState {
   ipa?:{expectedKernel:string;expectedRamdisk:string;kernel?:string|null;ramdisk?:string|null;hasEsp?:boolean;hasDeployIso?:boolean};
   fleetBlockers?:Array<{nodeUuid:string;nodeName:string;jobId:string;action:string;status:string}>;
   onboardingStatus?:{pendingOperations:Array<{operationId:string;nodeName:string;status:string;reason?:string}>;oldRemovalPending:string|null;editPending?:string|null;editPendingNodeUuid?:string|null};
-  configDrive?:ConfigDriveVersion & {editable:boolean;versions?:ConfigDriveVersion[]};
+  configDrive?:ConfigDriveVersion & {editable:boolean;versions?:ConfigDriveVersion[];pruneWarning?:string};
   power?:PowerView;
   cycle?: {number:number;canStartNext:boolean;decommissioned?:boolean;history:Array<{number:number;closedAt:string;recycleJobId:string}>};
   machine: {
