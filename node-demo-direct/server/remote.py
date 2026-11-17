@@ -75,21 +75,27 @@ def wait_state(node_id, expected, *, deadline_s, submit, name, power=False):
                                      'power_state','target_power_state','maintenance','reservation')}
         # C2 persists observations. Never pass driver_info, ConfigDrive or raw
         # provider last_error into its database/receipt.
-        observed['last_error']='PRESENT' if n.get('last_error') else None
+        # Ironic keeps last_error on a direct manage from clean failed. Only the exact
+        # failure this confirmed retry started from is treated as known; anything else counts.
+        raw=n.get('last_error')
+        known=bool(raw) and _RECOVERED_ERROR is not None and raw==_RECOVERED_ERROR
+        observed['last_error']='RECOVERED' if known else 'PRESENT' if raw else None
         return observed
+    def failure_error(n):
+        return n.get('last_error') not in (None,'RECOVERED')
     seen_target=[False]
     def done(n):
         state=n.get('power_state' if power else 'provision_state')
         target=n.get('target_power_state' if power else 'target_provision_state')
-        if state==expected and not target and not n.get('last_error'):
+        if state==expected and not target and not failure_error(n):
             return True
         if power:
             # Power waits: a last_error only counts once this request was seen in progress;
             # one left by an earlier step otherwise ends in a timeout (unknown), never a false failure.
             if target:seen_target[0]=True;return False
-            if n.get('last_error') and seen_target[0]:return 'failed:CLI_WRITE_RESULT_UNCERTAIN'
+            if failure_error(n) and seen_target[0]:return 'failed:CLI_WRITE_RESULT_UNCERTAIN'
             return False
-        if n.get('last_error') or (str(state).endswith('failed') or state=='error'):
+        if failure_error(n) or (str(state).endswith('failed') or state=='error'):
             return 'failed:DEPLOY_FAILED_RETAIN_OS_AND_EVIDENCE' if expected=='active' else 'failed:CLI_WRITE_RESULT_UNCERTAIN'
         return False
     last_state=[None]
@@ -708,8 +714,14 @@ def recover_retry(p,action,storage_mode):
         require(read_node(p)['maintenance'] is False,'RETRY_MAINTENANCE_CLEAR_NOT_CONFIRMED')
         event('已回讀確認 maintenance 解除。','success')
     ensure_ipa(p)
+    global _RECOVERED_ERROR
+    if n['provision_state'] in ('manageable','available') and n.get('last_error') and _RECOVERED_ERROR is None:
+        # The node already carries a last_error when this confirmed retry starts (for example an
+        # earlier retry ran manage from clean failed and Ironic kept it). Tolerate only that exact
+        # pre-existing text for this job; any different error still stops.
+        _RECOVERED_ERROR=n['last_error']
+        event('沿用上次失敗留下的 Ironic 錯誤紀錄；本次重試只容許這一則既有訊息，出現新錯誤仍會停止。')
     if n['provision_state']=='clean failed':
-        global _RECOVERED_ERROR
         _RECOVERED_ERROR=n.get('last_error')
         event('保留上次失敗工作；將 clean failed 恢復為 manageable，不重用舊 run。')
         api_call('ironic','baremetal','node','manage',p['nodeUuid'],'--wait','300',timeout=360,write=True)

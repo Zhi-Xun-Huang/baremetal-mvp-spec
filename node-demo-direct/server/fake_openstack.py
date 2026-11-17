@@ -119,6 +119,8 @@ class FakeOpenStack:
         return value
     def patch_node(self, node, patch, retry_on_conflict=False): return self._call('patch_node', lambda: self._patch(self._node(node),patch), node, patch)
     def patch_port(self, port, patch): return self._call('patch_port', lambda: self._patch(self.port_data[port],patch),port,patch)
+    # Like Ironic: a direct manage (no conductor callback) keeps last_error;
+    # clean/provide/deploy/undeploy start work in a callback and clear it.
     def set_node_provision_state(self, node, target, **attrs):
         if target == 'adopt':
             def adopt():
@@ -135,7 +137,7 @@ class FakeOpenStack:
                 provision_state='available',target_provision_state=None,last_error=None,instance_info={},instance_uuid=None),node,target,**attrs)
         if self.staged and target in self.STAGES:
             return self._call('set_node_provision_state', lambda: self._stage(node, target), node, target, **attrs)
-        return self._call('set_node_provision_state', lambda: self._node(node).update(provision_state={'manage':'manageable','provide':'available','clean':'manageable','active':'active','deleted':'available'}[target],target_provision_state=None,last_error=None,**({'instance_info':{},'instance_uuid':None} if target=='deleted' else {})) or (self.vifs.__setitem__(node,[]) if target=='deleted' else None),node,target,**attrs)
+        return self._call('set_node_provision_state', lambda: self._node(node).update(provision_state={'manage':'manageable','provide':'available','clean':'manageable','active':'active','deleted':'available'}[target],target_provision_state=None,**({} if target=='manage' else {'last_error':None}),**({'instance_info':{},'instance_uuid':None} if target=='deleted' else {})) or (self.vifs.__setitem__(node,[]) if target=='deleted' else None),node,target,**attrs)
     def _stage(self, node, target):
         value, stages = self._node(node), self.STAGES[target]
         if target == 'active' and self.max_active_deploys is not None:

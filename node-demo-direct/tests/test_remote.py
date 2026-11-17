@@ -387,6 +387,27 @@ class RetryTests(unittest.TestCase):
                 self.n['last_error']='SYN-SOMETHING-NEW'
                 with self.assertRaisesRegex(RuntimeError,'REQUIRES_MANAGEABLE_OFF'):remote.manageable(self.p)
         remote._RECOVERED_ERROR=None
+    def test_next_retry_after_an_earlier_manage_tolerates_only_the_kept_last_error(self):
+        # Observed 2026-11-17: job A ran manage from clean failed and stopped; job B (a new
+        # confirmed retry) found manageable with the same kept last_error.
+        self.n.update(provision_state='manageable',target_provision_state=None,power_state='power off',
+                      last_error='SYN-CLEAN-TIMEOUT',clean_step={},instance_info={})
+        with patch.object(remote,'read_node',return_value=self.n),patch.object(remote,'ensure_ipa'), \
+                patch.object(remote,'api_call',side_effect=lambda *a,**k:self.fail('no write expected')):
+            remote._RECOVERED_ERROR=None
+            remote.recover_retry(self.p,'recycle','raid1')
+            self.assertEqual(remote._RECOVERED_ERROR,'SYN-CLEAN-TIMEOUT')
+            with patch.object(remote,'idle'),patch.object(remote,'selected_ipa'):
+                remote.manageable(self.p)
+                self.n['last_error']='SYN-SOMETHING-NEW'
+                with self.assertRaisesRegex(RuntimeError,'REQUIRES_MANAGEABLE_OFF'):remote.manageable(self.p)
+            # Without a kept error nothing is recorded as recovered.
+            remote._RECOVERED_ERROR=None
+            self.n['last_error']=None
+            remote.recover_retry(self.p,'recycle','raid1')
+            self.assertIsNone(remote._RECOVERED_ERROR)
+        remote._RECOVERED_ERROR=None
+
     def test_failure_state_targets_are_settled_but_others_are_not(self):
         base={'target_power_state':None,'reservation':None,'maintenance':False,'allocation_uuid':None,'instance_uuid':None}
         remote.retry_idle({**base,'provision_state':'clean failed','target_provision_state':'manageable'})

@@ -732,6 +732,24 @@ class RoundTwo(unittest.TestCase):
         self.assertEqual(order,['engine-done','verify'])
         self.assertEqual(self.engine.calls,[])
 
+    def test_manage_from_clean_failed_keeps_last_error_and_only_the_recovered_one_is_tolerated(self):
+        # Observed 2026-11-17: Ironic reached manageable but kept the clean-timeout last_error,
+        # so the wait judged the confirmed manage as uncertain although it had succeeded.
+        for recovered,ok in [(None,False),('SYN-CLEAN-TIMEOUT',True),('SYN-OTHER',False)]:
+            with self.subTest(recovered=recovered):
+                self.api.external_change('SYN',provision_state='clean failed',target_provision_state='manageable',
+                                         last_error='SYN-CLEAN-TIMEOUT')
+                with patch.object(remote,'_RECOVERED_ERROR',recovered):
+                    if ok:
+                        result=remote.api_call('ironic','baremetal','node','manage','SYN','--wait','300',write=True)
+                        self.assertNotIn('SYN-CLEAN-TIMEOUT',json.dumps(result))
+                    else:
+                        with self.assertRaises(remote.CliFailure):
+                            remote.api_call('ironic','baremetal','node','manage','SYN','--wait','300',write=True)
+                node_now=self.api.get_node('SYN')
+                self.assertEqual(node_now['provision_state'],'manageable')
+                self.assertEqual(node_now['last_error'],'SYN-CLEAN-TIMEOUT')
+
     def test_engine_done_with_drifted_readback_is_not_success(self):
         self.api.external_change('SYN',provision_state='cleaning')
         with patch.object(self.engine,'step',return_value={'outcome':'done','submit':None}):
