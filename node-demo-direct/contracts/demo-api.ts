@@ -236,6 +236,13 @@ export interface BatchAutoDeployStatus {
 export type BatchMemberStatus = 'pending'|'admitting'|'running'|'blocked'|'succeeded'|'failed'|'unknown'|'cancelled'
 export type BatchRunStatus = 'confirmed'|'dispatching'|'draining'|'paused_restart'|'needs_reconciliation'|'completed'|'partial'|'cancelled'|'closed_unresolved'
 export interface BatchListResponse { batches: BatchDeployBatch[]; defaultTemplate: string }
+export interface BatchConfigDriveTemplateSummary {
+  id: string; name: string; sha256: string; createdAt: string; updatedAt: string;
+}
+export interface BatchConfigDriveTemplate extends BatchConfigDriveTemplateSummary { text: string }
+export interface BatchConfigDriveTemplateList {
+  templates: BatchConfigDriveTemplateSummary[]; lastUsedId: string|null;
+}
 export interface BatchReconcileRequest {}
 export interface BatchCloseRequest { acknowledgeUnknown: boolean; confirmation: string }
 export interface BatchDeployBatch {

@@ -26,7 +26,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { tr, locale, setLocale } from './i18n'
 import { theme, toggleTheme } from './theme'
 import { demoApi, operationId } from './client'
-import type { ActionId, ActionPlan, Acceptance, AssetMetadata, BatchAutoDeployStatus, BatchDeployBatch, BatchReadyIpStatus, DemoState, GpuDetail, Job, Stage, StorageMode,StorageTarget,PowerTarget } from '../contracts/demo-api'
+import type { ActionId, ActionPlan, Acceptance, AssetMetadata, BatchAutoDeployStatus, BatchDeployBatch, DemoState, GpuDetail, Job, Stage, StorageMode,StorageTarget,PowerTarget } from '../contracts/demo-api'
 import FlowPanel from './components/FlowPanel.vue'
 import KvmPanel from './components/KvmPanel.vue'
 import JobLogPanel from './components/JobLogPanel.vue'
@@ -44,12 +44,10 @@ import BatchInspectDialog from './components/BatchInspectDialog.vue'
 import BatchReadyDialog from './components/BatchReadyDialog.vue'
 import BatchPrepareDialog from './components/BatchPrepareDialog.vue'
 import BatchEraseDialog from './components/BatchEraseDialog.vue'
-import BatchIpDialog from './components/BatchIpDialog.vue'
 import BatchRecycleDialog from './components/BatchRecycleDialog.vue'
 import BatchAcceptDialog from './components/BatchAcceptDialog.vue'
 import BatchCycleDialog from './components/BatchCycleDialog.vue'
 import BatchProgressBoard from './components/BatchProgressBoard.vue'
-import BatchReadyIpProgress from './components/BatchReadyIpProgress.vue'
 import BatchAutoDeployDialog from './components/BatchAutoDeployDialog.vue'
 import BatchAutoDeployProgress from './components/BatchAutoDeployProgress.vue'
 import {machineRemovalApi,onboardingApi,storageApprovalApi} from './onboarding-client'
@@ -303,16 +301,14 @@ const batchIpEnabled = computed(() => state.value?.capabilities.batchIp === true
 const batchRecycleEnabled = computed(() => state.value?.capabilities.batchRecycle === true)
 const batchAcceptEnabled = computed(() => state.value?.capabilities.batchAccept === true)
 const batchCycleEnabled = computed(() => state.value?.capabilities.batchCycle === true)
-const batchReadyWithIpEnabled = computed(() => state.value?.capabilities.batchReadyWithIp === true)
 const batchAutoDeployEnabled = computed(() => state.value?.capabilities.batchAutoDeploy === true)
-const batchAnyEnabled = computed(() => batchDeployEnabled.value || batchInspectEnabled.value || batchReadyEnabled.value || batchPrepareEnabled.value || batchEraseEnabled.value || batchIpEnabled.value || batchRecycleEnabled.value || batchAcceptEnabled.value || batchCycleEnabled.value || batchAutoDeployEnabled.value)
+const batchAnyEnabled = computed(() => batchDeployEnabled.value || batchInspectEnabled.value || batchReadyEnabled.value || batchPrepareEnabled.value || batchEraseEnabled.value || batchRecycleEnabled.value || batchAcceptEnabled.value || batchCycleEnabled.value || batchAutoDeployEnabled.value)
 const batchDispatchEnabled = computed(() => state.value?.capabilities.batchDispatch === true)
 const batchOpen = ref(false)
 const batchInspectOpen = ref(false)
 const batchReadyOpen = ref(false)
 const batchPrepareOpen = ref(false)
 const batchEraseOpen = ref(false)
-const batchIpOpen = ref(false)
 const batchRecycleOpen = ref(false)
 const batchAcceptOpen = ref(false)
 const batchCycleOpen = ref(false)
@@ -321,16 +317,6 @@ const batches = ref<BatchDeployBatch[]>([])
 const defaultBatchTemplate = ref('')
 let batchPollTimer: number | null = null
 let batchFetchInFlight = false
-
-/* ---------- Ready with IP Chain State & Polling ---------- */
-const CHAIN_STORAGE_KEY = 'aidc_active_ready_ip_chain'
-const activeChainId = ref<string>('')
-try {
-  const saved = sessionStorage.getItem(CHAIN_STORAGE_KEY)
-  if (saved) activeChainId.value = saved
-} catch { /* ignore */ }
-const activeChain = ref<BatchReadyIpStatus | null>(null)
-const boardSelectedBatchId = ref<string>('')
 
 /* ---------- W-21 Auto-Deploy Chain State & Polling ---------- */
 const AUTO_CHAIN_STORAGE_KEY = 'aidc_active_auto_deploy_chain'
@@ -374,10 +360,6 @@ const UNFINISHED_BATCH_STATUSES: BatchDeployBatch['status'][] = [
 const hasUnfinishedBatch = computed(() =>
   batches.value.some(b => UNFINISHED_BATCH_STATUSES.includes(b.status)),
 )
-const hasUnfinishedChain = computed(() => {
-  if (!activeChain.value) return Boolean(activeChainId.value)
-  return ['ip_running', 'ip_done', 'ready_running'].includes(activeChain.value.phase)
-})
 const hasUnfinishedAutoChain = computed(() => {
   if (!activeAutoChain.value) return Boolean(activeAutoChainId.value)
   return activeAutoChain.value.phase === 'running'
@@ -390,22 +372,17 @@ const autoChainBatchIds = computed(() => {
   return ids
 })
 const visibleBatches = computed(() => {
-  if (!batchAutoDeployEnabled.value) return batches.value
-  return batches.value.filter(b => {
-    if (UNFINISHED_BATCH_STATUSES.includes(b.status)) return true
-    const isAutoRelated = b.action === 'batch_recycle' || autoChainBatchIds.value.has(b.batchId)
-    return batchMode.value === 'auto' ? isAutoRelated : !isAutoRelated
-  })
+  if (!batchAutoDeployEnabled.value || batchMode.value === 'manual') {
+    return batches.value
+  }
+  return batches.value.filter(
+    b => !autoChainBatchIds.value.has(b.batchId) && UNFINISHED_BATCH_STATUSES.includes(b.status),
+  )
 })
 const showAutoDeployProgress = computed(() =>
   batchAnyEnabled.value
   && Boolean(activeAutoChain.value)
   && (batchMode.value === 'auto' || activeAutoChain.value!.phase === 'running'),
-)
-const showReadyIpProgress = computed(() =>
-  batchAnyEnabled.value
-  && Boolean(activeChain.value)
-  && (batchMode.value === 'manual' || ['ip_running', 'ip_done', 'ready_running'].includes(activeChain.value!.phase)),
 )
 const hasBlockingBatch = computed(() =>
   batches.value.some(b => ['dispatching', 'draining', 'paused_restart', 'needs_reconciliation'].includes(b.status))
@@ -422,23 +399,8 @@ function stopBatchPolling() {
 function scheduleBatchPoll() {
   stopBatchPolling()
   if (unmounted || document.hidden || !batchAnyEnabled.value) return
-  if (hasUnfinishedBatch.value || hasUnfinishedChain.value || hasUnfinishedAutoChain.value) {
+  if (hasUnfinishedBatch.value || hasUnfinishedAutoChain.value) {
     batchPollTimer = window.setTimeout(() => { void loadBatches() }, BATCH_POLL_MS)
-  }
-}
-
-async function loadChainStatus() {
-  if (!activeChainId.value) return
-  try {
-    const res = await demoApi.batchReadyIpGet(activeChainId.value)
-    activeChain.value = res
-  } catch (err: any) {
-    const msg = String(err?.message || err)
-    if (msg.includes('not found') || msg.includes('404')) {
-      activeChainId.value = ''
-      activeChain.value = null
-      try { sessionStorage.removeItem(CHAIN_STORAGE_KEY) } catch {}
-    }
   }
 }
 
@@ -473,9 +435,6 @@ async function loadBatches() {
     batches.value = res.batches ?? []
     defaultBatchTemplate.value = res.defaultTemplate ?? ''
     batchListFailed.value = false
-    if (activeChainId.value) {
-      await loadChainStatus()
-    }
     if (activeAutoChainId.value) {
       await loadAutoChainStatus()
     }
@@ -513,12 +472,6 @@ watch(batchPrepareEnabled, enabled => {
   }
 })
 
-watch(batchIpEnabled, enabled => {
-  if (!enabled) {
-    batchIpOpen.value = false
-  }
-})
-
 watch(batchRecycleEnabled, enabled => {
   if (!enabled) {
     batchRecycleOpen.value = false
@@ -550,19 +503,15 @@ watch(batchAnyEnabled, enabled => {
     batchReadyOpen.value = false
     batchPrepareOpen.value = false
     batchEraseOpen.value = false
-    batchIpOpen.value = false
     batchRecycleOpen.value = false
     batchAcceptOpen.value = false
     batchCycleOpen.value = false
     batchAutoDeployOpen.value = false
     batches.value = []
     defaultBatchTemplate.value = ''
-    activeChainId.value = ''
-    activeChain.value = null
     activeAutoChainId.value = ''
     activeAutoChain.value = null
     try {
-      sessionStorage.removeItem(CHAIN_STORAGE_KEY)
       sessionStorage.removeItem(AUTO_CHAIN_STORAGE_KEY)
     } catch {}
     stopBatchPolling()
@@ -600,11 +549,6 @@ function openBatchPrepareDialog() {
 function openBatchEraseDialog() {
   if (!batchEraseEnabled.value || !state.value?.capabilities.hardwareEnabled || anyBusy.value) return
   batchEraseOpen.value = true
-}
-
-function openBatchIpDialog() {
-  if (!batchIpEnabled.value || !state.value?.capabilities.hardwareEnabled || anyBusy.value) return
-  batchIpOpen.value = true
 }
 
 function openBatchRecycleDialog() {
@@ -654,14 +598,6 @@ interface BatchActionButton {
 }
 
 const batchActionButtons = computed<BatchActionButton[]>(() => [
-  {
-    id: 'batchIp',
-    testId: 'batch-ip-open',
-    label: tr('批次設定部署 IP'),
-    ariaLabel: tr('批次設定部署 IP'),
-    enabled: batchIpEnabled.value,
-    onClick: openBatchIpDialog,
-  },
   {
     id: 'batchPrepare',
     step: 2,
@@ -756,50 +692,12 @@ async function onBatchSubmitted(_batchId: string) {
   batchReadyOpen.value = false
   batchPrepareOpen.value = false
   batchEraseOpen.value = false
-  batchIpOpen.value = false
   batchRecycleOpen.value = false
   await loadBatches()
   try {
     applyState(await demoApi.state())
   } catch { /* ignore */ }
   schedulePoll()
-}
-
-async function onChainSubmitted(chainId: string) {
-  batchReadyOpen.value = false
-  activeChainId.value = chainId
-  try {
-    sessionStorage.setItem(CHAIN_STORAGE_KEY, chainId)
-  } catch { /* ignore */ }
-  await loadChainStatus()
-  await loadBatches()
-  try {
-    applyState(await demoApi.state())
-  } catch { /* ignore */ }
-  scheduleBatchPoll()
-  schedulePoll()
-}
-
-async function onCancelChain(chainId: string) {
-  try {
-    await demoApi.batchReadyIpCancel(chainId)
-    await loadChainStatus()
-    await loadBatches()
-  } catch (err) {
-    ElMessage.error(err instanceof Error ? tr(err.message) : String(err))
-  }
-}
-
-function onSelectChainBatch(batchId: string) {
-  boardSelectedBatchId.value = batchId
-}
-
-function onDismissChain() {
-  activeChainId.value = ''
-  activeChain.value = null
-  try {
-    sessionStorage.removeItem(CHAIN_STORAGE_KEY)
-  } catch { /* ignore */ }
 }
 
 async function onAutoChainSubmitted(chainId: string) {
@@ -847,6 +745,9 @@ async function onBatchUpdated(updated: BatchDeployBatch) {
     batches.value = next
   } else {
     batches.value = [updated, ...batches.value]
+  }
+  if (activeAutoChainId.value) {
+    void loadAutoChainStatus()
   }
   scheduleBatchPoll()
   try {
@@ -1689,11 +1590,9 @@ function fmtDiskSize(bytes: number): string {
             :open="batchReadyOpen"
             :assets="state.assets"
             :hardware-enabled="state.capabilities.hardwareEnabled"
-            :ready-with-ip-enabled="batchReadyWithIpEnabled"
             :busy="anyBusy"
             @close="batchReadyOpen = false"
             @submitted="onBatchSubmitted"
-            @submitted-chain="onChainSubmitted"
             @select-node="id => { batchReadyOpen = false; void onSelectMachine(id) }"
           />
           <BatchPrepareDialog
@@ -1715,16 +1614,6 @@ function fmtDiskSize(bytes: number): string {
             @close="batchEraseOpen = false"
             @submitted="onBatchSubmitted"
             @select-node="id => { batchEraseOpen = false; void onSelectMachine(id) }"
-          />
-          <BatchIpDialog
-            v-if="batchIpEnabled"
-            :open="batchIpOpen"
-            :assets="state.assets"
-            :hardware-enabled="state.capabilities.hardwareEnabled"
-            :busy="anyBusy"
-            @close="batchIpOpen = false"
-            @submitted="onBatchSubmitted"
-            @select-node="id => { batchIpOpen = false; void onSelectMachine(id) }"
           />
           <BatchRecycleDialog
             v-if="batchRecycleEnabled"
@@ -2028,21 +1917,14 @@ function fmtDiskSize(bytes: number): string {
           v-if="showAutoDeployProgress && activeAutoChain"
           :chain="activeAutoChain"
           :assets="state.assets"
-          :busy="anyBusy"
+          :batches="batches"
+          :batch-dispatch-enabled="batchDispatchEnabled"
+          :hardware-enabled="state.capabilities.hardwareEnabled"
+          :busy="switchBusy || anyBusy"
           @cancel="onCancelAutoChain"
-          @select-batch="onSelectChainBatch"
+          @batch-updated="onBatchUpdated"
           @select-node="onSelectMachine"
           @dismiss="onDismissAutoChain"
-        />
-        <BatchReadyIpProgress
-          v-if="showReadyIpProgress && activeChain"
-          :chain="activeChain"
-          :assets="state.assets"
-          :busy="anyBusy"
-          @cancel="onCancelChain"
-          @select-batch="onSelectChainBatch"
-          @select-node="onSelectMachine"
-          @dismiss="onDismissChain"
         />
         <BatchProgressBoard
           v-if="batchAnyEnabled && visibleBatches.length"
@@ -2050,7 +1932,6 @@ function fmtDiskSize(bytes: number): string {
           :batch-dispatch-enabled="batchDispatchEnabled"
           :hardware-enabled="state.capabilities.hardwareEnabled"
           :busy="switchBusy"
-          :selected-batch-id="boardSelectedBatchId"
           @updated="onBatchUpdated"
           @select-node="onSelectMachine"
         />

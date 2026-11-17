@@ -6,6 +6,7 @@ import { parseDocument } from 'yaml'
 import { validateConfigDrive, configDriveDefaults, configDriveLimit } from './configdrive.mjs'
 import { checkCloudConfig } from './cloudconfig.mjs'
 import { privateIPv4 } from './lan.mjs'
+import { object } from './batch-core.mjs'
 
 /**
  * @typedef {Object} BatchNodeInput
@@ -211,6 +212,24 @@ export function validateBatchTemplate(templateUserData) {
   }
 
   return { valid: errors.length === 0, errors, warnings }
+}
+
+// Both deployment requests and the saved library must reject plaintext credentials.
+export function batchTemplateIsValid(template) {
+  try {
+    if (!validateBatchTemplate(template).valid) return false
+    const data = parseDocument(template, { uniqueKeys: true }).toJS()
+    const hash = value => typeof value === 'string' && /^\$(1|5|6|y|2[aby])\$/.test(value)
+    const safePasswordFields = value => !object(value) || ['password', 'passwd', 'hashed_passwd', 'plain_text_passwd']
+      .every(key => value[key] == null || value[key] === '' || (key !== 'plain_text_passwd' && hash(value[key])))
+    if (!safePasswordFields(data) || (Array.isArray(data?.users) && !data.users.every(safePasswordFields))) return false
+    const change = data?.chpasswd
+    if (change?.list !== undefined && (typeof change.list !== 'string' || !change.list.trim().split('\n')
+      .every(line => line.indexOf(':') > 0 && hash(line.slice(line.indexOf(':') + 1).trim())))) return false
+    if (change?.users !== undefined && (!Array.isArray(change.users)
+      || !change.users.every(user => object(user) && user.type === 'hash' && hash(user.password)))) return false
+    return true
+  } catch { return false }
 }
 
 /**

@@ -1,4 +1,6 @@
-import type { ActionId, ActionPlan, Acceptance, AssetMetadata, BatchAcceptPreflightRequest, BatchAcceptPreflightResponse, BatchAcceptRequest, BatchAcceptResponse, BatchAutoDeployConfirmRequest, BatchAutoDeployConfirmResponse, BatchAutoDeployPlanResponse, BatchAutoDeployPreflightResponse, BatchAutoDeployRequest, BatchAutoDeployStatus, BatchCloseRequest, BatchConfirmRequest, BatchConfirmResponse, BatchCyclePreflightRequest, BatchCyclePreflightResponse, BatchCycleRequest, BatchCycleResponse, BatchDeployBatch, BatchErasePlanRequest, BatchErasePlanResponse, BatchErasePreflightRequest, BatchErasePreflightResponse, BatchInspectPlanRequest, BatchInspectPlanResponse, BatchInspectPreflightRequest, BatchInspectPreflightResponse, BatchIpPlanRequest, BatchIpPlanResponse, BatchIpPreflightRequest, BatchIpPreflightResponse, BatchListResponse, BatchPlanRequest, BatchPlanResponse, BatchPreflightRequest, BatchPreflightResponse, BatchPreparePlanRequest, BatchPreparePlanResponse, BatchPreparePreflightRequest, BatchPreparePreflightResponse, BatchReadyIpConfirmRequest, BatchReadyIpConfirmResponse, BatchReadyIpPlanRequest, BatchReadyIpPlanResponse, BatchReadyIpPreflightRequest, BatchReadyIpPreflightResponse, BatchReadyIpStatus, BatchReadyPlanRequest, BatchReadyPlanResponse, BatchReadyPreflightRequest, BatchReadyPreflightResponse, BatchRecyclePlanRequest, BatchRecyclePlanResponse, BatchRecyclePreflightRequest, BatchRecyclePreflightResponse, ConfigDriveDocument, DemoState, PowerTarget, StorageMode, StorageTarget } from '../contracts/demo-api'
+import type { ActionId, ActionPlan, Acceptance, AssetMetadata, BatchAcceptPreflightRequest, BatchAcceptPreflightResponse, BatchAcceptRequest, BatchAcceptResponse, BatchAutoDeployConfirmRequest, BatchAutoDeployConfirmResponse, BatchAutoDeployPlanResponse, BatchAutoDeployPreflightResponse, BatchAutoDeployRequest, BatchAutoDeployStatus, BatchCloseRequest, BatchConfirmRequest, BatchConfirmResponse, BatchCyclePreflightRequest, BatchCyclePreflightResponse, BatchCycleRequest, BatchCycleResponse, BatchDeployBatch, BatchErasePlanRequest, BatchErasePlanResponse, BatchErasePreflightRequest, BatchErasePreflightResponse, BatchInspectPlanRequest, BatchInspectPlanResponse, BatchInspectPreflightRequest, BatchInspectPreflightResponse, BatchListResponse, BatchPlanRequest, BatchPlanResponse, BatchPreflightRequest, BatchPreflightResponse, BatchPreparePlanRequest, BatchPreparePlanResponse, BatchPreparePreflightRequest, BatchPreparePreflightResponse, BatchReadyPlanRequest, BatchReadyPlanResponse, BatchReadyPreflightRequest, BatchReadyPreflightResponse, BatchRecyclePlanRequest, BatchRecyclePlanResponse, BatchRecyclePreflightRequest, BatchRecyclePreflightResponse, ConfigDriveDocument, DemoState, PowerTarget, StorageMode, StorageTarget } from '../contracts/demo-api'
+import type { BatchConfigDriveTemplate, BatchConfigDriveTemplateList, BatchConfigDriveTemplateSummary } from '../contracts/demo-api'
+const templatePath = '/batch-deploy/templates'
 let csrf = ''
 let selectedNode = ''
 let selectionRevision = 0
@@ -17,7 +19,10 @@ async function request<T>(path: string, method = 'GET', body?: unknown, ignoreNo
     method, headers: demoHeaders(),
     body: body === undefined ? undefined : JSON.stringify(body),
   })
-  const value = await response.json()
+  const value = await response.json().catch((error: unknown) => {
+    if (path.startsWith(templatePath)) throw new Error('無法處理 ConfigDrive 範本，請重新讀取清單。')
+    throw error
+  })
   if(!ignoreNodeSwitch && (nodeAtRequest!==selectedNode || revisionAtRequest!==selectionRevision))throw new Error('已切換機器，忽略前一台的回應；沒有自動重送')
   // Batch endpoints answer 4xx with fixed text. Anything else is unexpected, so never display it verbatim.
   if (ignoreNodeSwitch && response.status >= 500) throw new Error('批次服務發生錯誤；請查看目前狀態，不要重複送出。')
@@ -44,6 +49,12 @@ export const demoApi = {
   accept: (value: Acceptance) => request<DemoState>('/acceptance', 'POST', value),
   startCycle: (expectedCycleNumber:number) => request<DemoState>('/cycles','POST',{expectedCycleNumber,confirmed:true}),
   readConfigDrive:(versionId?:string)=>request<ConfigDriveDocument>('/configdrive/read','POST',versionId?{versionId}:{}),
+  batchTemplates:()=>request<BatchConfigDriveTemplateList>(templatePath,'GET',undefined,true),
+  batchTemplate:(id:string)=>request<BatchConfigDriveTemplate>(templatePath+'/'+encodeURIComponent(id),'GET',undefined,true),
+  createBatchTemplate:(name:string,text:string)=>request<BatchConfigDriveTemplateSummary>(templatePath,'POST',{name,text},true),
+  renameBatchTemplate:(id:string,name:string)=>request<BatchConfigDriveTemplateSummary>(templatePath+'/'+encodeURIComponent(id)+'/rename','POST',{name},true),
+  updateBatchTemplate:(id:string,text:string,expectedSha256:string)=>request<BatchConfigDriveTemplateSummary>(templatePath+'/'+encodeURIComponent(id)+'/update','POST',{text,expectedSha256},true),
+  deleteBatchTemplate:(id:string)=>request<{deleted:true}>(templatePath+'/'+encodeURIComponent(id)+'/delete','POST',{},true),
   saveConfigDrive:(text:string,expectedVersionId:string,label?:string)=>request<DemoState>('/configdrive/save','POST',{text,expectedVersionId,...(label?{label}:{})}),
   activateConfigDrive:(versionId:string,expectedVersionId:string)=>request<DemoState>('/configdrive/activate','POST',{versionId,expectedVersionId}),
   renameConfigDrive:(versionId:string,label:string)=>request<DemoState>('/configdrive/rename','POST',{versionId,label}),
@@ -58,15 +69,8 @@ export const demoApi = {
   batchInspectPlan:(input:BatchInspectPlanRequest)=>request<BatchInspectPlanResponse>('/batch/inspect/plans','POST',input,true),
   batchErasePreflight:(input:BatchErasePreflightRequest)=>request<BatchErasePreflightResponse>('/batch/erase/preflight','POST',input,true),
   batchErasePlan:(input:BatchErasePlanRequest)=>request<BatchErasePlanResponse>('/batch/erase/plans','POST',input,true),
-  batchIpPreflight:(input:BatchIpPreflightRequest)=>request<BatchIpPreflightResponse>('/batch/ip/preflight','POST',input,true),
-  batchIpPlan:(input:BatchIpPlanRequest)=>request<BatchIpPlanResponse>('/batch/ip/plans','POST',input,true),
   batchReadyPreflight:(input:BatchReadyPreflightRequest)=>request<BatchReadyPreflightResponse>('/batch/ready/preflight','POST',input,true),
   batchReadyPlan:(input:BatchReadyPlanRequest)=>request<BatchReadyPlanResponse>('/batch/ready/plans','POST',input,true),
-  batchReadyIpPreflight:(input:BatchReadyIpPreflightRequest)=>request<BatchReadyIpPreflightResponse>('/batch/ready-ip/preflight','POST',input,true),
-  batchReadyIpPlan:(input:BatchReadyIpPlanRequest)=>request<BatchReadyIpPlanResponse>('/batch/ready-ip/plans','POST',input,true),
-  batchReadyIpConfirm:(input:BatchReadyIpConfirmRequest)=>request<BatchReadyIpConfirmResponse>('/batch/ready-ip/execute','POST',input,true),
-  batchReadyIpGet:(chainId:string)=>request<BatchReadyIpStatus>('/batch/ready-ip/'+encodeURIComponent(chainId),'GET',undefined,true),
-  batchReadyIpCancel:(chainId:string)=>request<BatchReadyIpStatus>('/batch/ready-ip/'+encodeURIComponent(chainId)+'/cancel','POST',{},true),
   batchAutoDeployPreflight:(input:BatchAutoDeployRequest)=>request<BatchAutoDeployPreflightResponse>('/batch/auto-deploy/preflight','POST',input,true),
   batchAutoDeployPlan:(input:BatchAutoDeployRequest)=>request<BatchAutoDeployPlanResponse>('/batch/auto-deploy/plans','POST',input,true),
   batchAutoDeployConfirm:(input:BatchAutoDeployConfirmRequest)=>request<BatchAutoDeployConfirmResponse>('/batch/auto-deploy/execute','POST',input,true),

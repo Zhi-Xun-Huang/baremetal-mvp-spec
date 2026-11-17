@@ -6,7 +6,6 @@ import type {
   BatchAutoDeployStatus,
   BatchDeployBatch,
   BatchMemberStatus,
-  BatchReadyIpStatus,
   BatchRunStatus,
   DemoState,
   OsImage,
@@ -17,9 +16,7 @@ test.use({ serviceWorkers: 'block' })
 const origin = 'http://127.0.0.1:5374'
 const MODE_KEY = 'aidc_batch_operation_mode'
 const AUTO_CHAIN_KEY = 'aidc_active_auto_deploy_chain'
-const READY_IP_CHAIN_KEY = 'aidc_active_ready_ip_chain'
 const autoChainId = '00000000-0000-4000-8000-000000000101'
-const readyIpChainId = '00000000-0000-4000-8000-000000000102'
 const planId = '00000000-0000-4000-8000-000000000103'
 const noHan = /\p{Script=Han}/u
 
@@ -141,7 +138,10 @@ function makeBatch(batchId: string, action: BatchDeployBatch['action'], status: 
   }
 }
 
-function makeAutoChain(phase: BatchAutoDeployStatus['phase']): BatchAutoDeployStatus {
+function makeAutoChain(
+  phase: BatchAutoDeployStatus['phase'],
+  steps?: BatchAutoDeployStatus['steps'],
+): BatchAutoDeployStatus {
   return {
     chainId: autoChainId,
     planId,
@@ -150,7 +150,7 @@ function makeAutoChain(phase: BatchAutoDeployStatus['phase']): BatchAutoDeploySt
     stageDeadline: stamp(),
     reason: null,
     message: null,
-    steps: [
+    steps: steps ?? [
       { stage: 'inspect', status: phase === 'running' ? 'dispatching' : 'completed', batchId: null, batch: null },
     ],
     members: [
@@ -160,30 +160,6 @@ function makeAutoChain(phase: BatchAutoDeployStatus['phase']): BatchAutoDeploySt
         expectedIp: ipFor(0),
         stage: phase === 'running' ? 'inspect' : 'deploy',
         status: phase === 'running' ? 'running' : 'succeeded',
-        exclusion: null,
-      },
-    ],
-  }
-}
-
-function makeReadyIpChain(phase: BatchReadyIpStatus['phase']): BatchReadyIpStatus {
-  return {
-    chainId: readyIpChainId,
-    planId: 'plan-ready-ip',
-    phase,
-    deadline: stamp(),
-    reason: null,
-    message: null,
-    ipBatchId: 'batch-sub-ip',
-    readyBatchId: null,
-    ip: null,
-    ready: null,
-    members: [
-      {
-        nodeUuid: nodeId(1),
-        expectedIp: ipFor(1),
-        ipStatus: phase === 'completed' ? 'succeeded' : 'running',
-        readyStatus: null,
         exclusion: null,
       },
     ],
@@ -247,30 +223,28 @@ async function setupApp(
   page: Page,
   opts: {
     batchAutoDeploy?: boolean
+    hardwareEnabled?: boolean
     batches?: BatchDeployBatch[]
     autoChain?: BatchAutoDeployStatus
-    readyIpChain?: BatchReadyIpStatus
     withStartCycle?: boolean
+    onReconcile?: (batchId: string) => void
   } = {},
 ) {
   const initial = makeState(opts.batchAutoDeploy)
+  if (opts.hardwareEnabled !== undefined) {
+    initial.capabilities.hardwareEnabled = opts.hardwareEnabled
+  }
   const batches = opts.batches ?? []
   const autoChain = opts.autoChain
-  const readyIpChain = opts.readyIpChain
 
-  if (autoChain || readyIpChain) {
+  if (autoChain) {
     await page.addInitScript(
-      ({ aKey, aId, rKey, rId, hasA, hasR }) => {
-        if (hasA) sessionStorage.setItem(aKey, aId)
-        if (hasR) sessionStorage.setItem(rKey, rId)
+      ({ aKey, aId }) => {
+        sessionStorage.setItem(aKey, aId)
       },
       {
         aKey: AUTO_CHAIN_KEY,
         aId: autoChainId,
-        rKey: READY_IP_CHAIN_KEY,
-        rId: readyIpChainId,
-        hasA: Boolean(autoChain),
-        hasR: Boolean(readyIpChain),
       },
     )
   }
@@ -323,8 +297,12 @@ async function setupApp(
     if (path === `batch/auto-deploy/${autoChainId}` && autoChain) {
       return route.fulfill({ json: autoChain })
     }
-    if (path === `batch/ready-ip/${readyIpChainId}` && readyIpChain) {
-      return route.fulfill({ json: readyIpChain })
+    const recMatch = path.match(/^batch-deploy\/batches\/([^/]+)\/reconcile$/)
+    if (recMatch && req.method() === 'POST') {
+      const targetId = decodeURIComponent(recMatch[1]!)
+      opts.onReconcile?.(targetId)
+      const matched = batches.find(b => b.batchId === targetId) ?? batches[0]
+      if (matched) return route.fulfill({ json: { batch: matched } })
     }
     return route.fulfill({ status: 404, json: { error: 'Unexpected synthetic route' } })
   })
@@ -342,7 +320,6 @@ test('without batchAutoDeploy capability, toggle is hidden and fixed to manual m
   await expect(page.getByTestId('batch-mode-toggle')).toHaveCount(0)
   await expect(page.getByTestId('batch-auto-deploy-open')).toHaveCount(0)
   await expect(byActions(page)).toHaveText([
-    '批次設定部署 IP',
     '2批次回收至可管理',
     '3批次盤點',
     '4批次擦除',
@@ -368,7 +345,6 @@ test('default full-auto mode shows auto deploy, accept, recycle and start-cycle;
   await page.getByTestId('batch-mode-manual').click()
   await expect(page.getByTestId('batch-auto-deploy-open')).toHaveCount(0)
   await expect(byActions(page)).toHaveText([
-    '批次設定部署 IP',
     '2批次回收至可管理',
     '3批次盤點',
     '4批次擦除',
@@ -397,7 +373,6 @@ test('localStorage persists mode across reloads and falls back to auto on corrup
   await page.reload()
   await page.getByTestId('tab-batch').click()
   await expect(byActions(page)).toHaveText([
-    '批次設定部署 IP',
     '2批次回收至可管理',
     '3批次盤點',
     '4批次擦除',
@@ -442,43 +417,48 @@ test('localStorage persists mode across reloads and falls back to auto on corrup
   await expect(page.getByTestId('batch-auto-deploy-open')).toHaveCount(0)
 })
 
-test('progress cards filter by mode for finished batches while keeping running batches visible in both modes', async ({ page }) => {
-  const finishedDeploy = makeBatch('done-dep-1', 'batch_deploy', 'completed')
-  const runningInspect = makeBatch('run-insp-1', 'batch_inspect', 'dispatching')
-  const finishedRecycle = makeBatch('done-rec-1', 'batch_recycle', 'completed')
+test('auto mode hides chain and finished batches from bottom board while keeping unrelated unfinished batches visible in both modes', async ({ page }) => {
+  const chainInspect = makeBatch('chain-in', 'batch_inspect', 'completed')
+  const chainErase = makeBatch('chain-er', 'batch_erase', 'dispatching')
+  const unrelatedRunning = makeBatch('run-insp', 'batch_inspect', 'dispatching')
+  const unrelatedReconcile = makeBatch('rec-eras', 'batch_erase', 'needs_reconciliation')
+  const unrelatedDone = makeBatch('done-dep', 'batch_deploy', 'completed')
 
   await setupApp(page, {
     batchAutoDeploy: true,
-    batches: [finishedDeploy, runningInspect, finishedRecycle],
-    autoChain: makeAutoChain('completed'),
-    readyIpChain: makeReadyIpChain('ip_running'),
+    batches: [chainInspect, chainErase, unrelatedRunning, unrelatedReconcile, unrelatedDone],
+    autoChain: makeAutoChain('completed', [
+      { stage: 'inspect', status: 'completed', batchId: chainInspect.batchId, batch: null },
+      { stage: 'erase', status: 'dispatching', batchId: chainErase.batchId, batch: null },
+    ]),
   })
 
   // Auto mode (default):
   // - completed autoChain visible
-  // - ip_running readyIpChain visible (still running!)
-  // - board shows runningInspect + finishedRecycle, hides finishedDeploy
+  // - bottom board shows unrelated unfinished batches (dispatching, needs_reconciliation)
+  // - bottom board hides autoChain sub-batches and completed non-chain batches
   await expect(page.getByTestId('batch-auto-deploy-chain')).toBeVisible()
-  await expect(page.getByTestId('batch-ready-ip-chain')).toBeVisible()
   const selector = page.getByTestId('batch-board').locator('.batch-select')
   await selector.click()
   const visiblePopper = page.locator('.el-select-dropdown:visible')
   await expect(visiblePopper.getByRole('option', { name: /#run-insp/ })).toBeVisible()
-  await expect(visiblePopper.getByRole('option', { name: /#done-rec/ })).toBeVisible()
+  await expect(visiblePopper.getByRole('option', { name: /#rec-eras/ })).toBeVisible()
+  await expect(visiblePopper.getByRole('option', { name: /#chain-in/ })).toHaveCount(0)
+  await expect(visiblePopper.getByRole('option', { name: /#chain-er/ })).toHaveCount(0)
   await expect(visiblePopper.getByRole('option', { name: /#done-dep/ })).toHaveCount(0)
   await page.keyboard.press('Escape')
 
   // Switch to Manual mode:
   // - completed autoChain hidden
-  // - ip_running readyIpChain still visible
-  // - board shows finishedDeploy + runningInspect, hides finishedRecycle
+  // - bottom board shows all batches (finished + unfinished)
   await page.getByTestId('batch-mode-manual').click()
   await expect(page.getByTestId('batch-auto-deploy-chain')).toHaveCount(0)
-  await expect(page.getByTestId('batch-ready-ip-chain')).toBeVisible()
   await selector.click()
-  await expect(visiblePopper.getByRole('option', { name: /#done-dep/ })).toBeVisible()
   await expect(visiblePopper.getByRole('option', { name: /#run-insp/ })).toBeVisible()
-  await expect(visiblePopper.getByRole('option', { name: /#done-rec/ })).toHaveCount(0)
+  await expect(visiblePopper.getByRole('option', { name: /#rec-eras/ })).toBeVisible()
+  await expect(visiblePopper.getByRole('option', { name: /#chain-in/ })).toBeVisible()
+  await expect(visiblePopper.getByRole('option', { name: /#chain-er/ })).toBeVisible()
+  await expect(visiblePopper.getByRole('option', { name: /#done-dep/ })).toBeVisible()
   await page.keyboard.press('Escape')
 })
 
@@ -486,17 +466,87 @@ test('running auto-deploy chain remains visible in manual mode without cancellin
   await setupApp(page, {
     batchAutoDeploy: true,
     autoChain: makeAutoChain('running'),
-    readyIpChain: makeReadyIpChain('completed'),
   })
 
-  // Auto mode: running autoChain visible, completed readyIpChain hidden
   await expect(page.getByTestId('batch-auto-deploy-chain')).toBeVisible()
-  await expect(page.getByTestId('batch-ready-ip-chain')).toHaveCount(0)
 
-  // Manual mode: running autoChain STILL visible, completed readyIpChain becomes visible
+  // Manual mode: running autoChain stays visible
   await page.getByTestId('batch-mode-manual').click()
   await expect(page.getByTestId('batch-auto-deploy-chain')).toBeVisible()
-  await expect(page.getByTestId('batch-ready-ip-chain')).toBeVisible()
+})
+
+test('expanding a stage inside auto-deploy card shows native board with actions and collapses cleanly; 390px dark English passes', async ({ page }) => {
+  const reconciled: string[] = []
+  const chainIpBatch = makeBatch('chain-ip', 'batch_ip', 'needs_reconciliation')
+  chainIpBatch.counts.running = 0
+  chainIpBatch.counts.unknown = 1
+  chainIpBatch.unresolvedCount = 1
+  chainIpBatch.members[0]!.status = 'unknown'
+
+  await setupApp(page, {
+    batchAutoDeploy: true,
+    batches: [chainIpBatch],
+    autoChain: makeAutoChain('needs_reconciliation', [
+      { stage: 'inspect', status: 'completed', batchId: null, batch: null },
+      { stage: 'ip', status: 'needs_reconciliation', batchId: chainIpBatch.batchId, batch: null },
+    ]),
+    onReconcile: id => reconciled.push(id),
+  })
+
+  const chainCard = page.getByTestId('batch-auto-deploy-chain')
+  await expect(chainCard).toBeVisible()
+  // Sub-batch belonging to autoChain must NOT be rendered in standalone bottom board
+  await expect(page.locator('.batch-tab-pane > [data-testid="batch-board"]')).toHaveCount(0)
+
+  const toggleBtn = page.getByTestId('batch-auto-deploy-step-toggle-ip')
+  await expect(toggleBtn).toContainText('展開看板（#chain-ip）')
+  await toggleBtn.click()
+
+  const embedded = page.getByTestId('batch-auto-deploy-embedded-board')
+  await expect(embedded).toBeVisible()
+  await expect(embedded.getByTestId('batch-board')).toContainText('批次設定部署 IP 看板')
+  await expect(embedded.getByTestId('batch-cancel')).toBeVisible()
+  await expect(embedded.getByTestId('batch-close')).toBeVisible()
+
+  const reconcileBtn = embedded.getByTestId('batch-reconcile')
+  await expect(reconcileBtn).toBeEnabled()
+  await reconcileBtn.click()
+  await expect.poll(() => reconciled).toEqual(['chain-ip'])
+
+  // Check English + Dark + 390px while expanded
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.getByTestId('language-toggle').click()
+  await page.getByTestId('theme-toggle').click()
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+  await expect(toggleBtn).toContainText('Collapse Board (#chain-ip)')
+  await expect(chainCard).not.toContainText(noHan)
+  await expect.poll(() =>
+    chainCard.evaluate(el => Math.max(document.documentElement.scrollWidth - innerWidth, el.scrollWidth - el.clientWidth)),
+  ).toBeLessThanOrEqual(1)
+
+  // Collapse again
+  await toggleBtn.click()
+  await expect(embedded).toHaveCount(0)
+  await expect(toggleBtn).toContainText('Expand Board (#chain-ip)')
+})
+
+test('embedded board respects hardwareEnabled read-only gate', async ({ page }) => {
+  const chainEraseBatch = makeBatch('chain-er-ro', 'batch_erase', 'needs_reconciliation')
+  await setupApp(page, {
+    batchAutoDeploy: true,
+    hardwareEnabled: false,
+    batches: [chainEraseBatch],
+    autoChain: makeAutoChain('needs_reconciliation', [
+      { stage: 'erase', status: 'needs_reconciliation', batchId: chainEraseBatch.batchId, batch: null },
+    ]),
+  })
+
+  await page.getByTestId('batch-auto-deploy-step-toggle-erase').click()
+  const embedded = page.getByTestId('batch-auto-deploy-embedded-board')
+  await expect(embedded).toBeVisible()
+  await expect(embedded.getByTestId('batch-reconcile')).toBeDisabled()
+  await expect(embedded.getByTestId('batch-cancel')).toBeDisabled()
+  await expect(embedded.getByTestId('batch-close')).toBeDisabled()
 })
 
 async function selectOption(page: Page, testId: string, option: string | RegExp) {

@@ -182,6 +182,28 @@ function fixture(t, { count=2, withIp=false, raid=false, leaveVif=false, availab
     get fleet(){return fleet}, jump(ms){offset=ms}, restart(){close();open()} }
 }
 
+for (const matches of [true,false]) test('T121 auto execute tracks only a confirmed exact saved template, match='+matches, async t => {
+  const f=fixture(t,{count:1}), templates=f.fleet.batchConfigDriveTemplates()
+  const marker='SYN_AUTO_TEMPLATE_801'
+  let leakedToLog=false
+  for (const method of ['log','info','warn','error']) t.mock.method(console,method,(...args)=>{
+    leakedToLog ||= args.some(value=>String(value).includes(marker))
+  })
+  f.input.template='#cloud-config\n# '+marker+'\n'
+  const saved=templates.mutate('create',undefined,{name:'Synthetic',text:f.input.template+(matches?'':'# changed\n')})
+  const plan=await f.make(), value=consent(plan)
+  assert.equal(templates.list().lastUsedId,null)
+  await assert.rejects(f.chain().confirm({...value,overwriteDisks:false},operator),{code:'BATCH_CONSENT_REQUIRED'})
+  assert.equal(templates.list().lastUsedId,null)
+  const {chainId}=await f.chain().confirm(value,operator)
+  assert.equal(templates.list().lastUsedId,matches?saved.id:null)
+  const result=await f.run(chainId)
+  assert.equal(result.phase,'completed')
+  assert.equal(JSON.stringify({result,jobs:f.node(0).store.jobs()}).includes(marker),false)
+  assert.equal(leakedToLog,false)
+  assert.equal(templates.list().lastUsedId,matches?saved.id:null)
+})
+
 for (const withIp of [false,true]) test('native chain completes across every stage restart, IP='+withIp, async t => {
   const f=fixture(t,{withIp,leaveVif:withIp,raid:withIp}), id=await f.begin()
   const result=await f.run(id,{restart:true,afterStep(stage){

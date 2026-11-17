@@ -1,4 +1,5 @@
 import { defaultBatchActions } from './batch-actions.mjs'
+import { ensureBatchTemplateSchema, markBatchTemplateUsed } from './batch-configdrive-templates.mjs'
 import { DatabaseSync } from 'node:sqlite'
 import { randomUUID } from 'node:crypto'
 import { batchDigest, batchError, batchOperator, parseBatchConfirmation, publicBatchPlan, verifyBatchConfirmation } from './batch-plan.mjs'
@@ -47,6 +48,7 @@ export class BatchStore {
         node_uuid TEXT PRIMARY KEY, chain_id TEXT NOT NULL REFERENCES batch_auto_chains(id)
       );`)
     this.transaction(() => {
+      ensureBatchTemplateSchema(this.db)
       const columns = this.db.prepare('PRAGMA table_info(batch_runs)').all().map(column => column.name)
       if (!columns.includes('dispatch_deadline_at')) this.db.exec('ALTER TABLE batch_runs ADD COLUMN dispatch_deadline_at TEXT')
       if (!columns.includes('reconcile_token')) this.db.exec('ALTER TABLE batch_runs ADD COLUMN reconcile_token TEXT')
@@ -67,7 +69,7 @@ export class BatchStore {
   }
 
   confirm(rawInput, rawOperator, fleet, options = {}) {
-    return this.transaction(() => this.confirmInTransaction(rawInput, rawOperator, fleet, options))
+    return this.transaction(() => this.confirmInTransaction(rawInput, rawOperator, fleet, { ...options, recordTemplateUse: true }))
   }
 
   // Chain confirmation uses the same transaction for the native batch,
@@ -102,6 +104,8 @@ export class BatchStore {
     const insert = this.db.prepare("INSERT INTO batch_members(id,batch_id,node_uuid,position,status,child_idem) VALUES(?,?,?,?,'pending',?)")
     for (const [position, member] of stored.plan.members.entries()) insert.run(randomUUID(), batchId, member.nodeUuid, position, randomUUID())
     this.db.prepare('UPDATE batch_plans SET consumed=1 WHERE id=?').run(input.planId)
+    if (options.recordTemplateUse && stored.plan.action === 'batch_deploy')
+      markBatchTemplateUsed(this.db, stored.plan.request?.template)
     return { batchId }
   }
 

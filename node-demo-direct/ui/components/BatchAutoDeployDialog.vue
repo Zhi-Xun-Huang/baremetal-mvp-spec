@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { tr, locale } from '../i18n'
 import { demoApi, operationId } from '../client'
+import BatchConfigDriveTemplatePicker from './BatchConfigDriveTemplatePicker.vue'
 import { isPrivateV4, parseIpv4 } from '../ip-utils'
 import type {
   BatchAutoDeployConfirmRequest,
@@ -166,6 +167,7 @@ const namingPadWidth = ref(2)
 const nodeHostnameMap = ref<Record<string, string>>({})
 // Never persist template to localStorage / sessionStorage / URL or log to console.
 const templateText = ref('')
+const templatePending = ref(false)
 
 // Optional Deployment IP
 const withIp = ref(false)
@@ -384,7 +386,7 @@ const missingStorageSelection = computed(() => {
 })
 
 const canRunPreflight = computed(() => {
-  if (!props.hardwareEnabled || anyBusy.value || preflightLoading.value) return false
+  if (!props.hardwareEnabled || anyBusy.value || preflightLoading.value || templatePending.value) return false
   if (!selectedNodeUuids.value.length || tooManySelected.value) return false
   if (!selectedImageId.value || !templateText.value.trim()) return false
   if (missingStorageSelection.value) return false
@@ -727,7 +729,7 @@ onBeforeUnmount(() => {
     />
 
     <!-- STEP 1: Selection & Parameters -->
-    <div v-if="step === 'select'" class="batch-stage-select" data-testid="batch-auto-deploy-step-select">
+    <div v-show="step === 'select'" class="batch-stage-select" data-testid="batch-auto-deploy-step-select">
       <div class="auto-param-row">
         <div class="auto-param-field">
           <div class="confirm-subhead">{{ tr('1. 選擇共用核准映像') }}</div>
@@ -1038,19 +1040,12 @@ onBeforeUnmount(() => {
 
       <!-- ConfigDrive Template -->
       <div class="confirm-subhead">{{ tr('4. 共用 ConfigDrive 範本（user_data / #cloud-config）') }}</div>
-      <el-input
-        v-model="templateText"
-        type="textarea"
-        :rows="8"
-        data-testid="batch-auto-deploy-template"
-        class="batch-template-input"
-        :disabled="anyBusy"
-        :placeholder="tr('請輸入 #cloud-config 共用範本')"
-      />
+      <BatchConfigDriveTemplatePicker v-model="templateText" :open="open" :default-template="defaultTemplate"
+        input-id="batch-auto-deploy-template" :rows="8" :disabled="anyBusy" @busy="templatePending = $event" />
     </div>
 
     <!-- STEP 2: Preflight Results -->
-    <div v-else-if="step === 'preflight'" class="batch-stage-preflight" data-testid="batch-auto-deploy-preflight">
+    <div v-if="step === 'preflight'" class="batch-stage-preflight" data-testid="batch-auto-deploy-preflight">
       <el-alert
         class="demo-alert"
         :type="!selectionChangedSincePreflight && preflightEligible ? 'success' : 'warning'"
@@ -1145,7 +1140,7 @@ onBeforeUnmount(() => {
     </div>
 
     <!-- STEP 3: Frozen Plan Confirmation -->
-    <div v-else class="batch-stage-confirm" data-testid="batch-auto-deploy-review">
+    <div v-if="step === 'confirm'" class="batch-stage-confirm" data-testid="batch-auto-deploy-review">
       <div v-if="frozenPlan" class="batch-plan-header">
         <div>
           <strong>{{ tr('凍結計畫 ID：') }}</strong><span class="mono">{{ frozenPlan.id }}</span>
@@ -1491,9 +1486,6 @@ onBeforeUnmount(() => {
   flex: 1;
   min-width: 200px;
   max-width: 100%;
-}
-.batch-template-input {
-  margin-top: 6px;
 }
 .batch-node-issues {
   margin-top: 8px;

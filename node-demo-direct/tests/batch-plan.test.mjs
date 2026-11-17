@@ -84,6 +84,35 @@ test('plans freeze explicit node parameters and confirm pending members with zer
   assert.doesNotMatch(JSON.stringify({ response, batch }), /AAAASYNTHETIC_OPS_KEY|cloud-config|"text"|"template"|privatePlan/)
 })
 
+test('T121 manual execute remembers only a newly confirmed exact template and clears it on deletion', t => {
+  const {fleet,input,nodes}=readyRig(t,1)
+  const templates=fleet.batchConfigDriveTemplates(), marker='SYN_TEMPLATE_EXEC_817'
+  const text=input.template+'# '+marker+'\n'
+  const saved=templates.mutate('create',undefined,{name:'Remembered',text})
+  const other=templates.mutate('create',undefined,{name:'Other',text:input.template})
+  const operator='operator-A'
+  const planFor=template=>fleet.batchPlan({...input,template},operator).plan
+  const first=confirmInput(planFor(input.template))
+  assert.equal(templates.list().lastUsedId,null)
+  assert.throws(()=>fleet.batchConfirm({...first,overwriteDisks:false},operator))
+  assert.equal(templates.list().lastUsedId,null)
+  const accepted=fleet.batchConfirm(first,operator)
+  assert.equal(templates.list().lastUsedId,other.id)
+  const release=id=>{fleet.batchDatabase().cancel(id);fleet.batchDatabase().finish(id)}
+  release(accepted.batchId)
+  const edited=fleet.batchConfirm(confirmInput(planFor(text+'# edited\n')),operator)
+  assert.equal(templates.list().lastUsedId,other.id)
+  release(edited.batchId)
+  const exact=fleet.batchConfirm(confirmInput(planFor(text)),operator)
+  assert.equal(templates.list().lastUsedId,saved.id)
+  const publicData={list:fleet.batchList(),batch:fleet.batchGet(exact.batchId),jobs:nodes[0].store.jobs()}
+  assert.equal(JSON.stringify(publicData).includes(marker),false)
+  assert.equal(fleet.batchConfirm(first,operator).batchId,accepted.batchId)
+  assert.equal(templates.list().lastUsedId,saved.id)
+  templates.mutate('delete',saved.id,{})
+  assert.equal(templates.list().lastUsedId,null)
+})
+
 test('canonical digest is independent of object key order and covers every frozen leaf', t => {
   const { fleet, input } = readyRig(t)
   const options = { now: Date.now(), id: randomUUID(), ipaBaseline: { kernel: randomUUID(), revision: 'synthetic-1' } }

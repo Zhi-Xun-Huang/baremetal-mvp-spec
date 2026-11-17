@@ -15,7 +15,6 @@ const props = defineProps<{
   batchDispatchEnabled: boolean
   hardwareEnabled: boolean
   busy: boolean
-  selectedBatchId?: string
 }>()
 
 const emit = defineEmits<{
@@ -40,24 +39,11 @@ watch(
       selectedBatchId.value = ''
       return
     }
-    if (props.selectedBatchId && list.some(b => b.batchId === props.selectedBatchId)) {
-      selectedBatchId.value = props.selectedBatchId
-      return
-    }
     if (!selectedBatchId.value || !list.some(b => b.batchId === selectedBatchId.value)) {
       selectedBatchId.value = list[0]!.batchId
     }
   },
   { immediate: true },
-)
-
-watch(
-  () => props.selectedBatchId,
-  id => {
-    if (id && props.batches.some(b => b.batchId === id)) {
-      selectedBatchId.value = id
-    }
-  },
 )
 
 const currentBatch = computed<BatchDeployBatch | null>(() => {

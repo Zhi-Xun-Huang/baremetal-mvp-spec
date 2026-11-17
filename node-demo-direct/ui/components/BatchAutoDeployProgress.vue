@@ -1,25 +1,37 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { ElMessageBox } from 'element-plus'
 import { tr, locale } from '../i18n'
+import BatchProgressBoard from './BatchProgressBoard.vue'
 import type {
   BatchAutoDeployStage,
   BatchAutoDeployStatus,
+  BatchDeployBatch,
   BatchMemberStatus,
   BatchPreflightIssue,
   BatchRunStatus,
   DemoState,
 } from '../../contracts/demo-api'
 
-const props = defineProps<{
-  chain: BatchAutoDeployStatus
-  assets: DemoState['assets']
-  busy: boolean
-}>()
+const props = withDefaults(
+  defineProps<{
+    chain: BatchAutoDeployStatus
+    assets: DemoState['assets']
+    batches?: BatchDeployBatch[]
+    batchDispatchEnabled?: boolean
+    hardwareEnabled?: boolean
+    busy: boolean
+  }>(),
+  {
+    batches: () => [],
+    batchDispatchEnabled: false,
+    hardwareEnabled: false,
+  },
+)
 
 const emit = defineEmits<{
   (e: 'cancel', chainId: string): void
-  (e: 'select-batch', batchId: string): void
+  (e: 'batch-updated', batch: BatchDeployBatch): void
   (e: 'select-node', nodeUuid: string): void
   (e: 'dismiss'): void
 }>()
@@ -167,6 +179,27 @@ function stepFor(stage: BatchAutoDeployStage) {
   return props.chain.steps.find(s => s.stage === stage)
 }
 
+const expandedBatchId = ref('')
+
+watch(() => props.chain.chainId, () => {
+  expandedBatchId.value = ''
+})
+
+function resolveStepBatch(step: BatchAutoDeployStatus['steps'][number] | undefined): BatchDeployBatch | null {
+  if (!step?.batchId) return null
+  return props.batches.find(b => b.batchId === step.batchId) ?? step.batch ?? null
+}
+
+const expandedBatch = computed<BatchDeployBatch | null>(() => {
+  if (!expandedBatchId.value) return null
+  const step = props.chain.steps.find(s => s.batchId === expandedBatchId.value)
+  return resolveStepBatch(step) ?? props.batches.find(b => b.batchId === expandedBatchId.value) ?? null
+})
+
+function toggleStepBoard(batchId: string) {
+  expandedBatchId.value = expandedBatchId.value === batchId ? '' : batchId
+}
+
 async function onConfirmCancel() {
   try {
     await ElMessageBox.confirm(
@@ -283,6 +316,7 @@ async function onConfirmCancel() {
         :class="{
           'is-active': stepFor(stage)?.status === 'started' || stepFor(stage)?.status === 'dispatching' || stepFor(stage)?.status === 'confirmed',
           'is-skipped': stepFor(stage)?.status === 'skipped',
+          'is-expanded': Boolean(stepFor(stage)?.batchId && expandedBatchId === stepFor(stage)?.batchId),
         }"
         :data-testid="`batch-auto-deploy-step-${stage}`"
       >
@@ -296,16 +330,33 @@ async function onConfirmCancel() {
             {{ stepStatusLabel(stepFor(stage)?.status) }}
           </el-tag>
           <el-button
-            v-if="stepFor(stage)?.batchId"
+            v-if="stepFor(stage)?.batchId && resolveStepBatch(stepFor(stage))"
             link
             type="primary"
             class="batch-link-btn"
-            @click="emit('select-batch', stepFor(stage)!.batchId!)"
+            :data-testid="`batch-auto-deploy-step-toggle-${stage}`"
+            :aria-expanded="expandedBatchId === stepFor(stage)!.batchId"
+            @click="toggleStepBoard(stepFor(stage)!.batchId!)"
           >
-            {{ tr('批次 ID：{id}', { id: stepFor(stage)!.batchId! }) }}
+            {{
+              expandedBatchId === stepFor(stage)!.batchId
+                ? tr('收起看板（#{id}）', { id: stepFor(stage)!.batchId!.slice(0, 8) })
+                : tr('展開看板（#{id}）', { id: stepFor(stage)!.batchId!.slice(0, 8) })
+            }}
           </el-button>
         </div>
       </div>
+    </div>
+
+    <div v-if="expandedBatch" class="embedded-step-board" data-testid="batch-auto-deploy-embedded-board">
+      <BatchProgressBoard
+        :batches="[expandedBatch]"
+        :batch-dispatch-enabled="batchDispatchEnabled"
+        :hardware-enabled="hardwareEnabled"
+        :busy="busy"
+        @updated="emit('batch-updated', $event)"
+        @select-node="emit('select-node', $event)"
+      />
     </div>
 
     <!-- Per-member Status List -->
@@ -431,6 +482,16 @@ async function onConfirmCancel() {
 }
 .auto-step-card.is-skipped {
   opacity: 0.78;
+}
+.auto-step-card.is-expanded {
+  border-color: var(--el-color-primary, #465fff);
+  box-shadow: 0 0 0 1px var(--el-color-primary, #465fff);
+}
+.embedded-step-board {
+  margin-bottom: 14px;
+}
+.embedded-step-board :deep(.batch-board) {
+  margin-bottom: 0;
 }
 .stage-label {
   font-size: 12.5px;

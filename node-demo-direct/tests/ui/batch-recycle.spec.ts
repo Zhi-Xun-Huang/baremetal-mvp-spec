@@ -469,10 +469,9 @@ test('09 390px viewport fits selection and review without horizontal overflow', 
   await checkOverflow()
 })
 
-test('10 screenshot: 1440x900 dark theme batch operations with all 7 buttons and badges', async ({ page }) => {
+test('10 screenshot: 1440x900 dark theme batch operations with all 6 buttons and badges', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   const s = state()
-  s.capabilities.batchIp = true
   s.capabilities.batchPrepare = true
   s.capabilities.batchInspect = true
   s.capabilities.batchErase = true
@@ -486,9 +485,8 @@ test('10 screenshot: 1440x900 dark theme batch operations with all 7 buttons and
   await page.getByTestId('theme-toggle').click()
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
 
-  // Verify all 7 buttons are visible
+  // Verify all 6 buttons are visible
   const actions = page.getByTestId('batch-actions')
-  await expect(actions.getByTestId('batch-ip-open')).toBeVisible()
   await expect(actions.getByTestId('batch-prepare-open')).toBeVisible()
   await expect(actions.getByTestId('batch-inspect-open')).toBeVisible()
   await expect(actions.getByTestId('batch-erase-open')).toBeVisible()

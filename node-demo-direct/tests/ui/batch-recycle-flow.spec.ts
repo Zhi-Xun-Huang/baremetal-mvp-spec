@@ -86,7 +86,6 @@ async function noOverflow(page: Page, dialogTestId?: string) {
 }
 
 const buttons = [
-  ['batchIp', 'batch-ip-open', null, 'batch/ip'],
   ['batchPrepare', 'batch-prepare-open', 2, 'batch/prepare'],
   ['batchInspect', 'batch-inspect-open', 3, 'batch/inspect'],
   ['batchErase', 'batch-erase-open', 4, 'batch/erase'],

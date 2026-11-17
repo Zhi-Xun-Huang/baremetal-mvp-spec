@@ -4,6 +4,7 @@ import { batchDigest, batchError, BATCH_PLAN_TTL_MS, only, uuid } from './batch-
 import { batchOperator, createBatchPlan, parseBatchConfirmation, parseBatchPlan } from './batch-plan.mjs'
 import { normalizeBatchIPv4, normalizeBatchMac, renderBatchConfigDrives, generateBatchHostnames, checkBatchHostnames } from './batch-configdrive.mjs'
 import { observeBatchIp } from './batch-ip.mjs'
+import { markBatchTemplateUsed } from './batch-configdrive-templates.mjs'
 import { approvalDisks, inventoryFresh, storageTarget } from './domain.mjs'
 import { currentIpa } from './ipa-baseline.mjs'
 
@@ -362,6 +363,7 @@ export class BatchAutoDeploy {
         this.db.prepare('INSERT INTO batch_auto_reservations(node_uuid,chain_id) VALUES(?,?)').run(member.nodeUuid,row.id)
       this.launch({ ...row, state }, row.plan.members.filter(member => member.prepareRequired),
         undefined, { nativeFleet, strict: cycleMembers.length > 0 })
+      markBatchTemplateUsed(this.db, row.request.template)
       return { chainId: row.id }
     })
     this.wake()

@@ -1,28 +1,10 @@
 import { createHash } from 'node:crypto'
 import { snapshotHash, storageTarget } from './domain.mjs'
 import { currentIpa } from './ipa-baseline.mjs'
-import { parseDocument } from 'yaml'
-import { normalizeBatchMac, normalizeBatchIPv4, renderBatchConfigDrives, validateBatchTemplate, validateHostname } from './batch-configdrive.mjs'
-import { batchDigest, batchError, uuid, object, only } from './batch-core.mjs'
+import { normalizeBatchMac, normalizeBatchIPv4, renderBatchConfigDrives, batchTemplateIsValid, validateHostname } from './batch-configdrive.mjs'
+import { batchDigest, batchError, uuid, only } from './batch-core.mjs'
 import { batchPreflight } from './batch-preflight.mjs'
 import { CONFIGDRIVE_MAX_VERSIONS } from './controller.mjs'
-
-function templateIsValid(template) {
-  try {
-    if (!validateBatchTemplate(template).valid) return false
-    const data = parseDocument(template, { uniqueKeys: true }).toJS()
-    const hash = value => typeof value === 'string' && /^\$(1|5|6|y|2[aby])\$/.test(value)
-    const safePasswordFields = value => !object(value) || ['password', 'passwd', 'hashed_passwd', 'plain_text_passwd']
-      .every(key => value[key] == null || value[key] === '' || (key !== 'plain_text_passwd' && hash(value[key])))
-    if (!safePasswordFields(data) || (Array.isArray(data?.users) && !data.users.every(safePasswordFields))) return false
-    const change = data?.chpasswd
-    if (change?.list !== undefined && (typeof change.list !== 'string' || !change.list.trim().split('\n')
-      .every(line => line.indexOf(':') > 0 && hash(line.slice(line.indexOf(':') + 1).trim())))) return false
-    if (change?.users !== undefined && (!Array.isArray(change.users)
-      || !change.users.every(user => object(user) && user.type === 'hash' && hash(user.password)))) return false
-    return true
-  } catch { return false }
-}
 
 function parseDeployment(input) {
   if (!only(input, ['imageId', 'members', 'template', 'namingRule', 'concurrency']) || !uuid(input.imageId)
@@ -36,7 +18,7 @@ function parseDeployment(input) {
       || input.members.some(member => member.hostname !== undefined))) {
     throw batchError(400, 'BATCH_NAMING_INVALID', '請選擇命名規則或逐台主機名稱')
   }
-  if (!templateIsValid(input.template)) {
+  if (!batchTemplateIsValid(input.template)) {
     throw batchError(400, 'BATCH_TEMPLATE_INVALID', '共用範本無效；請檢查 YAML、登入設定及密碼雜湊')
   }
   return {

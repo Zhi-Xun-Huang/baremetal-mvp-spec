@@ -141,6 +141,12 @@ export function kvmTarget(controller, node) {
   return { nodeUuid: controller.controllers ? id : (p.nodeUuid ?? id), bmcOrigin: origin, verifyCa: p.verifyCa !== false }
 }
 
+function sendBatchTemplateError(send, error) {
+  if ([400, 404, 409].includes(error.status) && typeof error.code === 'string' && error.code.startsWith('BATCH_TEMPLATE_'))
+    return send(error.status, { code: error.code, error: error.message })
+  return send(500, { code: 'BATCH_TEMPLATE_UNAVAILABLE', error: '無法處理 ConfigDrive 範本，請重新讀取清單。' })
+}
+
 export function createApi(controller, {
   port = 5380,
   origins = ['http://127.0.0.1:5373', 'http://127.0.0.1:4273', 'http://localhost:5373'],
@@ -296,7 +302,10 @@ export function createApi(controller, {
     const batchCancel = /^\/demo-api\/batch-deploy\/batches\/([0-9a-f-]{36})\/cancel$/.exec(path ?? '')
     const batchRecovery = /^\/demo-api\/batch-deploy\/batches\/([0-9a-f-]{36})\/(reconcile|close)$/.exec(path ?? '')
     const isBatchList = path === '/demo-api/batch-deploy/batches'
-    const isBatch = isPreflight || isPlan || isBatchConfirm || isBatchList || isBatchLocal || isReadyIp || Boolean(autoRoute || batchQuery || batchCancel || batchRecovery)
+    const templateRoute = /^\/demo-api\/batch-deploy\/templates(?:\/([0-9a-f-]{36})(?:\/(rename|update|delete))?)?$/.exec(path ?? '')
+    const isBatch = isPreflight || isPlan || isBatchConfirm || isBatchList || isBatchLocal || isReadyIp || Boolean(templateRoute || autoRoute || batchQuery || batchCancel || batchRecovery)
+    if (templateRoute && (!batchDeploy || typeof controller.batchConfigDriveTemplates !== 'function'))
+      return send(404, { error: '批次 ConfigDrive 範本服務未啟用。' })
     if (isInspect && !(batchDeploy && batchInspect)) return send(404, { error: '批次盤點服務未啟用' })
     if (isReady && !(batchDeploy && batchReady)) return send(404, { error: '批次網路準備服務未啟用' })
     if (isPrepare && !(batchDeploy && batchPrepare)) return send(404, { error: '批次回收服務未啟用' })
@@ -322,6 +331,14 @@ export function createApi(controller, {
       // An unexpected read error must not reject this handler or reach the operator verbatim.
       try { return send(200, controller.batchList?.() ?? { batches: [], defaultTemplate: '' }) }
       catch { return send(500, { error: '無法取得批次狀態' }) }
+    }
+    if (req.method === 'GET' && templateRoute && !templateRoute[2]) {
+      try {
+        const templates = controller.batchConfigDriveTemplates(), id = templateRoute[1]
+        return send(200, id ? templates.read(id) : templates.list())
+      } catch (error) {
+        return sendBatchTemplateError(send, error)
+      }
     }
     if (req.method === 'GET' && batchQuery) {
       try {
@@ -351,13 +368,19 @@ export function createApi(controller, {
     if (!isJsonContentType(req.headers['content-type'])) return send(415, { error: '只接受 JSON' })
     const chunks = []; let size = 0, tooLarge = false
     try {
-      const limit = path === '/demo-api/configdrive/save' || isPlan || isReadyIpPlan || autoRoute ? 1024 * 1024 : 12_000
+      const limit = templateRoute ? 2 * 1024 * 1024 :
+        path === '/demo-api/configdrive/save' || isPlan || isReadyIpPlan || autoRoute ? 1024 * 1024 : 12_000
       for await (const chunk of req) { size += chunk.length; if (size > limit) { tooLarge = true; break } chunks.push(chunk) }
       if (tooLarge) return send(413, { error: '輸入超出界限' })
       let value
       try { value = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}') }
-      catch { if (isPlan || isInspect || isReady || isPrepare || isErase || isIp || isRecycle || isBatchLocal || isReadyIp || autoRoute || isBatchConfirm || batchCancel || batchRecovery) return send(400, { error: '輸入必須是有效 JSON' }); throw new Error('輸入必須是有效 JSON') }
+      catch { if (isPlan || isInspect || isReady || isPrepare || isErase || isIp || isRecycle || isBatchLocal || isReadyIp || autoRoute || isBatchConfirm || batchCancel || batchRecovery || templateRoute) return send(400, { error: '輸入必須是有效 JSON' }); throw new Error('輸入必須是有效 JSON') }
       if (!value || Array.isArray(value) || typeof value !== 'object') return send(400, { error: '輸入必須是物件' })
+      if (templateRoute) {
+        const [, id, operation] = templateRoute
+        if (id && !operation) return send(404, { error: '不存在的範本操作。' })
+        return send(id ? 200 : 201, controller.batchConfigDriveTemplates().mutate(operation ?? 'create', id, value))
+      }
       if (isBatchLocal) {
         const method = isAcceptCheck || isCycleCheck ? 'batchLocalPreflight' : 'batchLocalExecute'
         if (typeof controller[method] !== 'function') return send(404, { error: '本機批次服務未啟用' })
@@ -496,6 +519,7 @@ export function createApi(controller, {
       if (path === '/demo-api/acceptance') return send(200, await target.accept(value))
       return send(404, { error: '不存在的操作' })
     } catch (error) {
+      if (templateRoute) return sendBatchTemplateError(send, error)
       const publicBatchError = error.status >= 400 && error.status < 500
       if (isReadyIp || autoRoute) return send(publicBatchError ? error.status : 500, {
         code: publicBatchError ? error.code : 'BATCH_PLAN_STOPPED',

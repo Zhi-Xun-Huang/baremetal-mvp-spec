@@ -15,6 +15,7 @@ import { BatchStore } from './batch-store.mjs'
 import { BatchDispatcher } from './batch-dispatch.mjs'
 import { BatchRecovery } from './batch-recovery.mjs'
 import { defaultBatchTemplate } from './batch-configdrive.mjs'
+import { BatchConfigDriveTemplates } from './batch-configdrive-templates.mjs'
 import { withCurrentIpa } from './ipa-baseline.mjs'
 import { managementAddress } from './hardware-display.mjs'
 import { networkPreparationInvalidation, observeBatchIp, PARTIAL_IP_RELEASE, PARTIAL_IP_RELEASE_MESSAGE } from './batch-ip.mjs'
@@ -339,6 +340,7 @@ export class Fleet {
         || c.profile.ip !== newIp) throw new Error('IP_COMMIT_READBACK_FAILED')
   }
   batchDatabase() { return this.batchStore ??= new BatchStore(this.store,{actions:actionsFor(this)}) }
+  batchConfigDriveTemplates() { return this.batchTemplates ??= new BatchConfigDriveTemplates(this.store.db) }
   batchDispatcher() { return this.dispatcher ??= new BatchDispatcher(this) }
   batchRecovery() { return this.recovery ??= new BatchRecovery(this) }
   batchChain() { return this.readyIpChain ??= new BatchChain(this) }

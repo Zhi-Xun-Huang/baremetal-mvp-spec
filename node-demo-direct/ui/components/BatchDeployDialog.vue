@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { tr, locale } from '../i18n'
 import { demoApi, operationId } from '../client'
+import BatchConfigDriveTemplatePicker from './BatchConfigDriveTemplatePicker.vue'
 import type {
   BatchDeployPlan,
   BatchNamingRule,
@@ -99,9 +100,12 @@ function onToggleAll(value: unknown) {
 const selectedTargetMap = ref<Record<string, string>>({})
 // Never persist template to localStorage / sessionStorage / URL or log to console.
 const templateText = ref('')
+const templatePending = ref(false)
 const namingPrefix = ref('')
 const namingStartIndex = ref(1)
 const namingPadWidth = ref(2)
+// el-input-number keeps a stale aria-disabled after it becomes enabled; remount on that change.
+const namingNumberKey = computed(() => (anyBusy.value || !namingPrefix.value.trim()) ? 'naming-off' : 'naming-on')
 // Two at once is what has been run on real machines; any further selection waits in line.
 const MAX_CONCURRENCY = 2
 
@@ -291,7 +295,7 @@ const selectedNodeUuids = computed(() =>
 )
 
 const canCreatePlan = computed(() => {
-  if (!props.hardwareEnabled || anyBusy.value || preflightLoading.value) return false
+  if (!props.hardwareEnabled || anyBusy.value || preflightLoading.value || templatePending.value) return false
   if (!selectedImageId.value || !selectedNodeUuids.value.length) return false
   if (!templateText.value.trim()) return false
   for (const nodeUuid of selectedNodeUuids.value) {
@@ -461,7 +465,7 @@ onBeforeUnmount(() => {
     />
 
     <!-- Stage 1: Selection & Parameters -->
-    <div v-if="!frozenPlan" class="batch-stage-select">
+    <div v-show="!frozenPlan" class="batch-stage-select">
       <div class="confirm-subhead">{{ tr('1. 選擇共用核准映像') }}</div>
       <div class="deploy-toolbar">
         <el-select
@@ -633,6 +637,7 @@ onBeforeUnmount(() => {
           <el-input-number
             v-model="namingStartIndex"
             data-testid="batch-naming-start"
+            :key="namingNumberKey"
             :min="0"
             :max="99999"
             :disabled="anyBusy || !namingPrefix.trim()"
@@ -644,6 +649,7 @@ onBeforeUnmount(() => {
           <el-input-number
             v-model="namingPadWidth"
             data-testid="batch-naming-pad"
+            :key="namingNumberKey"
             :min="1"
             :max="10"
             :disabled="anyBusy || !namingPrefix.trim()"
@@ -656,19 +662,12 @@ onBeforeUnmount(() => {
       <p class="op-note">
         {{ tr('系統會依此共用範本為每台自動注入專屬 hostname、固定 IP 與 MAC。範本不會寫入瀏覽器儲存空間或日誌。') }}
       </p>
-      <el-input
-        v-model="templateText"
-        type="textarea"
-        :rows="10"
-        data-testid="batch-template"
-        class="batch-template-input"
-        :disabled="anyBusy"
-        :placeholder="tr('請輸入 #cloud-config 共用範本')"
-      />
+      <BatchConfigDriveTemplatePicker v-model="templateText" :open="open" :default-template="defaultTemplate"
+        input-id="batch-template" :rows="10" :disabled="anyBusy" @busy="templatePending = $event" />
     </div>
 
     <!-- Stage 2: Frozen Plan Confirmation -->
-    <div v-else class="batch-stage-confirm" data-testid="batch-plan-review">
+    <div v-if="frozenPlan" class="batch-stage-confirm" data-testid="batch-plan-review">
       <div class="batch-plan-header">
         <div>
           <strong>{{ tr('凍結計畫 ID：') }}</strong><span class="mono">{{ frozenPlan.id }}</span>
@@ -893,10 +892,6 @@ onBeforeUnmount(() => {
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px;
   margin-bottom: 12px;
-}
-.batch-template-input :deep(textarea) {
-  font-family: ui-monospace, "Cascadia Mono", Consolas, "Courier New", monospace;
-  font-size: 12.5px;
 }
 .batch-plan-header {
   display: flex;
