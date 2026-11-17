@@ -43,7 +43,7 @@ const emit = defineEmits<{
 const BATCH_REASON_LABELS: Record<string, string> = {
   AUTO_DISKS_NOT_APPROVED: '請先核定這台機器的磁碟',
   AUTO_DISKS_MISMATCH: '本次盤點與核定的磁碟 WWN、序號或顆數不符',
-  AUTO_REQUIRES_MANAGEABLE_OFF: '全自動部署需要 manageable、關機的機器',
+  AUTO_REQUIRES_MANAGEABLE_OFF: '全自動部署需要 manageable 或 available、關機的機器；已部署的機器請先退役回收',
   AUTO_IP_CONFLICT: '請核對部署 IP 與網卡，批次部署 IP 不可重複',
   BATCH_NAMING_INVALID: '請核對主機命名規則或逐台主機名稱格式與唯一性',
   BATCH_IMAGE_INCONSISTENT: '各節點映像基準不一致，請更新映像目錄',
@@ -1200,6 +1200,9 @@ onBeforeUnmount(() => {
             </div>
 
             <div class="batch-plan-member-sub">
+              <el-tag size="small" :type="member.prepareRequired ? 'warning' : 'info'">
+                {{ member.prepareRequired ? tr('會先轉回 manageable') : tr('已是 manageable') }}
+              </el-tag>
               <span>{{ tr('映像：') }}<strong>{{ member.image.name }}</strong></span>
               <span>·</span>
               <span>

@@ -24,7 +24,7 @@ const emit = defineEmits<{
   (e: 'dismiss'): void
 }>()
 
-const ALL_STAGES: BatchAutoDeployStage[] = ['inspect', 'erase', 'reinspect', 'ip', 'ready', 'deploy']
+const ALL_STAGES: BatchAutoDeployStage[] = ['prepare', 'inspect', 'erase', 'reinspect', 'ip', 'ready', 'deploy']
 
 const cancelling = ref(false)
 const isTerminal = computed(() => ['completed', 'partial', 'stopped', 'cancelled'].includes(props.chain.phase))
@@ -49,6 +49,7 @@ function fmtTime(value: string | null | undefined): string {
 
 function stageLabel(stage: BatchAutoDeployStage | null): string {
   switch (stage) {
+    case 'prepare': return tr('回收至可管理')
     case 'inspect': return tr('盤點')
     case 'erase': return tr('擦除')
     case 'reinspect': return tr('重新盤點')
@@ -61,12 +62,13 @@ function stageLabel(stage: BatchAutoDeployStage | null): string {
 
 function stepHeading(stage: BatchAutoDeployStage): string {
   switch (stage) {
-    case 'inspect': return tr('1. 盤點')
-    case 'erase': return tr('2. 擦除')
-    case 'reinspect': return tr('3. 重新盤點')
-    case 'ip': return tr('4. 設定 IP')
-    case 'ready': return tr('5. 網路準備')
-    case 'deploy': return tr('6. 部署')
+    case 'prepare': return tr('1. 回收至可管理')
+    case 'inspect': return tr('2. 盤點')
+    case 'erase': return tr('3. 擦除')
+    case 'reinspect': return tr('4. 重新盤點')
+    case 'ip': return tr('5. 設定 IP')
+    case 'ready': return tr('6. 網路準備')
+    case 'deploy': return tr('7. 部署')
   }
 }
 
@@ -273,7 +275,6 @@ async function onConfirmCancel() {
       :title="tr('部署完成的機器仍待人工驗收')"
     />
 
-    <!-- 6-Stage Progress Strip -->
     <div class="auto-steps-grid" data-testid="batch-auto-deploy-steps">
       <div
         v-for="stage in ALL_STAGES"
@@ -328,6 +329,9 @@ async function onConfirmCancel() {
           </el-button>
           <span class="mono uuid-text">({{ member.nodeUuid }})</span>
           <div class="member-hostname mono">{{ member.hostname }}</div>
+          <el-tag v-if="member.prepareStatus === 'skipped'" size="small" type="info" effect="plain">
+            {{ tr('回收至可管理已略過') }}
+          </el-tag>
         </div>
         <div class="member-col mono">{{ member.expectedIp || '—' }}</div>
         <div class="member-col">

@@ -15,7 +15,7 @@ import { createApi } from '../server/server.mjs'
 import { batchDigest } from '../server/batch-core.mjs'
 
 const flags = { batchAutoDeploy:true, batchDeploy:true, batchDispatch:true, batchInspect:true,
-  batchErase:true, batchReady:true, batchIp:true, batchReadyWithIp:true }
+  batchErase:true, batchReady:true, batchIp:true, batchReadyWithIp:true, batchPrepare:true }
 const operator = 'synthetic-operator'
 const consent = plan => ({ planId:plan.id, digest:plan.digest, confirmation:plan.confirmation, idempotencyKey:randomUUID(),
   exclusiveWindow:true, overwriteDisks:true, ...(plan.releaseNetworkRequired ? { releaseNetwork:true } : {}) })
@@ -35,7 +35,7 @@ const record = (c, action) => {
   c.store.begin({ id, planId, action, title:action, idem:randomUUID() })
   c.store.status(id, 'completed')
 }
-function fixture(t, { count=2, withIp=false, raid=false, leaveVif=false, options={} } = {}) {
+function fixture(t, { count=2, withIp=false, raid=false, leaveVif=false, available=[], options={} } = {}) {
   const folder = mkdtempSync(join(tmpdir(),'aidc-t106-'))
   const image = { id:randomUUID(), name:'synthetic-os', sha512:'a'.repeat(128), raidImageReady:true }
   const snapshots = new Map(), edits = new Map(), failures = new Map(), catalog = new Map(), calls = []
@@ -49,8 +49,8 @@ function fixture(t, { count=2, withIp=false, raid=false, leaveVif=false, options
       model:'Synthetic SSD', transport:'nvme', size_bytes:1e12 }))
     const profile = { nodeUuid, nodeName, ip:'10.89.7.'+(20+index), mac:'02:00:00:00:00:0'+index, registeredNode:true, inventoryOnly:false,
       disks, storageApproval:{diskCount:disks.length,reportSha256:'b'.repeat(64)}, approvedImages:[image] }
-    snapshots.set(nodeUuid, { node:{ uuid:nodeUuid, name:nodeName, provision_state:'manageable',
-      power_state:'power off', maintenance:false, automated_clean:false, deploy_interface:'direct' },
+    snapshots.set(nodeUuid, { node:{ uuid:nodeUuid, name:nodeName, provision_state:available.includes(index)?'available':'manageable',
+      power_state:'power off', maintenance:false, automated_clean:false, deploy_interface:'direct',instanceInfoHash:batchDigest({}) },
       vifs:leaveVif && index===0 ? [{ ID:randomUUID() }] : [] })
     return { profile, displayName:nodeName }
   })
@@ -77,7 +77,17 @@ function fixture(t, { count=2, withIp=false, raid=false, leaveVif=false, options
     calls.push({ id, action, payload })
     await gates.get(action)?.promise
     const fault = failures.get(id)?.[action]
+    if (fault==='verified-no-writes') {
+      fleet.node(id).store.set('jobWriteOutcome:' + payload.jobId,{writesStarted:false})
+      return {ok:false,jobStatus:'failed',writesStarted:false,reason:'SYNTHETIC_FAILURE'}
+    }
     if (fault) return {ok:false,jobStatus:fault,writesStarted:fault==='unknown',reason:'SYNTHETIC_FAILURE'}
+    if (action === 'prepare') {
+      assert.equal(state.node.provision_state,'available')
+      assert.equal(payload.forceOffFallback,undefined)
+      state.node.provision_state='manageable'
+      return {ok:true,result:{snapshot:snapshot(id)}}
+    }
     if (action === 'inspect') return { ok:true, result:{ inventory:inventory(profile), snapshot:snapshot(id),
       refreshInventory:payload.refreshInventory, storageMode:payload.storageMode } }
     if (action === 'erase') return { ok:true, result:{ storageMode:payload.storageMode, raidCreated:payload.storageMode==='raid1',
@@ -115,7 +125,7 @@ function fixture(t, { count=2, withIp=false, raid=false, leaveVif=false, options
   const node = index => fleet.node(rows[index].profile.nodeUuid)
   for (const [i,row] of rows.entries()) {
     fleet.attach(row)
-    record(node(i),'prepare')
+    if (!available.includes(i)) record(node(i),'prepare')
   }
   const input = { imageId:image.id, template:'#cloud-config\n', namingRule:{prefix:'syn-',startIndex:8,padWidth:2},
     concurrency:2, members:rows.map(({profile}, index) => ({
@@ -149,7 +159,7 @@ function fixture(t, { count=2, withIp=false, raid=false, leaveVif=false, options
     },()=>fleet.dispatcher.tick())
   }
   async function run(id, { restart=false, afterStep=()=>{} } = {}) {
-    for(let i=0;i<6 && state(id).phase==='running';i++) {
+    for(let i=0;i<7 && state(id).phase==='running';i++) {
       const stage = state(id).steps.at(-1).stage
       await settle(id)
       afterStep(stage)
@@ -173,9 +183,10 @@ for (const withIp of [false,true]) test('native chain completes across every sta
     }
   }})
   assert.equal(result.phase,'completed',JSON.stringify(result.members))
-  assert.deepEqual(result.steps.map(s=>s.stage),['inspect','erase','reinspect','ip','ready','deploy'])
-  assert.equal(result.steps[2].status,withIp?'completed':'skipped')
+  assert.deepEqual(result.steps.map(s=>s.stage),['prepare','inspect','erase','reinspect','ip','ready','deploy'])
+  assert.equal(result.steps[0].status,'skipped')
   assert.equal(result.steps[3].status,withIp?'completed':'skipped')
+  assert.equal(result.steps[4].status,withIp?'completed':'skipped')
   assert.equal(new Set(result.steps.flatMap(s=>s.batchId?[s.batchId]:[])).size,withIp?6:4)
   assert.equal(f.calls.filter(c=>c.action==='deploy').length,2)
   assert.equal(f.calls.filter(c=>c.action==='set_ip').length,withIp?1:0)
@@ -349,7 +360,7 @@ test('HTTP contracts, private plan input, feature gating and exception masking',
   const exec=await call('execute',consent(result.body.plan))
   assert.equal(exec.status,202)
   const {chainId}=exec.body
-  assert.equal((await call(chainId,undefined,'GET')).body.steps[0].stage,'inspect')
+  assert.equal((await call(chainId,undefined,'GET')).body.steps.at(-1).stage,'inspect')
   assert.equal((await call(chainId+'/cancel',{})).body.phase,'cancelled')
   assert.equal(f.calls.length,0)
   t.mock.method(f.chain(),'plan',()=>{throw new Error('SYN_INTERNAL')})
@@ -367,20 +378,20 @@ for (const value of [null,'invalid']) test('invalid child timestamp stops withou
   await f.chain().advance()
   assert.equal(f.state(id).phase,'stopped')
   assert.equal(f.state(id).reason,'AUTO_STAGE_FAILED')
-  assert.equal(f.state(id).steps.length,1)
+  assert.equal(f.state(id).steps.filter(step=>step.batchId).length,1)
 })
 
-async function runningInspection(t,{count=1}={}) {
-  const f=fixture(t,{count}), gate=Promise.withResolvers()
-  f.gates.set('inspect',gate)
-  const id=await f.begin(), {batchId}=f.state(id).steps[0]
+async function runningStage(t,{count=1,phase='inspect'}={}) {
+  const f=fixture(t,{count,available:phase==='prepare'?[0]:[]}), gate=Promise.withResolvers()
+  f.gates.set(phase,gate)
+  const id=await f.begin(), {batchId}=f.state(id).steps.at(-1)
   await f.chain().advance()
   await when(()=>f.fleet.batchGet(batchId).counts.running===count,()=>f.fleet.dispatcher.tick())
   return { f,id,batchId,gate }
 }
 
 test('overall expiry cancels a running native batch and prevents any later stage',async t=>{
-  const {f,id,batchId,gate}=await runningInspection(t)
+  const {f,id,batchId,gate}=await runningStage(t)
   f.jump(721*60_000)
   await f.chain().advance()
   assert.equal(f.state(id).phase,'stopped')
@@ -391,13 +402,13 @@ test('overall expiry cancels a running native batch and prevents any later stage
   gate.resolve()
   await f.settle(id)
   await f.chain().advance()
-  assert.equal(f.state(id).steps.length,1)
+  assert.equal(f.state(id).steps.filter(step=>step.batchId).length,1)
   assert.deepEqual(f.calls.map(c=>c.action),['inspect'])
 })
 
 test('tick stops on unknown while another admitted member is still draining',async t=>{
   // Disable the immediate notification to exercise the tick's fallback.
-  const {f,id,batchId,gate}=await runningInspection(t,{count:2})
+  const {f,id,batchId,gate}=await runningStage(t,{count:2})
   const store=f.fleet.batchDatabase(), first=f.fleet.batchGet(batchId).members[0]
   t.mock.method(store,'stopAutoChain',()=>{})
   store.settle(batchId,first.memberId,'unknown','BATCH_JOB_UNKNOWN',true)
@@ -409,7 +420,7 @@ test('tick stops on unknown while another admitted member is still draining',asy
   gate.resolve()
   await f.settle(id)
   await f.chain().advance()
-  assert.equal(f.state(id).steps.length,1)
+  assert.equal(f.state(id).steps.filter(step=>step.batchId).length,1)
 })
 
 for (const [stage,action] of [['ip','set_ip'],['ready','ready'],['deploy','deploy']]) {
@@ -430,12 +441,12 @@ for (const [stage,action] of [['ip','set_ip'],['ready','ready'],['deploy','deplo
   })
 }
 
-test('restart during a running stage stops the chain even after successful reconciliation',async t=>{
-  const {f,id,batchId}=await runningInspection(t)
+for (const phase of ['inspect','prepare']) test('restart during running '+phase+' stops the chain even after successful reconciliation',async t=>{
+  const {f,id,batchId}=await runningStage(t,{phase})
   const {jobId,nodeUuid}=f.fleet.batchGet(batchId).members[0]
   // A process restart drops the old worker response. Leave its synthetic
   // promise pending and out of teardown's gate release list.
-  f.gates.delete('inspect')
+  f.gates.delete(phase)
   f.restart()
   assert.equal(f.fleet.batchGet(batchId).status,'paused_restart')
   assert.equal(f.state(id).phase,'stopped')
@@ -453,7 +464,112 @@ test('restart during a running stage stops the chain even after successful recon
   assert.equal(f.fleet.batchNodeReserved(nodeUuid),false)
   await f.chain().advance()
   assert.equal(f.state(id).phase,'stopped')
-  assert.equal(f.state(id).steps.length,1)
-  assert.deepEqual(f.calls.map(c=>c.action),['inspect'])
+  assert.equal(f.state(id).steps.filter(step=>step.batchId).length,1)
+  assert.deepEqual(f.calls.map(c=>c.action),[phase])
+})
+
+
+for (const available of [[0,1],[0]]) test('available members prepare before inspect, selection '+available.join(','),async t=>{
+  const f=fixture(t,{available,withIp:true,leaveVif:true})
+  const preflight=await f.chain().preflight(f.input)
+  assert.ok(preflight.eligible,JSON.stringify(preflight.nodes))
+  assert.deepEqual(preflight.nodes.map(m=>m.prepareRequired),[available.includes(0),available.includes(1)])
+  const plan=await f.make()
+  assert.deepEqual(plan.members.map(m=>[m.initialProvisionState,m.initialPowerState]),
+    [0,1].map(i=>[available.includes(i)?'available':'manageable','power off']))
+  const id=await f.begin(plan)
+  const first=f.state(id)
+  assert.equal(first.steps[0].stage,'prepare')
+  assert.equal(first.steps[0].batch.forceOffFallback,false)
+  assert.deepEqual(first.steps[0].batch.members.map(m=>m.nodeUuid),available.map(i=>f.rows[i].profile.nodeUuid))
+  const completed=await f.run(id,{restart:true})
+  assert.equal(completed.phase,'completed',JSON.stringify(completed.members))
+  assert.deepEqual(f.calls.slice(0,available.length).map(c=>c.action),available.map(()=> 'prepare'))
+  assert.equal(f.calls.filter(c=>c.action==='inspect').length,2)
+  assert.equal(f.calls.filter(c=>c.action==='deploy').length,2)
+  assert.equal(f.calls.filter(c=>c.action==='set_ip').length,1)
+  assert.deepEqual(completed.members.map(m=>m.prepareStatus),[0,1].map(i=>available.includes(i)?undefined:'skipped'))
+})
+
+test('preflight excludes unsafe starting states and residual deployment metadata',async t=>{
+  const f=fixture(t,{count:2,available:[0]})
+  const candidate=f.snapshots.get(f.rows[0].profile.nodeUuid).node
+  const good={...candidate}
+  for(const fields of [
+    {provision_state:'active'},{power_state:'power on'},{maintenance:true},
+    {provision_state:'deploying'},{provision_state:'cleaning'},{provision_state:'deploy failed'},
+    {instance_uuid:randomUUID()},{allocation_uuid:randomUUID()},{instanceInfoHash:undefined},
+    {instanceInfoHash:batchDigest({configdrive:'synthetic data'})},{target_provision_state:'manageable'},
+    {deploy_step:{step:'deploy'}},
+  ]){
+    Object.assign(candidate,good,fields)
+    const result=await f.chain().preflight(f.input)
+    assert.equal(result.nodes[0].eligible,false,JSON.stringify(fields))
+    assert.ok(result.nodes[0].reasons.some(r=>r.code==='AUTO_REQUIRES_MANAGEABLE_OFF'),JSON.stringify(result.nodes[0]))
+    assert.equal(result.nodes[1].eligible,true)
+    for(const key of Object.keys(fields)) if(!Object.hasOwn(good,key))delete candidate[key]
+  }
+  assert.equal(f.calls.length,0)
+})
+
+test('available member requires the native prepare enable flag and stage eligibility',async t=>{
+  const f=fixture(t,{available:[0],options:{batchPrepare:false}})
+  let result=await f.chain().preflight(f.input)
+  assert.ok(result.nodes[0].reasons.some(r=>r.code==='BATCH_ACTION_DISABLED'))
+  assert.equal(result.nodes[1].eligible,true)
+  f.fleet.batchPrepareEnabled=true
+  record(f.node(0),'prepare')
+  result=await f.chain().preflight(f.input)
+  assert.ok(result.nodes[0].reasons.some(r=>r.code==='PREPARE_STAGE_UNAVAILABLE'))
+  assert.equal(result.nodes[0].eligible,false)
+})
+
+for(const [outcome,phase] of [['verified-no-writes','partial'],['unknown','stopped'],['failed','stopped']]) {
+  test('prepare '+outcome+' follows the native outcome rules',async t=>{
+    const f=fixture(t,{available:[0]})
+    const nodeUuid=f.rows[0].profile.nodeUuid
+    f.failures.set(nodeUuid,{prepare:outcome})
+    const id=await f.begin(), result=await f.run(id)
+    assert.equal(result.phase,phase)
+    assert.equal(result.steps[0].stage,'prepare')
+    if(phase==='partial'){
+      assert.equal(result.members[0].exclusion.stage,'prepare')
+      assert.equal(result.members[0].exclusion.code,'BATCH_PREPARE_FAILED')
+      assert.deepEqual(f.calls.filter(c=>c.action==='deploy').map(c=>c.id),[f.rows[1].profile.nodeUuid])
+    } else {
+      assert.equal(result.reason,'AUTO_RECONCILIATION_REQUIRED')
+      assert.equal(f.fleet.batchNodeReserved(nodeUuid),true)
+      assert.equal(result.steps.length,1)
+    }
+    assert.equal(f.calls.some(c=>c.id===nodeUuid && c.action==='inspect'),false)
+  })
+}
+
+test('prepare entry rejects a changed starting state after confirmation',async t=>{
+  const f=fixture(t,{available:[0]})
+  const id=await f.begin(), nodeUuid=f.rows[0].profile.nodeUuid
+  f.snapshots.get(nodeUuid).node.power_state='power on'
+  const result=await f.run(id)
+  assert.equal(result.members[0].exclusion.code,'BATCH_MEMBER_DRIFT')
+  assert.equal(result.members[0].exclusion.stage,'prepare')
+  assert.deepEqual(f.calls.filter(c=>c.id===nodeUuid),[])
+  assert.deepEqual(f.calls.filter(c=>c.action==='deploy').map(c=>c.id),[f.rows[1].profile.nodeUuid])
+})
+
+test('prior-version auto chain advances by stored stage, not obsolete index',async t=>{
+  const f=fixture(t,{count:1}), id=await f.begin()
+  await f.settle(id)
+  const old=f.chain().read(id), {digest,...fields}=old.plan
+  const members=fields.members.map(({initialProvisionState,initialPowerState,prepareRequired,...legacy})=>legacy)
+  const plan={...fields,members}
+  const state={...old.state,index:0,steps:old.state.steps.slice(1)}
+  f.fleet.batchDatabase().db.prepare('UPDATE batch_auto_chains SET plan=?,state=? WHERE id=?')
+    .run(JSON.stringify({...plan,digest:batchDigest(plan)}),JSON.stringify(state),id)
+  f.restart()
+  await f.chain().advance()
+  const result=await f.run(id)
+  assert.equal(result.phase,'completed')
+  assert.equal(f.calls.filter(c=>c.action==='inspect').length,1)
+  assert.equal(result.steps[1].stage,'erase')
 })
 

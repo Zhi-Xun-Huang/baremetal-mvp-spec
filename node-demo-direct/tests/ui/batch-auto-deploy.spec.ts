@@ -48,7 +48,8 @@ const json = (value:unknown):Handler => route=>route.fulfill({json:value})
 function rows(input:BatchAutoDeployRequest, reject?:string) {
   return input.members.map(m=>({nodeUuid:m.nodeUuid,eligible:m.nodeUuid!==reject,mode:'first',restoreAvailable:false,
     reasons:m.nodeUuid===reject?[{code:'AUTO_DISKS_NOT_APPROVED',message:'請先核定這台機器的磁碟'}]:[],
-    warnings:[],provisionState:'manageable',powerState:'power off',diskCount:2,
+    warnings:[],provisionState:m.nodeUuid===nodeId(1)?'available':'manageable',powerState:'power off',diskCount:2,
+    prepareRequired:m.nodeUuid===nodeId(1),
     originalIp:ipFor(m.nodeUuid===nodeId(0)?0:1),expectedIp:m.ip ?? ipFor(m.nodeUuid===nodeId(0)?0:1),
     releaseNetwork:Boolean(m.ip)}))
 }
@@ -63,6 +64,7 @@ function plan(input:BatchAutoDeployRequest):BatchAutoDeployPlan {
       const index=m.nodeUuid===nodeId(0)?0:1
       const machine=state().assets[index]!.machine
       return {...m,nodeName:machine.name,cycleNumber:1,identityHash:'identity',registrationRevision:null,
+        initialProvisionState:index===1?'available':'manageable',initialPowerState:'power off',prepareRequired:index===1,
         originalIp:ipFor(index),expectedIp:m.ip ?? ipFor(index),releaseNetwork:Boolean(m.ip),ipNetworkHash:m.ip?'network':null,
         hostname:m.hostname ?? 'rack-'+String((input.namingRule?.startIndex ?? 1)+i).padStart(2,'0'),mac:machine.mac,
         disks:machine.disks.map(d=>({wwn:d.wwn,serial:d.serial,model:d.model,transport:'nvme',size_bytes:d.sizeBytes})),
@@ -71,18 +73,18 @@ function plan(input:BatchAutoDeployRequest):BatchAutoDeployPlan {
   }
 }
 
-const stepIds = ['inspect','erase','reinspect','ip','ready','deploy'] as const
+const stepIds = ['prepare','inspect','erase','reinspect','ip','ready','deploy'] as const
 function progress(phase:BatchAutoDeployStatus['phase']='running'):BatchAutoDeployStatus {
   const terminal = phase==='completed' || phase==='partial'
   const stopped = phase==='stopped'
-  const statuses = ['completed','completed','skipped','skipped',stopped?'needs_reconciliation':terminal?'completed':'dispatching',
+  const statuses = ['skipped','completed','completed','skipped','skipped',stopped?'needs_reconciliation':terminal?'completed':'dispatching',
     terminal?'completed':undefined] as const
   return {chainId,planId,phase,reason:stopped?'AUTO_RECONCILIATION_REQUIRED':null,
     message:stopped?'本段有結果待核對，已停止後續步驟':null,
     deadline:stamp(),stageDeadline:stamp(),
     steps:stepIds.flatMap((stage,i)=>statuses[i]?[{stage,status:statuses[i]!,batchId:null,batch:null}]:[]),
     members:[{nodeUuid:nodeId(0),hostname:'rack-01',expectedIp:ipFor(0),stage:terminal?'deploy':'ready',
-      status:terminal?'succeeded':stopped?'unknown':'running',exclusion:null},
+      status:terminal?'succeeded':stopped?'unknown':'running',exclusion:null,prepareStatus:'skipped'},
     {nodeUuid:nodeId(1),hostname:'rack-02',expectedIp:ipFor(1),stage:'erase',status:'excluded',
       exclusion:{nodeUuid:nodeId(1),stage:'erase',code:'AUTO_DISKS_MISMATCH',message:'本次盤點與核定的磁碟 WWN、序號或顆數不符'}}]}
 }
@@ -176,6 +178,7 @@ test('three-step direct and RAID1 plan freezes visible details and submits exact
     const member=by(page,'plan-member-'+nodeId(i))
     for(const expected of ['Synthetic NVMe 0',i+'-DISK-0',i+'-DISK-1',i===0?'單碟部署':'OS RAID1','Synthetic Rocky','rack-0'+(i+1),ipFor(i)])
       await expect(member).toContainText(expected)
+    await expect(member).toContainText(i===0?'已是 manageable':'會先轉回 manageable')
   }
   const submit=by(page,'confirm-submit')
   await expect(by(page,'confirm-release')).toHaveCount(0)
@@ -267,11 +270,16 @@ for(const [phase,label] of Object.entries({running:'執行中',completed:'已全
   test('progress displays '+phase,async ({page})=>{
     await open(page,{phase})
     await expect(by(page,'phase')).toHaveText(label)
-    await expect(by(page,'steps').locator('[data-testid^="batch-auto-deploy-step-"]')).toHaveCount(6)
-    const statuses=['已完成','已完成','已略過','已略過',phase==='stopped'?'待核對或收尾':phase==='completed'||phase==='partial'?'已完成':'派發中',
+    const cards=by(page,'steps').locator('[data-testid^="batch-auto-deploy-step-"]')
+    await expect(cards).toHaveCount(7)
+    expect(await cards.evaluateAll(elements=>elements.map(el=>el.getAttribute('data-testid'))))
+      .toEqual(stepIds.map(stage=>'batch-auto-deploy-step-'+stage))
+    await expect(by(page,'step-prepare')).toContainText('1. 回收至可管理')
+    const statuses=['已略過','已完成','已完成','已略過','已略過',phase==='stopped'?'待核對或收尾':phase==='completed'||phase==='partial'?'已完成':'派發中',
       phase==='completed'||phase==='partial'?'已完成':'尚未開始']
     for(const [i,stage] of stepIds.entries())await expect(by(page,'step-'+stage)).toContainText(statuses[i]!)
     await expect(by(page,'member-'+nodeId(0))).toContainText(phase==='completed'||phase==='partial'?'部署':'網路準備')
+    await expect(by(page,'member-'+nodeId(0))).toContainText('回收至可管理已略過')
     await expect(by(page,'member-exclusion-'+nodeId(1))).toContainText('[擦除]')
     await expect(by(page,'member-exclusion-'+nodeId(1))).toContainText('AUTO_DISKS_MISMATCH')
     if(phase==='stopped')await expect(by(page,'stopped-alert')).toContainText('已停止後續步驟')
@@ -349,9 +357,12 @@ test('English dark 390px shows all three steps and progress without untranslated
     if(step==='step-select')await by(page,'preflight-btn').click()
     if(step==='preflight')await by(page,'plan-create').click()
   }
+  await expect(by(page,'plan-member-'+nodeId(0))).toContainText('Already manageable')
+  await expect(by(page,'plan-member-'+nodeId(1))).toContainText('Will return to manageable first')
   await consent(page)
   await by(page,'confirm-release').click()
   await by(page,'confirm-submit').click()
   await expect(by(page,'chain')).not.toContainText(noHan)
+  await expect(by(page,'step-prepare')).toContainText('1. Return to Manageable')
   await fits390(page,'chain')
 })

@@ -203,12 +203,13 @@ export interface BatchAutoDeployRequest extends Omit<BatchPlanRequest, 'members'
 }
 export interface BatchAutoDeployPreflightNode extends BatchInspectPreflightNode {
   provisionState?: string|null; powerState?: string|null; diskCount?: number;
-  originalIp?: string; expectedIp?: string; releaseNetwork?: boolean;
+  originalIp?: string; expectedIp?: string; releaseNetwork?: boolean; prepareRequired?: boolean;
 }
 export interface BatchAutoDeployPreflightResponse { eligible: boolean; nodes: BatchAutoDeployPreflightNode[] }
 export interface BatchAutoDeployMember {
   nodeUuid: string; nodeName: string; hostname: string; mac: string; cycleNumber: number;
   identityHash: string; registrationRevision: string|null; originalIp: string; expectedIp: string;
+  initialProvisionState: 'available'|'manageable'; initialPowerState: 'power off'; prepareRequired: boolean;
   storageMode: StorageMode; storageTarget: StorageTarget; releaseNetwork: boolean; ipNetworkHash: string|null;
   disks: Array<{ wwn: string; serial: string; model: string; transport: string; size_bytes: number }>;
   image: OsImage; imageHash: string; configDriveSha256: string;
@@ -221,12 +222,12 @@ export interface BatchAutoDeployPlan {
 export interface BatchAutoDeployPlanResponse extends BatchAutoDeployPreflightResponse { plan: BatchAutoDeployPlan|null }
 export interface BatchAutoDeployConfirmRequest extends BatchReadyIpConfirmRequest { overwriteDisks: true }
 export interface BatchAutoDeployConfirmResponse { chainId: string }
-export type BatchAutoDeployStage = 'inspect'|'erase'|'reinspect'|'ip'|'ready'|'deploy';
+export type BatchAutoDeployStage = 'prepare'|'inspect'|'erase'|'reinspect'|'ip'|'ready'|'deploy';
 export interface BatchAutoDeployStatus {
   chainId: string; planId: string; phase: 'running'|'stopped'|'cancelled'|'partial'|'completed';
   deadline: string; stageDeadline: string; reason: string|null; message: string|null;
   steps: Array<{ stage: BatchAutoDeployStage; status: 'started'|'skipped'|BatchRunStatus; batchId: string|null; batch: BatchDeployBatch|null }>;
-  members: Array<{ nodeUuid: string; hostname: string; expectedIp: string; stage: BatchAutoDeployStage|null;
+  members: Array<{ nodeUuid: string; hostname: string; expectedIp: string; stage: BatchAutoDeployStage|null; prepareStatus?: 'skipped';
     status: BatchMemberStatus|'excluded'; exclusion: (BatchPreflightIssue & { nodeUuid: string; stage: BatchAutoDeployStage })|null }>;
 }
 export type BatchMemberStatus = 'pending'|'admitting'|'running'|'blocked'|'succeeded'|'failed'|'unknown'|'cancelled'
