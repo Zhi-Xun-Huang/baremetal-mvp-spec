@@ -341,8 +341,38 @@ try {
 } catch { /* ignore */ }
 const activeAutoChain = ref<BatchAutoDeployStatus | null>(null)
 
+/* ---------- Batch Mode Toggle (Full Auto / Manual) ---------- */
+const BATCH_MODE_STORAGE_KEY = 'aidc_batch_operation_mode'
+type BatchOperationMode = 'auto' | 'manual'
+function readStoredBatchMode(): BatchOperationMode {
+  try {
+    const raw = localStorage.getItem(BATCH_MODE_STORAGE_KEY)
+    if (raw === 'auto' || raw === 'manual') return raw
+  } catch { /* ignore */ }
+  return 'auto'
+}
+const batchModePref = ref<BatchOperationMode>(readStoredBatchMode())
+const batchMode = computed<BatchOperationMode>({
+  get: () => (batchAutoDeployEnabled.value ? batchModePref.value : 'manual'),
+  set: (val: BatchOperationMode) => {
+    if (val === 'auto' || val === 'manual') {
+      batchModePref.value = val
+      try {
+        localStorage.setItem(BATCH_MODE_STORAGE_KEY, val)
+      } catch { /* ignore */ }
+    }
+  },
+})
+
+const UNFINISHED_BATCH_STATUSES: BatchDeployBatch['status'][] = [
+  'confirmed',
+  'dispatching',
+  'draining',
+  'paused_restart',
+  'needs_reconciliation',
+]
 const hasUnfinishedBatch = computed(() =>
-  batches.value.some(b => ['confirmed', 'dispatching', 'draining', 'paused_restart', 'needs_reconciliation'].includes(b.status)),
+  batches.value.some(b => UNFINISHED_BATCH_STATUSES.includes(b.status)),
 )
 const hasUnfinishedChain = computed(() => {
   if (!activeChain.value) return Boolean(activeChainId.value)
@@ -352,6 +382,31 @@ const hasUnfinishedAutoChain = computed(() => {
   if (!activeAutoChain.value) return Boolean(activeAutoChainId.value)
   return activeAutoChain.value.phase === 'running'
 })
+const autoChainBatchIds = computed(() => {
+  const ids = new Set<string>()
+  for (const step of activeAutoChain.value?.steps ?? []) {
+    if (step.batchId) ids.add(step.batchId)
+  }
+  return ids
+})
+const visibleBatches = computed(() => {
+  if (!batchAutoDeployEnabled.value) return batches.value
+  return batches.value.filter(b => {
+    if (UNFINISHED_BATCH_STATUSES.includes(b.status)) return true
+    const isAutoRelated = b.action === 'batch_recycle' || autoChainBatchIds.value.has(b.batchId)
+    return batchMode.value === 'auto' ? isAutoRelated : !isAutoRelated
+  })
+})
+const showAutoDeployProgress = computed(() =>
+  batchAnyEnabled.value
+  && Boolean(activeAutoChain.value)
+  && (batchMode.value === 'auto' || activeAutoChain.value!.phase === 'running'),
+)
+const showReadyIpProgress = computed(() =>
+  batchAnyEnabled.value
+  && Boolean(activeChain.value)
+  && (batchMode.value === 'manual' || ['ip_running', 'ip_done', 'ready_running'].includes(activeChain.value!.phase)),
+)
 const hasBlockingBatch = computed(() =>
   batches.value.some(b => ['dispatching', 'draining', 'paused_restart', 'needs_reconciliation'].includes(b.status))
   || Boolean(state.value?.stages.some(s => !s.enabled && s.reason.includes('批次進行中或待核對'))),
@@ -687,6 +742,13 @@ const batchActionButtons = computed<BatchActionButton[]>(() => [
     onClick: openBatchCycleDialog,
   },
 ])
+
+const AUTO_MODE_BUTTON_IDS = new Set(['batchAccept', 'batchRecycle'])
+const visibleBatchActionButtons = computed(() =>
+  batchMode.value === 'auto'
+    ? batchActionButtons.value.filter(btn => AUTO_MODE_BUTTON_IDS.has(btn.id))
+    : batchActionButtons.value,
+)
 
 async function onBatchSubmitted(_batchId: string) {
   batchOpen.value = false
@@ -1912,27 +1974,20 @@ function fmtDiskSize(bytes: number): string {
         <section class="panel-card">
           <div class="panel-head">
             <h3>{{ tr('批次操作') }}</h3>
-            <div class="head-actions" data-testid="batch-actions">
-              <template v-for="btn in batchActionButtons" :key="btn.id">
-                <el-button
-                  v-if="btn.enabled && state.assets.length >= 1"
-                  type="primary"
-                  plain
-                  :data-testid="btn.testId"
-                  :disabled="anyBusy || !state.capabilities.hardwareEnabled"
-                  :title="btn.title"
-                  :aria-label="btn.ariaLabel"
-                  @click="btn.onClick"
-                >
-                  <span v-if="btn.step !== undefined" class="batch-step-badge" aria-hidden="true">{{ btn.step }}</span>
-                  <span>{{ btn.label }}</span>
-                </el-button>
-              </template>
-              <span
-                v-if="batchAutoDeployEnabled && state.assets.length >= 1"
-                class="batch-auto-divider"
-                aria-hidden="true"
-              />
+            <el-radio-group
+              v-if="batchAutoDeployEnabled"
+              v-model="batchMode"
+              size="small"
+              class="batch-mode-toggle"
+              data-testid="batch-mode-toggle"
+              :aria-label="tr('批次操作模式')"
+            >
+              <el-radio-button value="auto" data-testid="batch-mode-auto">{{ tr('全自動') }}</el-radio-button>
+              <el-radio-button value="manual" data-testid="batch-mode-manual">{{ tr('手動') }}</el-radio-button>
+            </el-radio-group>
+          </div>
+          <div class="head-actions batch-actions-row" data-testid="batch-actions">
+            <template v-if="batchMode === 'auto'">
               <el-button
                 v-if="batchAutoDeployEnabled && state.assets.length >= 1"
                 type="primary"
@@ -1945,12 +2000,32 @@ function fmtDiskSize(bytes: number): string {
               >
                 <span>{{ tr('全自動部署') }}</span>
               </el-button>
-            </div>
+              <span
+                v-if="batchAutoDeployEnabled && state.assets.length >= 1 && visibleBatchActionButtons.some(b => b.enabled)"
+                class="batch-auto-divider"
+                aria-hidden="true"
+              />
+            </template>
+            <template v-for="btn in visibleBatchActionButtons" :key="btn.id">
+              <el-button
+                v-if="btn.enabled && state.assets.length >= 1"
+                type="primary"
+                plain
+                :data-testid="btn.testId"
+                :disabled="anyBusy || !state.capabilities.hardwareEnabled"
+                :title="btn.title"
+                :aria-label="btn.ariaLabel"
+                @click="btn.onClick"
+              >
+                <span v-if="btn.step !== undefined" class="batch-step-badge" aria-hidden="true">{{ btn.step }}</span>
+                <span>{{ btn.label }}</span>
+              </el-button>
+            </template>
           </div>
           <p v-if="batchAnyEnabled && !state.capabilities.hardwareEnabled" class="op-note" data-testid="batch-open-disabled-reason">{{ tr('操作服務尚未啟用（唯讀模式），批次操作已停用。') }}</p>
         </section>
         <BatchAutoDeployProgress
-          v-if="batchAnyEnabled && activeAutoChain"
+          v-if="showAutoDeployProgress && activeAutoChain"
           :chain="activeAutoChain"
           :assets="state.assets"
           :busy="anyBusy"
@@ -1960,7 +2035,7 @@ function fmtDiskSize(bytes: number): string {
           @dismiss="onDismissAutoChain"
         />
         <BatchReadyIpProgress
-          v-if="batchAnyEnabled && activeChain"
+          v-if="showReadyIpProgress && activeChain"
           :chain="activeChain"
           :assets="state.assets"
           :busy="anyBusy"
@@ -1970,8 +2045,8 @@ function fmtDiskSize(bytes: number): string {
           @dismiss="onDismissChain"
         />
         <BatchProgressBoard
-          v-if="batchAnyEnabled && batches.length"
-          :batches="batches"
+          v-if="batchAnyEnabled && visibleBatches.length"
+          :batches="visibleBatches"
           :batch-dispatch-enabled="batchDispatchEnabled"
           :hardware-enabled="state.capabilities.hardwareEnabled"
           :busy="switchBusy"
@@ -2398,6 +2473,12 @@ function fmtDiskSize(bytes: number): string {
 }
 .batch-auto-deploy-btn {
   font-weight: 600;
+}
+.batch-actions-row {
+  justify-content: flex-start;
+}
+.batch-mode-toggle {
+  flex-shrink: 0;
 }
 .machine-select {
   width: 100%;

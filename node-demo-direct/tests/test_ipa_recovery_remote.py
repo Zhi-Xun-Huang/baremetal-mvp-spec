@@ -157,6 +157,32 @@ class DiscoveryIpaRecovery(unittest.TestCase):
             if action == 'inspect':
                 self.assertEqual(writes[2][:3], ('baremetal', 'node', 'manage'))
 
+    def test_clean_failed_keeps_ironic_target_manageable_and_retry_recovers(self):
+        # Real Ironic leaves target_provision_state=manageable after a clean timeout.
+        for action in ('inspect', 'erase'):
+            self.calls.clear()
+            self.n.update(provision_state='clean failed', target_provision_state='manageable',
+                          maintenance=False, driver_info={}, clean_step={},
+                          last_error='Timeout reached while cleaning the node.')
+            with self.subTest(action=action):
+                desired = remote.discovery_ipa_plan(self.p, self.n)
+                self.assertEqual(desired['deploy_ramdisk'], self.p['ramdisk'])
+                remote.recover_retry(self.p, action, 'direct')
+                writes = self.writes()
+                self.assertEqual(writes[0][:3], ('baremetal', 'node', 'set'))
+                self.assertEqual(writes[-1][:3], ('baremetal', 'node', 'manage'))
+                self.assertEqual(self.n['provision_state'], 'manageable')
+
+    def test_unsettled_targets_still_stop_before_any_write(self):
+        for state, target in [('clean failed', 'available'), ('manageable', 'available'),
+                              ('cleaning', 'manageable'), ('enroll', 'manageable')]:
+            self.calls.clear()
+            self.n.update(provision_state=state, target_provision_state=target, maintenance=False)
+            with self.subTest(state=state, target=target), \
+                    self.assertRaisesRegex(RuntimeError, 'NEW_NODE_RETRY_REQUIRES_IDLE'):
+                remote.discovery_ipa_plan(self.p, self.n)
+            self.assertEqual(self.writes(), [])
+
     def test_unconfirmed_maintenance_or_ipa_write_stops_before_next_action(self):
         self.n.update(provision_state='manage failed', maintenance=True)
         self.confirm_unset = False

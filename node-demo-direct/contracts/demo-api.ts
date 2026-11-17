@@ -204,12 +204,14 @@ export interface BatchAutoDeployRequest extends Omit<BatchPlanRequest, 'members'
 export interface BatchAutoDeployPreflightNode extends BatchInspectPreflightNode {
   provisionState?: string|null; powerState?: string|null; diskCount?: number;
   originalIp?: string; expectedIp?: string; releaseNetwork?: boolean; prepareRequired?: boolean;
+  startCycleRequired: boolean;
 }
 export interface BatchAutoDeployPreflightResponse { eligible: boolean; nodes: BatchAutoDeployPreflightNode[] }
 export interface BatchAutoDeployMember {
   nodeUuid: string; nodeName: string; hostname: string; mac: string; cycleNumber: number;
   identityHash: string; registrationRevision: string|null; originalIp: string; expectedIp: string;
   initialProvisionState: 'available'|'manageable'; initialPowerState: 'power off'; prepareRequired: boolean;
+  startCycleRequired: boolean; expectedCycleNumber: number;
   storageMode: StorageMode; storageTarget: StorageTarget; releaseNetwork: boolean; ipNetworkHash: string|null;
   disks: Array<{ wwn: string; serial: string; model: string; transport: string; size_bytes: number }>;
   image: OsImage; imageHash: string; configDriveSha256: string;

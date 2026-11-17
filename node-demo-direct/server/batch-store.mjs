@@ -158,6 +158,40 @@ export class BatchStore {
     catch (error) { this.db.exec('ROLLBACK'); throw error }
   }
 
+  // One connection owns both the batch writes and the cycle KV writes, so a
+  // failure during validation or confirmation rolls all of them back together.
+  transactionWithCycleStores(stores, work) {
+    const mainFile = this.db.prepare('PRAGMA database_list').all().find(row => row.name === 'main').file
+    const attached = new Map()
+    const access = new Map()
+    try {
+      for (const store of stores) {
+        const file = store.db.prepare('PRAGMA database_list').all().find(row => row.name === 'main').file
+        if (!file) throw new Error('Cycle store must be file-backed')
+        let schema = file === mainFile ? 'main' : attached.get(file)
+        if (!schema) {
+          schema = 'auto_cycle_' + attached.size
+          this.db.prepare(`ATTACH DATABASE ? AS ${schema}`).run(file)
+          attached.set(file, schema)
+        }
+        const read = this.db.prepare(`SELECT value FROM ${schema}.kv WHERE key=?`)
+        const write = this.db.prepare(`INSERT INTO ${schema}.kv(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`)
+        access.set(store, {
+          get(key, fallback = null) {
+            const row = read.get(key)
+            return row ? JSON.parse(row.value) : fallback
+          },
+          apply(changes) {
+            for (const [key, value] of Object.entries(changes)) write.run(key, JSON.stringify(value))
+          },
+        })
+      }
+      return this.transaction(() => work(access))
+    } finally {
+      for (const schema of attached.values()) this.db.exec(`DETACH DATABASE ${schema}`)
+    }
+  }
+
   active() {
     return this.db.prepare("SELECT id,status FROM batch_runs WHERE status IN ('dispatching','draining','paused_restart','needs_reconciliation') LIMIT 1").get() ?? null
   }

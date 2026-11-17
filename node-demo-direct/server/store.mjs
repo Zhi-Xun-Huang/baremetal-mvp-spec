@@ -75,23 +75,26 @@ export class Store {
     const decommissioned=this.db.prepare("SELECT 1 FROM jobs WHERE cycle_number=? AND action='decommission' AND status='completed' LIMIT 1").get(this.cycleNumber())
     return {canStartNext:!this.db.prepare("SELECT 1 FROM jobs WHERE action NOT IN ('burnin','burnin_finish') AND (status IN ('running','queued') OR (status='unknown' AND retried_by IS NULL)) LIMIT 1").get() && last?.status==='completed' && !decommissioned,recycleJobId:last?.id ?? null,decommissioned:!!decommissioned}
   }
+  cycleStartChanges(expected) {
+    const number=this.cycleNumber()
+    if (expected!==number) throw new Error('生命週期已變更，請更新畫面；不重複建立')
+    if (this.unresolved()) throw new Error('仍有執行中或結果未知的工作，不能開始新一輪')
+    const completion=this.cycleCompletion()
+    if (!completion.canStartNext) throw new Error('請先完成本輪退役與回收入池')
+    const inventory=this.get('inventory')
+    const archives=[...this.get('cycleArchives',[]),
+      {number,closedAt:new Date().toISOString(),recycleJobId:completion.recycleJobId,
+        inventory,eraseReport:this.get('eraseReport'),acceptance:this.get('acceptance'),storageReceipt:this.get('storageReceipt'),deployTarget:this.get('deployTarget'),configDrive:this.get('configDrive')}]
+    return {cycleArchives:archives,...(inventory?{lastInventory:inventory}:{}),
+      inventory:null,eraseReport:null,acceptance:null,storageReceipt:null,deployTarget:null,storageMode:'direct',cycleNumber:number+1}
+  }
   startCycle(expected) {
     this.db.exec('BEGIN IMMEDIATE')
     try {
-      const number=this.cycleNumber()
-      if (expected!==number) throw new Error('生命週期已變更，請更新畫面；不重複建立')
-      if (this.unresolved()) throw new Error('仍有執行中或結果未知的工作，不能開始新一輪')
-      const completion=this.cycleCompletion()
-      if (!completion.canStartNext) throw new Error('請先完成本輪退役與回收入池')
-      const archives=this.get('cycleArchives',[])
-      archives.push({number,closedAt:new Date().toISOString(),recycleJobId:completion.recycleJobId,
-        inventory:this.get('inventory'),eraseReport:this.get('eraseReport'),acceptance:this.get('acceptance'),storageReceipt:this.get('storageReceipt'),deployTarget:this.get('deployTarget'),configDrive:this.get('configDrive')})
-      this.set('cycleArchives',archives)
-      if(this.get('inventory')) this.set('lastInventory',this.get('inventory'))
-      for(const key of ['inventory','eraseReport','acceptance','storageReceipt','deployTarget']) this.set(key,null)
-      this.set('storageMode','direct');this.set('cycleNumber',number+1)
+      const changes=this.cycleStartChanges(expected)
+      for(const [key,value] of Object.entries(changes)) this.set(key,value)
       this.db.exec('COMMIT')
-      return number+1
+      return changes.cycleNumber
     } catch(error) { this.db.exec('ROLLBACK');throw error }
   }
   unresolved() { return this.db.prepare("SELECT id,status,action FROM jobs WHERE status IN ('queued','running') OR (status='unknown' AND retried_by IS NULL) LIMIT 1").get() ?? null }

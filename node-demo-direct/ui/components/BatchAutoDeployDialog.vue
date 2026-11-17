@@ -5,6 +5,7 @@ import { demoApi, operationId } from '../client'
 import { isPrivateV4, parseIpv4 } from '../ip-utils'
 import type {
   BatchAutoDeployConfirmRequest,
+  BatchAutoDeployMember,
   BatchAutoDeployPlan,
   BatchAutoDeployPreflightNode,
   BatchAutoDeployRequest,
@@ -16,6 +17,10 @@ import type {
   StorageMode,
   StorageTarget,
 } from '../../contracts/demo-api'
+
+type AutoDeployPlanView = Omit<BatchAutoDeployPlan, 'members'> & {
+  members: Array<BatchAutoDeployMember & { startCycleRequired?: boolean }>
+}
 
 const props = withDefaults(
   defineProps<{
@@ -176,7 +181,7 @@ const preflightCheckedUuids = ref<string[]>([])
 const preflightLoading = ref(false)
 
 /* ---------- Step 3: Frozen Plan & Confirmation ---------- */
-const frozenPlan = ref<BatchAutoDeployPlan | null>(null)
+const frozenPlan = ref<AutoDeployPlanView | null>(null)
 const confirmWindow = ref(false)
 const confirmOverwrite = ref(false)
 const confirmRelease = ref(false)
@@ -1200,6 +1205,14 @@ onBeforeUnmount(() => {
             </div>
 
             <div class="batch-plan-member-sub">
+              <el-tag
+                v-if="member.startCycleRequired === true"
+                size="small"
+                type="warning"
+                :data-testid="`batch-auto-deploy-start-cycle-${member.nodeUuid}`"
+              >
+                {{ tr('會先開始新一輪') }}
+              </el-tag>
               <el-tag size="small" :type="member.prepareRequired ? 'warning' : 'info'">
                 {{ member.prepareRequired ? tr('會先轉回 manageable') : tr('已是 manageable') }}
               </el-tag>
@@ -1583,6 +1596,9 @@ onBeforeUnmount(() => {
   white-space: normal;
   line-height: 1.45;
   overflow-wrap: anywhere;
+}
+.dialog-foot {
+  flex-wrap: wrap;
 }
 @media (max-width: 640px) {
   .batch-node-head :deep(.el-checkbox),

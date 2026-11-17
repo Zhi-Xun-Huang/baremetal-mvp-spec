@@ -634,8 +634,11 @@ def discovery_bootloader(p,n):
 def discovery_ipa_plan(p,n):
     """Pure reads, before any maintenance/IPA write in a confirmed new job."""
     require(n.get('deploy_interface')=='direct','DIRECT_INTERFACE_REQUIRED')
+    # Ironic keeps target manageable on clean failed; accept only the same settled
+    # failure targets as retry_idle, never a transition that is still running.
     require(not n.get('reservation') and not n.get('allocation_uuid') and not n.get('instance_uuid')
-            and not n.get('target_provision_state') and not n.get('target_power_state')
+            and settled_target({**n,'target_provision_state':n.get('target_provision_state')})
+            and not n.get('target_power_state')
             and not any(n.get(key) for key in ('clean_step','deploy_step','service_step')),
             'NEW_NODE_RETRY_REQUIRES_IDLE')
     info=n['driver_info']

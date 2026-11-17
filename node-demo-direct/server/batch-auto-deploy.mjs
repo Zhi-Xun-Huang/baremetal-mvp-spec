@@ -19,6 +19,8 @@ const diskMismatch = () => issue('AUTO_DISKS_MISMATCH', '本次盤點與核定�
 const startStateIssue = () => issue('AUTO_REQUIRES_MANAGEABLE_OFF',
   '全自動部署需要 manageable 或 available、關機的機器；已部署的機器請先退役回收')
 const prepareDisabled = () => issue('BATCH_ACTION_DISABLED', '批次回收至可管理尚未啟用')
+const cycleExited = () => issue('AUTO_CYCLE_DECOMMISSIONED', '這台機器已退出或正在退出，不能開始新一輪')
+const planDrift = () => batchError(409, 'BATCH_PLAN_DRIFT', '全自動部署基準已變更，請重新準備')
 const emptyInstanceHashes = new Set([batchDigest({}), batchDigest(null)])
 const unavailable = () => batchError(404, 'BATCH_NOT_FOUND', '找不到指定全自動批次')
 const actionFor = stage => stage === 'reinspect' ? 'inspect' : stage
@@ -90,6 +92,18 @@ function canPrepareAvailable(node) {
     !node.last_error && !hasStep(node.clean_step) && !hasStep(node.deploy_step)
 }
 
+function exiting(store, completion = store.cycleCompletion()) {
+  return completion.decommissioned || store.jobs().some(job =>
+    job.cycleNumber === store.cycleNumber() && job.action === 'decommission')
+}
+
+function controllerWithKv(controller, get) {
+  const view = Object.create(controller)
+  view.store = Object.create(controller.store)
+  view.store.get = get
+  return view
+}
+
 function autoStageGuard(member, stage, c, plan, binding, ipJobId) {
   const ip = stage === 'ready' || stage === 'deploy' ? member.expectedIp : member.originalIp
   if (!c || c.profile.nodeUuid !== member.nodeUuid || c.store.cycleNumber() !== member.cycleNumber
@@ -147,13 +161,21 @@ export class BatchAutoDeploy {
     return this.db.prepare("SELECT id FROM batch_auto_chains WHERE phase='running' LIMIT 1").get()
   }
 
-  async capture(request) {
+  async observe(request) {
     const ids = request.members.map(m => m.nodeUuid)
     await this.fleet.batchRefresh(ids)
     // Image reads are synthetic in tests and use the same catalogue as native deploy.
     await Promise.allSettled(ids.map(id => this.fleet.controllers.get(id)?.refreshImages()))
     const changes = request.members.filter(m => m.ip !== undefined && m.ip !== this.fleet.controllers.get(m.nodeUuid)?.profile.ip)
-    const observations = await observeBatchIp(changes, this.fleet)
+    return observeBatchIp(changes, this.fleet)
+  }
+
+  async capture(request) {
+    return this.captureCurrent(request, await this.observe(request))
+  }
+
+  captureCurrent(request, observations) {
+    const ids = request.members.map(m => m.nodeUuid)
     const registry = actionsFor(this.fleet)
     let hostnames = request.members.map(m => m.hostname ?? this.fleet.controllers.get(m.nodeUuid)?.profile.nodeName)
     if (request.namingRule) {
@@ -169,15 +191,27 @@ export class BatchAutoDeploy {
       const selected = request.members[index]
       const c = this.fleet.controllers.get(nodeUuid)
       const node = c?.store.get('snapshot')?.node
-      const prepareRequired = node?.provision_state === 'available'
+      const completion = c?.store.cycleCompletion()
+      const decommissioned = c && exiting(c.store, completion)
+      const startCycleRequired = Boolean(completion?.canStartNext && !decommissioned)
+      const expectedCycleNumber = c?.store.cycleNumber() ?? null
+      const prepareRequired = startCycleRequired || node?.provision_state === 'available'
       const action = prepareRequired ? 'prepare' : 'inspect'
-      const preflight = registry.requireId(action).preflight({ nodeUuids: [nodeUuid] }, this.fleet)
+      let preflightFleet = this.fleet
+      if (startCycleRequired && !c.store.unresolved()) {
+        const changes = c.store.cycleStartChanges(expectedCycleNumber)
+        const projected = controllerWithKv(c, (key, fallback) =>
+          Object.hasOwn(changes, key) ? changes[key] : c.store.get(key, fallback))
+        preflightFleet = Object.create(this.fleet)
+        preflightFleet.controllers = new Map(this.fleet.controllers).set(nodeUuid, projected)
+      }
+      const preflight = registry.requireId(action).preflight({ nodeUuids: [nodeUuid] }, preflightFleet)
       const row = { mode: 'first', restoreAvailable: false, ...preflight.nodes[0] }
       const reasons = [...row.reasons]
       const add = (code, message) => reasons.push(issue(code, message))
       if (this.fleet.batchNodeReserved(nodeUuid)) add('BATCH_NODE_RESERVED', '批次仍保留這台機器')
       if (!named.valid) add('BATCH_NAMING_INVALID', '請核對各台主機名稱格式及唯一性')
-      if (!c) return { ...row, eligible: false, reasons }
+      if (!c) return { ...row, eligible: false, reasons, startCycleRequired: false }
       const { profile, store } = c, disks = profile.disks
       const approved = profile.storageApproval
       const inventoryApproved = !profile.inventoryOnly && Array.isArray(disks) && disks.length > 0 &&
@@ -185,6 +219,7 @@ export class BatchAutoDeploy {
         ['wwn','serial'].every(key => disks.every(d => typeof d?.[key] === 'string' && d[key].trim()) &&
           new Set(disks.map(d => d[key])).size === disks.length)
       if (!inventoryApproved) add('AUTO_DISKS_NOT_APPROVED', '請先核定這台機器的磁碟')
+      if (decommissioned) reasons.unshift(cycleExited())
       if (!(prepareRequired ? canPrepareAvailable(node) : idleOff(node, 'manageable')))
         reasons.push(startStateIssue())
       if (prepareRequired && !this.fleet.batchPrepareEnabled) reasons.push(prepareDisabled())
@@ -208,7 +243,8 @@ export class BatchAutoDeploy {
             (m.ip ?? this.fleet.controllers.get(m.nodeUuid)?.profile.ip) === expectedIp))
         add('AUTO_IP_CONFLICT', '請核對部署 IP 與網卡，批次部署 IP 不可重複')
       const member = { nodeUuid, nodeName: profile.nodeName, hostname: hostnames[index], mac: profile.mac,
-        cycleNumber: store.cycleNumber(), identityHash: identity(profile), registrationRevision: profile.registrationRevision ?? null,
+        expectedCycleNumber, startCycleRequired, cycleNumber: expectedCycleNumber + Number(startCycleRequired),
+        identityHash: identity(profile), registrationRevision: profile.registrationRevision ?? null,
         initialProvisionState: node?.provision_state ?? null, initialPowerState: node?.power_state ?? null, prepareRequired,
         originalIp: profile.ip, expectedIp, storageMode: selected.storageMode, storageTarget: target,
         disks: inventoryApproved ? structuredClone(disks) : [], image, imageHash: batchDigest(image),
@@ -221,7 +257,7 @@ export class BatchAutoDeploy {
       if (!hash) add('BATCH_CONFIGDRIVE_INVALID', '無法產生部署 ConfigDrive')
       frozen.push({ ...member, configDriveSha256: hash })
       return { ...row, eligible: !reasons.length, reasons, provisionState: member.initialProvisionState,
-        powerState: member.initialPowerState, diskCount: member.disks.length, prepareRequired,
+        powerState: member.initialPowerState, diskCount: member.disks.length, prepareRequired, startCycleRequired,
         originalIp: member.originalIp, expectedIp, releaseNetwork: member.releaseNetwork }
     })
     return { eligible: nodes.every(row => row.eligible), nodes, members: frozen }
@@ -278,8 +314,14 @@ export class BatchAutoDeploy {
     if (prior) return prior
     const initial = this.read(input.planId)
     this.verify(initial, input, operator)
-    const captured = await this.capture(initial.request)
-    const result = this.store.transaction(() => {
+    const observations = await this.observe(initial.request)
+    const cycleMembers = initial.plan.members.filter(member => member.startCycleRequired)
+    const stores = cycleMembers.map(({nodeUuid}) => {
+      const controller = this.fleet.controllers.get(nodeUuid)
+      if (!controller) throw planDrift()
+      return controller.store
+    })
+    const result = this.store.transactionWithCycleStores(stores, access => {
       const raced = this.prior(input, operator)
       if (raced) return raced
       this.requireEnabled()
@@ -288,15 +330,29 @@ export class BatchAutoDeploy {
       if (this.active() || this.store.active() || this.db.prepare(
           "SELECT 1 FROM batch_chains WHERE phase IN ('ip_running','ip_done','ready_running')").get())
         throw batchError(409, 'BATCH_IN_PROGRESS', '已有批次或組合流程進行中')
-      if (!captured.eligible || batchDigest(captured.members) !== batchDigest(row.plan.members))
-        throw batchError(409, 'BATCH_PLAN_DRIFT', '全自動部署基準已變更，請重新準備')
+      const captured = this.captureCurrent(row.request, observations)
+      if (!captured.eligible || batchDigest(captured.members) !== batchDigest(row.plan.members)) throw planDrift()
+      const nativeFleet = Object.create(this.nativeFleet)
+      nativeFleet.controllers = new Map(this.fleet.controllers)
+      for (const member of cycleMembers) {
+        const { nodeUuid, expectedCycleNumber } = member
+        const c = this.fleet.controllers.get(nodeUuid)
+        const kv = access.get(c.store)
+        this.fleet.assertLocalLifecycleWritable(nodeUuid)
+        this.fleet.assertApprovalWritable(nodeUuid)
+        c.assertCustomerHoldWritable()
+        if (exiting(c.store) || !kv) throw planDrift()
+        kv.apply(c.store.cycleStartChanges(expectedCycleNumber))
+        nativeFleet.controllers.set(nodeUuid, controllerWithKv(c, kv.get))
+      }
       const deadline = now + totalMs
       const state = { index: 0, steps: [], excluded: [], inventory: {}, priorRuns: {}, ipJobs: {}, deadline, stageDeadline: now + windowMs }
       this.db.prepare("UPDATE batch_auto_chains SET phase='running',idem=?,request_digest=?,state=? WHERE id=?")
         .run(input.idempotencyKey, batchDigest({ input, operator }), JSON.stringify(state), row.id)
       for (const member of row.plan.members)
         this.db.prepare('INSERT INTO batch_auto_reservations(node_uuid,chain_id) VALUES(?,?)').run(member.nodeUuid,row.id)
-      this.launch({ ...row, state }, row.plan.members.filter(member => member.prepareRequired))
+      this.launch({ ...row, state }, row.plan.members.filter(member => member.prepareRequired),
+        undefined, { nativeFleet, strict: cycleMembers.length > 0 })
       return { chainId: row.id }
     })
     this.wake()
@@ -379,10 +435,10 @@ export class BatchAutoDeploy {
       throw batchError(409, 'BATCH_STOPPED_BEFORE_EXECUTE', '全自動流程已停止派發')
   }
 
-  checkMember(row, stage, nodeUuid) {
+  checkMember(row, stage, nodeUuid, fleet = this.fleet) {
     const member = row.plan.members.find(m => m.nodeUuid === nodeUuid)
     if (stage === 'prepare' && !this.fleet.batchPrepareEnabled) return prepareDisabled()
-    return autoStageGuard(member, stage, this.fleet.controllers.get(nodeUuid), { ...row.plan, template: row.request.template },
+    return autoStageGuard(member, stage, fleet.controllers.get(nodeUuid), { ...row.plan, template: row.request.template },
       row.state.inventory[nodeUuid], row.state.ipJobs[nodeUuid])
   }
 
@@ -391,10 +447,11 @@ export class BatchAutoDeploy {
     this.db.prepare('DELETE FROM batch_auto_reservations WHERE chain_id=? AND node_uuid=?').run(row.id, nodeUuid)
   }
 
-  launch(row, candidates, observations) {
+  launch(row, candidates, observations, { nativeFleet = this.nativeFleet, strict = false } = {}) {
     const stage = stages[row.state.index], action = actionFor(stage), adapter = actionsFor(this.fleet).requireId(action)
     const selected = candidates.filter(member => {
-      const reason = this.checkMember(row, stage, member.nodeUuid)
+      const reason = this.checkMember(row, stage, member.nodeUuid, nativeFleet)
+      if (strict && reason) throw planDrift()
       if (reason) this.exclude(row, stage, member.nodeUuid, reason)
       return !reason
     })
@@ -409,7 +466,7 @@ export class BatchAutoDeploy {
       : stage === 'prepare' ? { forceOffFallback: false } : {}
     const options = { action, now: this.now(), ipObservations: observations }
     const capture = members => createBatchPlan({ ...input, members, concurrency: row.plan.concurrency },
-      row.plan.createdBy, this.nativeFleet, options)
+      row.plan.createdBy, nativeFleet, options)
     let remaining = nativeMembers
     // Keep group conflict checks (duplicate BMC, disk WWNs, or IP) intact.
     // Retry planning only with ineligible members removed; no native work is repeated.
@@ -437,7 +494,7 @@ export class BatchAutoDeploy {
         const consent = [...adapter.consent, ...(adapter.requiredConsent?.(result.privatePlan) ?? [])]
         const { id, digest, confirmation } = result.plan
         const confirmed = this.store.confirmInTransaction({ planId: id, digest, confirmation, idempotencyKey: randomUUID(),
-          ...Object.fromEntries(consent.map(key => [key, true])) }, row.plan.createdBy, this.nativeFleet,
+          ...Object.fromEntries(consent.map(key => [key, true])) }, row.plan.createdBy, nativeFleet,
         { ...options, dispatchDeadline: Math.min(row.state.stageDeadline, row.state.deadline) })
         if (action === 'inspect') {
           for (const { nodeUuid } of remaining)
@@ -447,6 +504,7 @@ export class BatchAutoDeploy {
         this.save(row)
         return
       }
+      if (strict) throw planDrift()
       const blocked = result.nodes.filter(node => !node.eligible)
       if (!blocked.length) throw new Error('Stage eligibility inconsistent')
       for (const node of blocked) this.exclude(row, stage, node.nodeUuid, node.reasons[0] ?? drift())

@@ -339,6 +339,9 @@ const messages: Record<string, string> = {
   '開始新一輪生命週期流程': 'Start a new lifecycle cycle',
   '全自動部署': 'Full Auto Deploy',
   '從盤點、擦除、選用設定 IP、網路準備到部署一次確認全自動完成': 'Run inspect, erase, optional IP setup, network prep, and deploy automatically with one confirmation',
+  '批次操作模式': 'Batch Operation Mode',
+  '全自動': 'Full Auto',
+  '手動': 'Manual',
 }
 
 export default messages

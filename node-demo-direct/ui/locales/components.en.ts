@@ -1101,6 +1101,8 @@ const componentsEn: Record<string, string> = {
   "全自動計畫摘要不符，已停止": "Auto-deploy plan digest mismatch; stopped",
   "必要的批次功能已關閉": "Required batch capability was disabled",
   "本段操作未完成": "Stage operation did not complete",
+  // T113
+  "會先開始新一輪": "Will start new cycle first",
 }
 
 export default componentsEn

@@ -29,11 +29,12 @@ const when = async (read, drive = async () => {}) => {
   }
   assert.fail('Synthetic batch did not reach the expected state')
 }
-const record = (c, action) => {
+const record = (c, action, status = 'completed') => {
   const id = randomUUID(), planId = randomUUID()
   c.store.plan({ id:planId, action, cycleNumber:c.store.cycleNumber() })
   c.store.begin({ id, planId, action, title:action, idem:randomUUID() })
-  c.store.status(id, 'completed')
+  c.store.status(id, status)
+  return id
 }
 function fixture(t, { count=2, withIp=false, raid=false, leaveVif=false, available=[], options={} } = {}) {
   const folder = mkdtempSync(join(tmpdir(),'aidc-t106-'))
@@ -571,5 +572,126 @@ test('prior-version auto chain advances by stored stage, not obsolete index',asy
   assert.equal(result.phase,'completed')
   assert.equal(f.calls.filter(c=>c.action==='inspect').length,1)
   assert.equal(result.steps[1].stage,'erase')
+})
+
+
+function recycled(f, indexes) {
+  return indexes.map(i=>{
+    const c=f.node(i)
+    record(c,'prepare')
+    return record(c,'recycle')
+  })
+}
+
+function assertNoAdmission(f, plan) {
+  assert.equal(f.chain().read(plan.id).phase,null)
+  const store=f.fleet.batchDatabase()
+  assert.equal(store.list(20).length,0)
+  assert.equal(store.db.prepare('SELECT COUNT(*) AS count FROM batch_auto_reservations').get().count,0)
+  assert.deepEqual(f.calls,[])
+}
+
+for (const completed of [[0,1],[0]]) test('recycled nodes start a cycle before native prepare, members '+completed.join(','),async t=>{
+  const f=fixture(t,{available:[0,1]}), recycleJobs=recycled(f,[0,1])
+  const currentCycles=[0,1].map(i=>completed.includes(i)?1:2)
+  for (const i of [0,1]) if (currentCycles[i] === 2)
+    f.node(i).startCycle({expectedCycleNumber:1,confirmed:true})
+  f.node(0).store.set('storageReceipt',{mode:'direct',marker:'previous receipt'})
+  assert.equal(f.node(0).state().stages.find(s=>s.id==='prepare').status,'completed')
+  const result=await f.chain().preflight(f.input)
+  assert.equal(result.eligible,true,JSON.stringify(result.nodes))
+  assert.deepEqual(result.nodes.map(n=>n.startCycleRequired),[0,1].map(i=>completed.includes(i)))
+  assert.deepEqual([0,1].map(i=>f.node(i).store.cycleNumber()),currentCycles)
+  assert.deepEqual(f.node(0).store.get('cycleArchives',[]),[])
+  assert.equal(f.node(0).store.get('storageReceipt').marker,'previous receipt')
+  const plan=await f.make()
+  assert.deepEqual(plan.members.map(m=>[m.startCycleRequired,m.expectedCycleNumber,m.cycleNumber]),
+    [0,1].map(i=>[completed.includes(i),currentCycles[i],2]))
+
+  const confirmation=consent(plan)
+  const confirmed=await Promise.all([f.chain().confirm(confirmation,operator),f.chain().confirm(confirmation,operator)])
+  const {chainId}=confirmed[0]
+  assert.deepEqual(confirmed,[{chainId},{chainId}])
+  const prepare=f.state(chainId).steps[0].batch
+  assert.equal(prepare.action,'batch_prepare')
+  for(const i of [0,1]){
+    const c=f.node(i), archive=c.store.get('cycleArchives',[])
+    assert.equal(c.store.cycleNumber(),2)
+    assert.equal(prepare.members[i].cycleNumber,2)
+    assert.equal(archive.length,1)
+    assert.equal(archive[0].recycleJobId,recycleJobs[i])
+  }
+  assert.equal(f.node(0).store.get('cycleArchives')[0].storageReceipt.marker,'previous receipt')
+  assert.equal(f.node(0).store.get('storageReceipt'),null)
+  const done=await f.run(chainId,{restart:true})
+  assert.equal(done.phase,'completed',JSON.stringify(done.members))
+  assert.equal(f.calls.filter(c=>c.action==='deploy').length,2)
+  assert.deepEqual(await f.chain().confirm(confirmation,operator),{chainId})
+  assert.equal(f.node(0).store.cycleNumber(),2)
+})
+
+for(const change of ['cycle','unknown','running']) test('confirmation is all or none after '+change+' drift on one member',async t=>{
+  const f=fixture(t,{available:[0,1]})
+  recycled(f,[0,1])
+  const plan=await f.make()
+  const chain=f.chain(), observe=chain.observe.bind(chain)
+  t.mock.method(chain,'observe',async request=>{
+    const observations=await observe(request)
+    if(change==='cycle')f.node(1).startCycle({expectedCycleNumber:1,confirmed:true})
+    else record(f.node(1),'prepare',change)
+    return observations
+  })
+  await assert.rejects(chain.confirm(consent(plan),operator),{code:'BATCH_PLAN_DRIFT'})
+  assert.deepEqual([0,1].map(i=>f.node(i).store.cycleNumber()),[1,change==='cycle'?2:1])
+  assert.deepEqual(f.node(0).store.get('cycleArchives',[]),[])
+  assertNoAdmission(f,plan)
+})
+
+test('native prepare confirmation error rolls back every cycle and the batch admission',async t=>{
+  const f=fixture(t,{available:[0,1]})
+  recycled(f,[0,1])
+  const plan=await f.make(), value=consent(plan), store=f.fleet.batchDatabase()
+  const confirm=store.confirmInTransaction.bind(store)
+  const fault=t.mock.method(store,'confirmInTransaction',(...args)=>{
+    const admitted=confirm(...args)
+    assert.equal(store.get(admitted.batchId).action,'batch_prepare')
+    assert.deepEqual(store.get(admitted.batchId).members.map(m=>m.cycleNumber),[2,2])
+    throw new Error('Synthetic fault after native confirmation')
+  })
+  await assert.rejects(f.chain().confirm(value,operator),/Synthetic fault after native confirmation/)
+  assertNoAdmission(f,plan)
+  for(const i of [0,1]){
+    assert.equal(f.node(i).store.cycleNumber(),1)
+    assert.deepEqual(f.node(i).store.get('cycleArchives',[]),[])
+    assert.equal(f.node(i).store.cycleCompletion().canStartNext,true)
+  }
+  assert.equal(store.db.prepare('SELECT COUNT(*) AS count FROM batch_plans').get().count,0)
+  fault.mock.restore()
+  const result=await f.chain().confirm(value,operator)
+  assert.equal(f.state(result.chainId).steps[0].stage,'prepare')
+  assert.deepEqual([0,1].map(i=>f.node(i).store.cycleNumber()),[2,2])
+})
+
+test('unknown in prepare keeps the newly committed cycle intact',async t=>{
+  const f=fixture(t,{count:1,available:[0]})
+  recycled(f,[0])
+  f.failures.set(f.rows[0].profile.nodeUuid,{prepare:'unknown'})
+  const id=await f.begin(), result=await f.run(id)
+  assert.equal(result.phase,'stopped')
+  assert.equal(f.node(0).store.cycleNumber(),2)
+  assert.equal(f.node(0).store.get('cycleArchives').length,1)
+})
+
+for (const status of ['running','completed','failed']) test('decommission '+status+' denies automatic cycle rollover',async t=>{
+  const f=fixture(t,{count:1,available:[0]})
+  recycled(f,[0])
+  record(f.node(0),'decommission',status)
+  const result=await f.chain().preflight(f.input)
+  assert.equal(result.eligible,false)
+  assert.deepEqual(result.nodes[0].reasons[0],{
+    code:'AUTO_CYCLE_DECOMMISSIONED',message:'這台機器已退出或正在退出，不能開始新一輪',
+  })
+  assert.equal(result.nodes[0].startCycleRequired,false)
+  assert.equal(f.node(0).store.cycleNumber(),1)
 })
 
