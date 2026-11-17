@@ -101,3 +101,28 @@ W-20 的串接對整個流程只有一個 30 分鐘期限，不適用於會跑�
 - 新增 `server/batch-auto-deploy.mjs`，更新 `batch-chain.mjs`、`batch-dispatch.mjs`、`batch-store.mjs`、`controller.mjs`、`fleet.mjs`、`server.mjs` 與 `dist`；新增 `AIDC_BATCH_AUTO_DEPLOY=1`。
 - 備份：`/root/w21-backup-202611170014.tgz`、`/root/demo.env.before-w21-202611170014`。
 - 部署後：服務 active、新檔雜湊核對通過、無錯誤日誌、資料表 `batch_auto_chains`／`batch_auto_reservations` 已建立；跑測與批次狀態不變。
+
+## 10. 加入第 2 步（2026-11-17）
+
+### 實機發現
+操作者把兩台批次退役回收、按「批次開始新一輪」後開全自動部署，兩台都被預檢擋下（`INSPECT_STAGE_UNAVAILABLE`、`AUTO_REQUIRES_MANAGEABLE_OFF`）。原因：回收後機器停在 available、關機，開始新一輪會重設第 2 步；而原設計以 manageable 為起點。第 2 節選項說明曾寫「回收後開始新一輪的機器是 manageable」，與實際不符，為主 agent 的設計錯誤。
+
+### 使用者決定
+把第 2 步併入流程最前面，只限 available、關機的機器；已部署（active）或開機中的機器仍排除。開始時的一次確認涵蓋此段。
+
+### 實作（T110 codex）
+- 段順序改為 `prepare → inspect → erase → reinspect → ip → ready → deploy`。`prepare` 使用現有 `prepareBatchAction`，`forceOffFallback=false`，維護窗與磁碟覆寫同意沿用開始時的確認。
+- 可進入 `prepare` 的條件：available、power off、非 maintenance、無 reservation 與目標轉換、無 `instance_uuid`／`allocation_uuid`、instance_info 為空（`instanceInfoHash` 等於 `{}` 或 null 的雜湊）、無 `image_source`／`root_device`（取自 instance_info）／`last_error`／clean step／deploy step；另須通過原生第 2 步預檢。已是 manageable 且第 2 步已完成的成員略過此段；全部略過時整段 `skipped`。
+- 凍結每台的起始 provision／power 狀態，於派發與 `beforeBegin` 重核。第 2 步失敗且能證明未寫入→該台退出；缺少證據、寫入不明或 unknown→整個流程停止。
+- 舊版進行中流程依記錄的段名接續；升版前未確認的計畫須重新產生。
+- 畫面：進度卡七段；確認頁逐台顯示「會先轉回 manageable」或「已是 manageable」。
+
+### 驗證
+- Node 1,328 項（1,326 通過、0 失敗、2 既有 TODO）與 `vue-tsc`：主 agent 重跑確認。Playwright 完整 UI 492／492、W-21 專項 15／15、`vite build`：codex 回報。
+- T111 唯讀審查（claude）：blocker 0、should-fix 0、nit 2（`clean_step`／`image_source`／`root_device`／`last_error` 四個排除條件缺個別測試；第 2 步執行中逾時路徑未測）。
+- 部署前唯讀確認兩台實機快照：available、power off、非 maintenance，instance／allocation／last_error 皆空，`instanceInfoHash` 為 `{}` 的雜湊，`image_source`、`root_device` 為 null，符合進入條件。
+
+### 部署（2026-11-17 04:17 UTC）
+- 使用者指示「做完直接部署」。部署前確認主機上的 `batch-auto-deploy.mjs` 等於 `9207c19`、無執行中工作或批次、無全自動流程與保留。
+- 更新 `server/batch-auto-deploy.mjs` 與 `dist`，開關不變。備份 `/root/w21b-backup-202611170416.tgz`。
+- 部署後服務 active、檔案雜湊核對通過、無錯誤日誌。
