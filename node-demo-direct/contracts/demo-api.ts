@@ -395,3 +395,5 @@ export interface KvmSessionTicket {
 //   speaks RFB (noVNC). Closing either side closes both and deletes the session.
 // POST /demo-api/kvm/close { ticket }  best-effort early teardown (idempotent).
 export interface KvmCloseRequest { ticket: string }
+// POST /demo-api/kvm/status, /resume and /logout use the screen's node header and an empty body.
+export interface KvmRetentionStatus { retained: boolean; idleMinutes: number; idleRemainingMs?: number | null; code?: 'KVM_LOGIN_REQUIRED' }

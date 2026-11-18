@@ -5,10 +5,8 @@
 //  - Never auto-connects. BMC credentials are typed per session, sent once in
 //    POST /kvm/session and the password is cleared as soon as it returns.
 //    Nothing is written to storage or the URL; tickets are one-use.
-//  - The browser's password manager may remember credentials (standard login
-//    form plus PasswordCredential where supported). Entries are keyed as
-//    "account@<bmc host>" because every BMC shares the Demo origin; the Demo
-//    itself never stores them.
+//  - Only the server retains the Redfish session. A ticket is obtained on
+//    explicit connect, and disconnect closes only the stream.
 //  - Keyboard/mouse go straight to the console once connected (Ctrl+Alt+Del
 //    still confirms). Input is only paused while the KVM tab is hidden.
 //  - powerState (Ironic) is shown when the host is off, so a black/"no signal"
@@ -25,6 +23,7 @@ import { ElMessageBox } from 'element-plus'
 import type RFB from '@novnc/novnc'
 import { tr } from '../i18n'
 import { closeKvmSession, createKvmSession, streamUrl } from '../kvm-client'
+import { logoutKvmSession, resumeKvmSession, retainedKvmStatus } from '../client'
 import type { PowerTarget, PowerView } from '../../contracts/demo-api'
 
 // power: Ironic power control for this node (a confirmed job via the parent; works with or
@@ -47,6 +46,10 @@ type Phase = 'idle' | 'requesting' | 'connecting' | 'connected' | 'disconnected'
 const phase = ref<Phase>('idle')
 const username = ref('')
 const password = ref('')
+const retained = ref(false)
+const idleMinutes = ref(15)
+const checkingRetention = ref(false)
+const loggingOut = ref(false)
 const loginError = ref('')
 const reason = ref('')
 const bmcHost = ref('')
@@ -88,7 +91,9 @@ const displayHost = computed(() => { try { return safeUrl.value ? new URL(safeUr
 const live = computed(() => phase.value === 'connecting' || phase.value === 'connected')
 const pending = computed(() => phase.value === 'requesting' || live.value)
 // busy covers a node switch in flight: never send credentials while the header node may differ from the screen.
-const canConnect = computed(() => props.operational && !props.busy && !!props.nodeId && hasUrl.value && props.active && !pending.value && !!username.value.trim() && !!password.value)
+const canUseKvm = computed(() => props.operational && !props.busy && !!props.nodeId && hasUrl.value && props.active)
+const canConnect = computed(() => canUseKvm.value && !pending.value && !checkingRetention.value && !loggingOut.value &&
+  (retained.value || (!!username.value.trim() && !!password.value)))
 const statusText = computed(() => ({
   idle: tr('未連線'),
   requesting: tr('連線中'),
@@ -200,32 +205,69 @@ function accountFor(value: string): string | null {
   if (at < 0) return text
   return text.slice(at + 1) === displayHost.value && at > 0 ? text.slice(0, at) : null
 }
-// Chromium only; elsewhere the standard form fields let the browser offer to save.
+// Operators rely on the browser password manager for BMC passwords. Chromium only;
+// elsewhere the standard form fields let the browser offer to save.
 async function rememberCredential(id: string, secret: string) {
   const Credential = (window as unknown as { PasswordCredential?: new (data: { id: string; password: string; name?: string }) => Credential }).PasswordCredential
   if (!Credential || !navigator.credentials?.store) return
   try { await navigator.credentials.store(new Credential({ id, password: secret, name: `BMC ${displayHost.value}` })) } catch { /* user declined or unsupported */ }
 }
+let statusRevision = 0
+let retentionTimer: ReturnType<typeof setTimeout> | undefined
+async function refreshRetention() {
+  clearTimeout(retentionTimer)
+  const revision = ++statusRevision
+  if (!canUseKvm.value || pending.value || loggingOut.value) {
+    checkingRetention.value = false
+    return
+  }
+  checkingRetention.value = true
+  try {
+    const result = await retainedKvmStatus(props.nodeId!)
+    if (revision === statusRevision && !unmounted) {
+      retained.value = result.retained
+      idleMinutes.value = result.idleMinutes
+      if (result.retained && typeof result.idleRemainingMs === 'number')
+        retentionTimer = setTimeout(() => { void refreshRetention() }, result.idleRemainingMs + 100)
+    }
+  } catch {
+    if (revision === statusRevision && !unmounted) retained.value = false
+  } finally {
+    if (revision === statusRevision && !unmounted) checkingRetention.value = false
+  }
+}
 
 async function connect() {
   if (!canConnect.value) return
-  const user = accountFor(username.value)
-  if (!user) { loginError.value = tr('這組儲存的帳密屬於其他 BMC，不會送到 {host}', { host: displayHost.value }); password.value = ''; return }
+  const reuse = retained.value
+  const user = reuse ? null : accountFor(username.value)
+  if (!reuse && !user) { loginError.value = tr('這組儲存的帳密屬於其他 BMC，不會送到 {host}', { host: displayHost.value }); password.value = ''; return }
   const run = ++generation
+  clearTimeout(retentionTimer)
   const secret = password.value
+  password.value = ''
   phase.value = 'requesting'; loginError.value = ''; reason.value = ''
   const library = import('@novnc/novnc')   // fetched in parallel with the session
   library.catch(() => {})                  // surfaced below only if a session exists
   let session
-  try { session = await createKvmSession(user, secret, props.nodeId!) }
+  try { session = reuse ? await resumeKvmSession(props.nodeId!) : await createKvmSession(user!, secret, props.nodeId!) }
   catch (error) {
     if (run === generation) { phase.value = 'idle'; loginError.value = error instanceof Error ? tr(error.message) : tr('KVM 登入失敗') }
     return
-  } finally { password.value = '' }
-  if (run !== generation || unmounted) { void closeKvmSession(session.ticket); return }
-  // Only credentials the BMC accepted are offered to the password manager.
-  username.value = `${user}@${displayHost.value}`
-  void rememberCredential(username.value, secret)
+  }
+  if (run !== generation || unmounted) { if (session) void closeKvmSession(session.ticket); return }
+  if (!session) {
+    retained.value = false
+    phase.value = 'idle'
+    loginError.value = tr('BMC 工作階段已失效，請重新登入。')
+    return
+  }
+  retained.value = true
+  if (!reuse && user) {
+    // Only credentials the BMC accepted are offered to the password manager.
+    username.value = `${user}@${displayHost.value}`
+    void rememberCredential(username.value, secret)
+  }
   ticket = session.ticket; bmcHost.value = session.bmcHost
   phase.value = 'connecting'
   try {
@@ -254,13 +296,38 @@ async function connect() {
       if (rfb !== instance) return
       const clean = (event as CustomEvent<{ clean?: boolean }>).detail?.clean
       teardown(failure || (clean ? tr('BMC 已關閉連線') : tr('連線異常中斷')), true)
+      // The browser cannot read the HTTP status of a rejected WebSocket upgrade.
+      // The relay has already invalidated the session on BMC 401/403.
+      void refreshRetention()
     })
   } catch (error) {
     if (run === generation) teardown(error instanceof Error ? tr('主控台初始化失敗：{message}', { message: error.message }) : tr('主控台初始化失敗'))
   }
 }
 
-function disconnect() { teardown(tr('使用者中斷')) }
+function disconnect() { teardown(tr('使用者中斷')); void refreshRetention() }
+
+async function logout() {
+  if (!canUseKvm.value || !retained.value || loggingOut.value) return
+  ++statusRevision
+  clearTimeout(retentionTimer)
+  checkingRetention.value = false
+  loggingOut.value = true
+  teardown('')
+  const run = generation
+  loginError.value = ''
+  password.value = ''
+  try {
+    await logoutKvmSession(props.nodeId!)
+    if (run !== generation || unmounted) return
+    retained.value = false
+    phase.value = 'idle'
+  } catch {
+    if (run === generation && !unmounted) loginError.value = tr('無法處理 BMC 保留工作階段。')
+  } finally {
+    if (run === generation && !unmounted) loggingOut.value = false
+  }
+}
 
 watch(allowInput, value => { if (!value) { closeText(); releaseHeld() } if (rfb) { rfb.viewOnly = !value; if (value) rfb.focus() } })
 
@@ -289,9 +356,13 @@ watch(() => props.active, active => {
 })
 watch([() => props.bmcUrl, () => props.operational, () => props.nodeId], () => {
   if (pending.value) teardown(tr('機器已切換，連線已關閉'))
-  password.value = ''; loginError.value = ''
+  ++generation; ++statusRevision
+  retained.value = false; loggingOut.value = false; checkingRetention.value = false
+  username.value = ''; password.value = ''; loginError.value = ''
+  void refreshRetention()
 })
-onBeforeUnmount(() => { clearTimeout(keepTimer); unmounted = true; password.value = ''; teardown('') })
+watch(canUseKvm, () => { void refreshRetention() }, { immediate: true })
+onBeforeUnmount(() => { clearTimeout(keepTimer); clearTimeout(retentionTimer); unmounted = true; ++statusRevision; password.value = ''; teardown('') })
 </script>
 
 <template>
@@ -325,6 +396,10 @@ onBeforeUnmount(() => { clearTimeout(keepTimer); unmounted = true; password.valu
       <p v-if="phase === 'disconnected'" class="kvm-note is-error" data-testid="kvm-disconnect-reason">{{ reason ? tr(reason) : tr('連線已關閉') }}</p>
 
       <p v-if="!operational" class="kvm-note">{{ tr('目前預覽的機器不是操作節點；請先切換到此機器，再開啟內嵌主控台。') }}</p>
+      <div v-else-if="!live && retained" class="kvm-login">
+        <span data-testid="kvm-retained">{{ tr('已登入（{minutes} 分鐘內未使用會自動登出）', { minutes: idleMinutes }) }}</span>
+        <el-button type="primary" :disabled="!canConnect" :loading="phase === 'requesting'" data-testid="kvm-resume" @click="connect">{{ tr('連線') }}</el-button>
+      </div>
       <form v-else-if="!live" class="kvm-login" data-testid="kvm-login" @submit.prevent="connect">
         <el-input v-model="username" class="kvm-field" name="username" :placeholder="tr('BMC 帳號')" :aria-label="tr('BMC 帳號')" autocomplete="username" :disabled="phase === 'requesting'" data-testid="kvm-username" />
         <el-input v-model="password" class="kvm-field" type="password" name="password" :placeholder="tr('BMC 密碼')" :aria-label="tr('BMC 密碼')" autocomplete="current-password" :disabled="phase === 'requesting'" data-testid="kvm-password" />
@@ -333,8 +408,9 @@ onBeforeUnmount(() => { clearTimeout(keepTimer); unmounted = true; password.valu
         </el-button>
       </form>
       <p v-if="loginError" class="kvm-note is-error" data-testid="kvm-error">{{ loginError }}</p>
-      <p v-if="operational && !live" class="kvm-note" data-testid="kvm-remember-hint">{{ tr('可讓瀏覽器記住帳密（以「帳號@{host}」區分各台 BMC）；由瀏覽器保管，Demo 不保存。', { host: displayHost }) }}</p>
-      <p v-if="phase === 'disconnected' && operational" class="kvm-note">{{ tr('連線票證只能使用一次；重新連線需再次輸入或由瀏覽器帶入 BMC 帳密。') }}</p>
+      <div v-if="operational && retained && !live" class="kvm-login">
+        <el-button size="small" type="danger" plain :disabled="!canUseKvm || checkingRetention || pending || loggingOut" data-testid="kvm-logout" @click="logout">{{ tr('登出 BMC') }}</el-button>
+      </div>
 
       <div v-if="live" class="kvm-toolbar">
         <select v-model="scaleMode" data-testid="kvm-scale" :aria-label="tr('主控台縮放')" class="kvm-scale">
@@ -353,6 +429,7 @@ onBeforeUnmount(() => { clearTimeout(keepTimer); unmounted = true; password.valu
         </el-dropdown>
         <el-button size="small" :disabled="phase !== 'connected'" data-testid="kvm-fullscreen" @click="fullscreen">{{ tr('全螢幕') }}</el-button>
         <el-button size="small" type="danger" plain data-testid="kvm-disconnect" @click="disconnect">{{ tr('中斷連線') }}</el-button>
+        <el-button size="small" type="danger" plain :disabled="!canUseKvm || loggingOut" data-testid="kvm-logout" @click="logout">{{ tr('登出 BMC') }}</el-button>
       </div>
       <div v-if="live" class="kvm-text-row" data-testid="kvm-text-row">
         <el-input v-model="textDraft" class="kvm-text-input" size="small" maxlength="512" show-word-limit clearable :disabled="!inputReady || typing"
@@ -377,7 +454,7 @@ onBeforeUnmount(() => { clearTimeout(keepTimer); unmounted = true; password.valu
             :aria-pressed="held.includes(mod)" :data-testid="`kvm-hold-${mod}`" @click="toggleHold(mod)">{{ held.includes(mod) ? tr('放開 {key}', { key: label }) : tr('按住 {key}', { key: label }) }}</el-button>
         </div>
       </div>
-      <div v-if="!live" class="kvm-placeholder">{{ operational ? tr('輸入 BMC 帳密後按「連線」，主控台會顯示在這裡。') : tr('預覽中，不建立 KVM 連線。') }}</div>
+      <div v-if="!live" class="kvm-placeholder">{{ operational ? tr(retained ? '按「連線」開啟主控台。' : '輸入 BMC 帳密後按「連線」，主控台會顯示在這裡。') : tr('預覽中，不建立 KVM 連線。') }}</div>
 
     </template>
     <div v-else class="kvm-actions">
@@ -402,6 +479,7 @@ onBeforeUnmount(() => { clearTimeout(keepTimer); unmounted = true; password.valu
 .kvm-login { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 0 0 10px; }
 .kvm-field { width: 200px; max-width: 100%; }
 .kvm-toolbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 0 0 10px; }
+.kvm-toolbar .el-button, .kvm-login .el-button { margin-left: 0; }
 .kvm-screen { position: relative; }
 .kvm-screen.kvm-native { overflow: auto; }
 .kvm-screen:fullscreen { height: 100vh; border-radius: 0; }

@@ -1,5 +1,6 @@
 import type { ActionId, ActionPlan, Acceptance, AssetMetadata, BatchAcceptPreflightRequest, BatchAcceptPreflightResponse, BatchAcceptRequest, BatchAcceptResponse, BatchAutoDeployConfirmRequest, BatchAutoDeployConfirmResponse, BatchAutoDeployPlanResponse, BatchAutoDeployPreflightResponse, BatchAutoDeployRequest, BatchAutoDeployStatus, BatchCloseRequest, BatchConfirmRequest, BatchConfirmResponse, BatchCyclePreflightRequest, BatchCyclePreflightResponse, BatchCycleRequest, BatchCycleResponse, BatchDeployBatch, BatchErasePlanRequest, BatchErasePlanResponse, BatchErasePreflightRequest, BatchErasePreflightResponse, BatchInspectPlanRequest, BatchInspectPlanResponse, BatchInspectPreflightRequest, BatchInspectPreflightResponse, BatchListResponse, BatchPlanRequest, BatchPlanResponse, BatchPreflightRequest, BatchPreflightResponse, BatchPreparePlanRequest, BatchPreparePlanResponse, BatchPreparePreflightRequest, BatchPreparePreflightResponse, BatchReadyPlanRequest, BatchReadyPlanResponse, BatchReadyPreflightRequest, BatchReadyPreflightResponse, BatchRecyclePlanRequest, BatchRecyclePlanResponse, BatchRecyclePreflightRequest, BatchRecyclePreflightResponse, ConfigDriveDocument, DemoState, PowerTarget, StorageMode, StorageTarget } from '../contracts/demo-api'
 import type { BatchConfigDriveTemplate, BatchConfigDriveTemplateList, BatchConfigDriveTemplateSummary } from '../contracts/demo-api'
+import type { KvmRetentionStatus, KvmSessionTicket } from '../contracts/demo-api'
 const templatePath = '/batch-deploy/templates'
 let csrf = ''
 let selectedNode = ''
@@ -12,6 +13,31 @@ export function operationId() {
 }
 // CSRF + selected-node headers for callers that need the raw Response (e.g. KVM status codes).
 export function demoHeaders(): Record<string,string> { return { 'Content-Type': 'application/json', 'X-Demo-CSRF': csrf,...(selectedNode?{'X-Demo-Node':selectedNode}:{}) } }
+async function retainedKvmRequest(operation: 'status' | 'resume' | 'logout', nodeId: string) {
+  const response = await fetch('/demo-api/kvm/' + operation, {
+    method: 'POST', headers: { ...demoHeaders(), 'X-Demo-Node': nodeId }, body: '{}',
+  })
+  const value = await response.json().catch(() => null)
+  if (response.status === 409 && value?.code === 'KVM_LOGIN_REQUIRED') return null
+  if (!response.ok) throw new Error('無法處理 BMC 保留工作階段。')
+  return value
+}
+export async function retainedKvmStatus(nodeId: string): Promise<KvmRetentionStatus> {
+  const value = await retainedKvmRequest('status', nodeId)
+  return { retained: value?.retained === true, idleMinutes: Number(value?.idleMinutes) || 15,
+    idleRemainingMs: typeof value?.idleRemainingMs === 'number' ? value.idleRemainingMs : null }
+}
+export async function resumeKvmSession(nodeId: string): Promise<KvmSessionTicket | null> {
+  const value = await retainedKvmRequest('resume', nodeId)
+  if (value === null) return null
+  if (value.nodeUuid !== nodeId || !/^[0-9a-f]{64}$/.test(value.ticket ?? ''))
+    throw new Error('無法處理 BMC 保留工作階段。')
+  return { ticket: value.ticket, expiresAt: String(value.expiresAt ?? ''), bmcHost: String(value.bmcHost ?? ''), nodeUuid: nodeId }
+}
+export async function logoutKvmSession(nodeId: string): Promise<void> {
+  const value = await retainedKvmRequest('logout', nodeId)
+  if (value?.loggedOut !== true) throw new Error('無法處理 BMC 保留工作階段。')
+}
 async function request<T>(path: string, method = 'GET', body?: unknown, ignoreNodeSwitch = false): Promise<T> {
   const nodeAtRequest=selectedNode
   const revisionAtRequest=selectionRevision

@@ -1,4 +1,10 @@
 const componentsEn: Record<string, string> = {
+  '已登入（{minutes} 分鐘內未使用會自動登出）': 'Signed in (signs out after {minutes} minutes of inactivity)',
+  'BMC 工作階段已失效，請重新登入。': 'The BMC session has expired. Sign in again.',
+  '無法處理 BMC 保留工作階段。': 'Could not access the retained BMC session.',
+  '登出 BMC': 'Sign out of BMC',
+  '按「連線」開啟主控台。': 'Select Connect to open the console.',
+  '此節點正在登入 BMC，請稍候': 'A BMC sign-in for this node is in progress.',
   '選擇 ConfigDrive 範本': 'Select a ConfigDrive template',
   '系統預設範本': 'System default template',
   '已修改（未存）': 'Modified (unsaved)',
@@ -1066,6 +1072,11 @@ const componentsEn: Record<string, string> = {
   // T120
   "展開看板（#{id}）": "Expand Board (#{id})",
   "收起看板（#{id}）": "Collapse Board (#{id})",
+  // T124
+  "依步驟篩選": "Filter by step",
+  "全部步驟": "All steps",
+  "此步驟目前沒有批次紀錄": "No batch records for this step",
+  "顯示更多（還有 {count} 筆）": "Show more ({count} more)",
 }
 
 export default componentsEn

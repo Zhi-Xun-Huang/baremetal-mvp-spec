@@ -433,21 +433,35 @@ export function createApi(controller, {
           ...(isRecyclePlan ? { action: 'recycle' } : isInspectPlan ? { action: 'inspect' } : isReadyPlan ? { action: 'ready' } : isPreparePlan ? { action: 'prepare' } : isErasePlan ? { action: 'erase' } : isIpPlan ? { action: 'ip' } : {}),
         }))
       }
-      if (path === '/demo-api/kvm/session') {
-        // Same rule as onboarding: BMC credentials never cross unencrypted LAN HTTP.
+      if (['/demo-api/kvm/session','/demo-api/kvm/resume','/demo-api/kvm/status','/demo-api/kvm/logout'].includes(path)) {
+        // A resume ticket grants the same access as entering credentials.
         const gatewayPeer = req.headers['x-demo-gateway-peer']
         const isHttpsProxy = ctx.isTrustedProxy && ctx.effectiveProto === 'https'
         if (!isHttpsProxy && (!onboardingPeerAllowed(req.socket.remoteAddress) || (gatewayPeer !== undefined && !onboardingPeerAllowed(String(gatewayPeer))) || !/^(127\.0\.0\.1|localhost):\d+$/.test(req.headers.host ?? ''))) {
           return send(403, { error: '請在 Demo 主機用 localhost 開啟 KVM，不能透過未加密 LAN HTTP 傳送 BMC 帳密' })
         }
+        const binding = { ...kvmTarget(controller, req.headers['x-demo-node']), operator: sessionUser }
+        if (path !== '/demo-api/kvm/session') {
+          if (Object.keys(value).length) return send(400, { error: 'KVM 工作階段請求格式無效' })
+          if (path === '/demo-api/kvm/status') return send(200, kvm.sessionStatus(binding))
+          if (path === '/demo-api/kvm/logout') {
+            await kvm.logout(binding)
+            return send(200, { loggedOut: true })
+          }
+          try { return send(200, await kvm.resumeSession(binding)) }
+          catch (error) {
+            if (error?.code === 'KVM_LOGIN_REQUIRED') return send(409, { code: error.code, error: error.message })
+            throw error
+          }
+        }
         if (Object.keys(value).some(k => !['username', 'password'].includes(k))) throw new Error('KVM 只接受 BMC 帳號與密碼')
         const { username, password } = value
         if (typeof username !== 'string' || typeof password !== 'string' || !username || !password || username.length > 128 || password.length > 128) throw new Error('請輸入 BMC 帳號與密碼（各 128 字元內）')
-        return send(200, await kvm.createSession({ ...kvmTarget(controller, req.headers['x-demo-node']), username, password }))
+        return send(200, await kvm.createSession({ ...binding, username, password }))
       }
       if (path === '/demo-api/kvm/close') {
         if (Object.keys(value).some(k => k !== 'ticket') || typeof value.ticket !== 'string' || !/^[0-9a-f]{64}$/.test(value.ticket)) throw new Error('KVM 票證格式無效')
-        void kvm.close(value.ticket)
+        void kvm.close(value.ticket, sessionUser)
         return send(200, { closed: true })
       }
       if (path?.startsWith('/demo-api/onboarding/')) {
@@ -540,20 +554,24 @@ export function createApi(controller, {
   })
   // WebSocket upgrades: only the KVM stream. The browser cannot send x-demo-node,
   // so the node comes from the ticket's binding and is re-checked against profiles.
+  const checkKvmProfile = b => {
+    try { const target = kvmTarget(controller, b.nodeUuid); return target.bmcOrigin === b.bmcOrigin && target.verifyCa === b.verifyCa }
+    catch { return false }
+  }
+  kvm.bindProfiles?.(checkKvmProfile)
   server.on('upgrade', (req, socket, head) => {
     socket.on('error', () => {})
     let url
     try { url = new URL(req.url, 'http://localhost') } catch {}
     const ctx = resolveRequestContext(req, trustedProxies)
     const isHttpsProxy = ctx.isTrustedProxy && ctx.effectiveProto === 'https'
-    if (authStore && !authStore.getSessionFromRequest(req)) return refuseUpgrade(socket, 401)
+    const login = authStore?.getSessionFromRequest(req)
+    if (authStore && !login) return refuseUpgrade(socket, 401)
     if (!allowedHosts.has(ctx.effectiveHost) || (req.headers.origin && !allowedOrigins.includes(req.headers.origin)) || (!isHttpsProxy && (!onboardingPeerAllowed(req.socket.remoteAddress)
       || (req.headers['x-demo-gateway-peer'] !== undefined && !onboardingPeerAllowed(String(req.headers['x-demo-gateway-peer'])))))) return refuseUpgrade(socket, 403)
     if (req.method !== 'GET' || url?.pathname !== '/demo-api/kvm/stream') return refuseUpgrade(socket, 404)
     const node = url.searchParams.get('node') ?? req.headers['x-demo-node']
-    void kvm.attachUpgrade(req, socket, head, { nodeUuid: node ?? undefined, check: b => {
-      try { const t = kvmTarget(controller, b.nodeUuid); return t.bmcOrigin === b.bmcOrigin && t.verifyCa === b.verifyCa } catch { return false }
-    } })
+    void kvm.attachUpgrade(req, socket, head, { nodeUuid: node ?? undefined, operator: login?.username ?? null, check: checkKvmProfile })
   })
   server.kvm = kvm
   server.auth = authStore

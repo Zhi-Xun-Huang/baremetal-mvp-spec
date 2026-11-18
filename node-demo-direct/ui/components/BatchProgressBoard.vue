@@ -22,15 +22,147 @@ const emit = defineEmits<{
   (e: 'select-node', nodeUuid: string): void
 }>()
 
+type BatchActionType = BatchDeployBatch['action']
+type ActionFilterValue = 'all' | BatchActionType
+
+const ACTION_LABELS: Record<BatchActionType, string> = {
+  batch_prepare: '回收至可管理',
+  batch_inspect: '盤點',
+  batch_erase: '擦除',
+  batch_ip: '設定 IP',
+  batch_ready: '網路準備',
+  batch_deploy: '部署',
+  batch_recycle: '退役回收',
+}
+
+const ACTION_FILTER_ORDER: BatchActionType[] = [
+  'batch_prepare',
+  'batch_inspect',
+  'batch_erase',
+  'batch_ip',
+  'batch_ready',
+  'batch_deploy',
+  'batch_recycle',
+]
+
+const PRIORITY_STATUSES = new Set<BatchRunStatus>([
+  'confirmed',
+  'dispatching',
+  'draining',
+  'paused_restart',
+  'needs_reconciliation',
+])
+
+const DEFAULT_HISTORY_LIMIT = 20
+
 const selectedBatchId = ref('')
+const filterAction = ref<ActionFilterValue>('all')
+const showAllHistory = ref(false)
 const localBusy = ref(false)
 const boardError = ref('')
+
+const knownBatchIds = new Set<string>()
+let initializedHistory = false
 
 /* ---------- Close unresolved dialog ---------- */
 const closeDialogOpen = ref(false)
 const closeAcknowledge = ref(false)
 const closeCode = ref('')
 const closeError = ref('')
+
+function batchTimestamp(batch: BatchDeployBatch): number {
+  const parsed = Date.parse(batch.confirmedAt)
+  return Number.isFinite(parsed) ? parsed : 0
+}
+
+function pickNewestBatch(list: BatchDeployBatch[]): BatchDeployBatch | null {
+  if (!list.length) return null
+  let best = list[0]!
+  let bestTs = batchTimestamp(best)
+  for (let i = 1; i < list.length; i++) {
+    const candidate = list[i]!
+    const ts = batchTimestamp(candidate)
+    if (ts > bestTs) {
+      best = candidate
+      bestTs = ts
+    }
+  }
+  return best
+}
+
+function isPriorityBatch(batch: BatchDeployBatch): boolean {
+  return PRIORITY_STATUSES.has(batch.status)
+}
+
+function isReconcileBatch(batch: BatchDeployBatch): boolean {
+  return batch.status === 'paused_restart' || batch.status === 'needs_reconciliation'
+}
+
+const sortedBatches = computed<BatchDeployBatch[]>(() => {
+  return props.batches
+    .map((batch, index) => ({
+      batch,
+      index,
+      priority: isPriorityBatch(batch) ? 1 : 0,
+      ts: batchTimestamp(batch),
+    }))
+    .sort((a, b) => {
+      if (a.priority !== b.priority) return b.priority - a.priority
+      if (a.ts !== b.ts) return b.ts - a.ts
+      return a.index - b.index
+    })
+    .map(entry => entry.batch)
+})
+
+const filteredSortedBatches = computed<BatchDeployBatch[]>(() => {
+  if (filterAction.value === 'all') return sortedBatches.value
+  return sortedBatches.value.filter(b => b.action === filterAction.value)
+})
+
+const visibleSelectBatches = computed<BatchDeployBatch[]>(() => {
+  const list = filteredSortedBatches.value
+  if (showAllHistory.value || list.length <= DEFAULT_HISTORY_LIMIT) {
+    return list
+  }
+  const top = list.slice(0, DEFAULT_HISTORY_LIMIT)
+  if (!selectedBatchId.value || top.some(b => b.batchId === selectedBatchId.value)) {
+    return top
+  }
+  const selected = list.find(b => b.batchId === selectedBatchId.value)
+  return selected ? [...top, selected] : top
+})
+
+const remainingHistoryCount = computed(() => {
+  if (showAllHistory.value) return 0
+  return Math.max(0, filteredSortedBatches.value.length - visibleSelectBatches.value.length)
+})
+
+const hasMoreHistory = computed(() => remainingHistoryCount.value > 0)
+
+const selectDisplayValue = computed(() => {
+  if (!selectedBatchId.value) return ''
+  return visibleSelectBatches.value.some(b => b.batchId === selectedBatchId.value)
+    ? selectedBatchId.value
+    : ''
+})
+
+function onSelectBatch(val: string) {
+  if (val) {
+    selectedBatchId.value = val
+  }
+}
+
+function onFilterChange() {
+  showAllHistory.value = false
+  const filtered = filteredSortedBatches.value
+  if (!filtered.length) return
+  if (!filtered.some(b => b.batchId === selectedBatchId.value)) {
+    const newest = pickNewestBatch(filtered)
+    if (newest) {
+      selectedBatchId.value = newest.batchId
+    }
+  }
+}
 
 watch(
   () => props.batches,
@@ -39,8 +171,26 @@ watch(
       selectedBatchId.value = ''
       return
     }
+    if (!initializedHistory) {
+      for (const b of list) knownBatchIds.add(b.batchId)
+      initializedHistory = true
+      selectedBatchId.value = pickNewestBatch(list)?.batchId ?? list[0]!.batchId
+      return
+    }
+    const unseen = list.filter(b => !knownBatchIds.has(b.batchId))
+    for (const b of list) knownBatchIds.add(b.batchId)
+    if (unseen.length > 0) {
+      const target = pickNewestBatch(unseen) ?? unseen[0]!
+      selectedBatchId.value = target.batchId
+      if (filterAction.value !== 'all' && filterAction.value !== target.action) {
+        filterAction.value = 'all'
+        showAllHistory.value = false
+      }
+      return
+    }
     if (!selectedBatchId.value || !list.some(b => b.batchId === selectedBatchId.value)) {
-      selectedBatchId.value = list[0]!.batchId
+      const pool = filteredSortedBatches.value.length ? filteredSortedBatches.value : list
+      selectedBatchId.value = pickNewestBatch(pool)?.batchId ?? list[0]!.batchId
     }
   },
   { immediate: true },
@@ -401,10 +551,20 @@ function formatMemberMessage(message: string): string {
 
 function fmtTime(value: string | null | undefined): string {
   if (!value) return '—'
-  return new Date(value).toLocaleString(locale.value === 'en' ? 'en-US' : 'zh-TW', {
+  const parsed = Date.parse(value)
+  if (!Number.isFinite(parsed)) return '—'
+  return new Date(parsed).toLocaleString(locale.value === 'en' ? 'en-US' : 'zh-TW', {
     timeZone: 'Asia/Taipei',
     hour12: false,
   }) + ' (UTC+8)'
+}
+
+function actionStepLabel(action: BatchActionType): string {
+  return tr(ACTION_LABELS[action] ?? action)
+}
+
+function formatOptionSummary(item: BatchDeployBatch): string {
+  return `${actionStepLabel(item.action)} · ${fmtTime(item.confirmedAt)} · ${tr(runStatusMeta(item).label)} · ${tr('{n} 台', { n: item.members.length })} · #${item.batchId.slice(0, 8)}`
 }
 
 const ALL_MEMBER_STATUSES: BatchMemberStatus[] = [
@@ -538,17 +698,75 @@ async function onSubmitClose() {
       <div class="batch-board-actions">
         <el-select
           v-if="batches.length > 1"
-          v-model="selectedBatchId"
+          v-model="filterAction"
+          size="small"
+          class="batch-filter-select"
+          data-testid="batch-step-filter"
+          :aria-label="tr('依步驟篩選')"
+          @change="onFilterChange"
+        >
+          <el-option value="all" :label="tr('全部步驟')" />
+          <el-option
+            v-for="act in ACTION_FILTER_ORDER"
+            :key="act"
+            :value="act"
+            :label="tr(ACTION_LABELS[act])"
+          />
+        </el-select>
+
+        <el-select
+          v-if="batches.length > 1"
+          :model-value="selectDisplayValue"
           size="small"
           class="batch-select"
+          popper-class="batch-history-popper"
+          data-testid="batch-history-select"
           :aria-label="tr('選擇批次紀錄')"
+          :placeholder="filteredSortedBatches.length ? tr('選擇批次紀錄') : tr('此步驟目前沒有批次紀錄')"
+          :no-data-text="tr('此步驟目前沒有批次紀錄')"
+          @update:model-value="onSelectBatch"
         >
           <el-option
-            v-for="item in batches"
+            v-for="item in visibleSelectBatches"
             :key="item.batchId"
             :value="item.batchId"
-            :label="`#${item.batchId.slice(0, 8)} · ${tr(runStatusMeta(item).label)}`"
-          />
+            :label="formatOptionSummary(item)"
+            :class="{
+              'is-priority-option': isPriorityBatch(item),
+              'is-reconcile-option': isReconcileBatch(item),
+            }"
+          >
+            <div class="batch-history-option">
+              <div class="batch-history-option-main">
+                <strong class="batch-history-step">{{ actionStepLabel(item.action) }}</strong>
+                <span class="mono batch-history-id">#{{ item.batchId.slice(0, 8) }}</span>
+                <el-tag
+                  size="small"
+                  :type="runStatusMeta(item).type"
+                  :effect="isPriorityBatch(item) ? 'dark' : 'light'"
+                >
+                  {{ tr(runStatusMeta(item).label) }}
+                </el-tag>
+              </div>
+              <div class="batch-history-option-meta">
+                <span>{{ fmtTime(item.confirmedAt) }}</span>
+                <span>{{ tr('{n} 台', { n: item.members.length }) }}</span>
+              </div>
+            </div>
+          </el-option>
+          <template v-if="hasMoreHistory" #footer>
+            <div class="batch-history-footer">
+              <el-button
+                size="small"
+                link
+                type="primary"
+                data-testid="batch-history-show-more"
+                @click.stop="showAllHistory = true"
+              >
+                {{ tr('顯示更多（還有 {count} 筆）', { count: remainingHistoryCount }) }}
+              </el-button>
+            </div>
+          </template>
         </el-select>
 
         <el-button
@@ -855,9 +1073,22 @@ async function onSubmitClose() {
 .batch-board-actions .el-button + .el-button {
   margin-left: 0;
 }
-.batch-select {
-  width: 220px;
+.batch-filter-select {
+  width: 148px;
   max-width: 100%;
+}
+.batch-select {
+  width: min(360px, 100%);
+  max-width: 100%;
+}
+@media (max-width: 520px) {
+  .batch-board-actions {
+    width: 100%;
+  }
+  .batch-filter-select,
+  .batch-select {
+    width: 100%;
+  }
 }
 .batch-board-meta {
   display: flex;
@@ -955,5 +1186,63 @@ async function onSubmitClose() {
   font-weight: 600;
   color: var(--navy-900);
   margin-bottom: 4px;
+}
+</style>
+
+<style>
+.batch-history-popper {
+  max-width: calc(100vw - 24px);
+}
+.batch-history-popper .el-select-dropdown__item {
+  height: auto;
+  min-height: 36px;
+  line-height: 1.4;
+  padding: 6px 12px;
+  white-space: normal;
+}
+.batch-history-popper .el-select-dropdown__item.is-priority-option {
+  border-left: 3px solid var(--asset-dirty-warning);
+  padding-left: 9px;
+  background-color: var(--surface-tint);
+}
+.batch-history-popper .el-select-dropdown__item.is-priority-option.is-hovering,
+.batch-history-popper .el-select-dropdown__item.is-priority-option:hover {
+  background-color: var(--el-fill-color-light);
+}
+.batch-history-popper .el-select-dropdown__item.is-reconcile-option {
+  border-left-color: var(--danger);
+}
+.batch-history-option {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-width: 100%;
+}
+.batch-history-option-main {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.batch-history-step {
+  color: var(--ink);
+  font-size: 13px;
+}
+.batch-history-id {
+  color: var(--muted);
+  font-size: 12px;
+}
+.batch-history-option-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.batch-history-footer {
+  display: flex;
+  justify-content: center;
+  padding: 2px 0;
 }
 </style>

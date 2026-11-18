@@ -43,6 +43,7 @@ async function fakeKvm(page: Page, options: { sessionStatus?: number; sessionBod
     else await route.fulfill({ json: { ticket: TICKET, expiresAt: new Date(Date.now() + 60000).toISOString(), bmcHost: '192.0.2.44', nodeUuid: options.echoNode ?? route.request().headers()['x-demo-node'] } })
   })
   await page.route('**/demo-api/kvm/close', async route => { closes.push(route.request().postDataJSON()); await route.fulfill({ json: { ok: true } }) })
+  await page.route('**/demo-api/kvm/status', route => route.fulfill({ json: { retained: false, idleMinutes: 15 } }))
   await page.routeWebSocket(/\/demo-api\/kvm\/stream/, ws => {
     const socket = { url: ws.url(), closed: false, fromClient: [] as Buffer[], route: ws }
     sockets.push(socket)
@@ -204,7 +205,10 @@ test('connect sends credentials once with CSRF and node headers, clears the pass
   expect(sessions[0]!.headers['x-demo-csrf']).toBe('SYN-CSRF')
   expect(sessions[0]!.headers['x-demo-node']).toBe('SYN-UUID')
   expect(sockets).toHaveLength(1)
-  expect(sockets[0]!.url).toBe(`ws://127.0.0.1:5374/demo-api/kvm/stream?ticket=${TICKET}`)
+  const url = new URL('/demo-api/kvm/stream', page.url())
+  url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
+  url.searchParams.set('ticket', TICKET)
+  expect(sockets[0]!.url).toBe(url.href)
   await expect(page.locator('iframe')).toHaveCount(0)
   await expect(page.getByTestId('kvm-screen').locator('canvas')).toHaveCount(1)
   const stored = await page.evaluate(() => JSON.stringify({ ...localStorage }) + JSON.stringify({ ...sessionStorage }) + location.href)
@@ -266,7 +270,7 @@ test('中斷連線 closes the socket and POSTs close for the ticket', async ({ p
   await expect(page.getByTestId('kvm-disconnect-reason')).toHaveText('使用者中斷')
 })
 
-test('server-side close shows the reason and requires credentials again', async ({ page }) => {
+test('server-side close shows the reason and requires credentials when no retained session exists', async ({ page }) => {
   const { sockets, sessions } = await fakeKvm(page)
   await openKvm(page); await connect(page)
   await expect(page.getByTestId('kvm-status')).toContainText('已連線')

@@ -896,6 +896,9 @@ async function autoRefresh() {
     if (unmounted || epoch !== reconcileEpoch || state.value?.machine.id !== node || state.value !== snapshot || busy.value || refreshing.value || savingAsset.value) return
     if (applyState(next)) awaitingState.value = false
     schedulePoll()
+    // When every batch has finished the fast batch poll stops; still pick up
+    // batches started from another browser so the history board can switch to them.
+    if (batchAnyEnabled.value && !hasUnfinishedBatch.value && !hasUnfinishedAutoChain.value) void loadBatches()
   } catch {
     // Background read only: keep the current snapshot and any operation error.
   } finally {

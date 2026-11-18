@@ -35,7 +35,8 @@ async function fakeBmc(t) {
     sockets.add(socket);socket.on('error',()=>{});socket.on('close',()=>sockets.delete(socket))
     log.upgrades.push({url:req.url,headers:req.headers})
     if(mode.non101)return socket.end('HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\n\r\n')
-    socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: '+accept(req.headers['sec-websocket-key'])+'\r\n\r\nRFB 003.008\n')
+    socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: '+accept(req.headers['sec-websocket-key'])+
+      '\r\nX-Auth-Token: '+req.headers['x-auth-token']+'\r\nSet-Cookie: syn-bmc-cookie=hidden\r\n\r\nRFB 003.008\n')
     if(head.length)socket.write(head)
     socket.pipe(socket)
   })
@@ -74,21 +75,23 @@ function collect(socket,initial,length) {
     socket.on('data',data);socket.once('close',()=>no(new Error('closed early')));socket.resume()
   })
 }
-async function apiRig(t,{relay}={}) {
+async function apiRig(t,{relay,auth}={}) {
   const bmc=await fakeBmc(t),A=randomUUID(),B=randomUUID()
   const controllers=new Map([A,B].map(id=>[id,{profile:{nodeUuid:id,bmcAddress:bmc.origin,verifyCa:false}}]))
   const fleet={controllers,forNode(id=A){if(!controllers.has(id))throw new Error('missing');return {state:()=>({synthetic:true})}}}
   const kvm=relay??createKvmRelay({connectTls:plainConnect()})
-  const api=createApi(fleet,{port:0,kvm})
+  const api=createApi(fleet,{port:0,kvm,auth})
   t.after(()=>kvm.shutdown(500))
   const port=await listen(t,api)
-  const csrf=JSON.parse((await http(port,'/demo-api/bootstrap',{Origin:ORIGIN})).text).csrf
+  const csrf=JSON.parse((await http(port,'/demo-api/bootstrap',{Origin:ORIGIN,...(auth?{Cookie:'syn-a'}:{})})).text).csrf
   const headers=node=>({'Content-Type':'application/json',Origin:ORIGIN,'X-Demo-CSRF':csrf,'X-Demo-Node':node})
   const session=(node=A,body={username:USER,password:PASS})=>http(port,'/demo-api/kvm/session',headers(node),JSON.stringify(body))
   return {bmc,A,B,controllers,kvm,api,port,csrf,headers,session}
 }
 
-test('session plus stream relays raw bytes both ways, sends X-Auth-Token only, is one-use and deletes on client close',async t=>{
+const post=(r,action,node=r.A,headers={})=>http(r.port,'/demo-api/kvm/'+action,{...r.headers(node),...headers},'{}')
+
+test('session plus stream relays raw bytes, filters upstream token headers and retains login on disconnect',async t=>{
   const r=await apiRig(t)
   const reply=await r.session(),value=JSON.parse(reply.text)
   assert.equal(reply.status,200);assert.match(value.ticket,/^[0-9a-f]{64}$/);assert.equal(value.bmcHost,'127.0.0.1')
@@ -97,6 +100,7 @@ test('session plus stream relays raw bytes both ways, sends X-Auth-Token only, i
   const ws=await upgrade(r.port,'/demo-api/kvm/stream?ticket='+value.ticket,{Origin:ORIGIN,Cookie:'syn-cookie=1','Sec-WebSocket-Protocol':'binary','Sec-WebSocket-Extensions':'permessage-deflate'},'EARLY')
   t.after(()=>ws.socket.destroy())
   assert.equal(ws.status,101);assert.ok(ws.head.includes('Sec-WebSocket-Accept: '+accept(KEY)))
+  assert.doesNotMatch(ws.head,/tok-|syn-bmc-cookie|X-Auth-Token/i)
   // BMC bytes after its head plus the browser's `head` bytes (echoed) arrive first.
   const greeting='RFB 003.008\nEARLY'
   assert.equal((await collect(ws.socket,ws.rest,greeting.length)).toString('latin1'),greeting)
@@ -110,9 +114,15 @@ test('session plus stream relays raw bytes both ways, sends X-Auth-Token only, i
   assert.equal((await upgrade(r.port,'/demo-api/kvm/stream?ticket='+value.ticket,{Origin:ORIGIN})).status,403)
   assert.equal(r.bmc.log.deletes.length,0)
   ws.socket.destroy()
-  await until(()=>r.bmc.log.deletes.length===1)
-  assert.deepEqual(r.bmc.log.deletes[0],{url:'/redfish/v1/SessionService/Sessions/s1',token:'tok-s1'})
   await until(()=>r.kvm.stats().relays===0)
+  assert.equal(r.bmc.log.deletes.length,0)
+  assert.equal(JSON.parse((await post(r,'status')).text).retained,true)
+  const fresh=JSON.parse((await post(r,'resume')).text)
+  assert.notEqual(fresh.ticket,value.ticket)
+  assert.equal(r.bmc.log.sessions.length,1)
+  assert.equal((await post(r,'logout')).status,200)
+  assert.deepEqual(r.bmc.log.deletes,[{url:'/redfish/v1/SessionService/Sessions/s1',token:'tok-s1'}])
+  assert.equal(JSON.parse((await post(r,'resume')).text).code,'KVM_LOGIN_REQUIRED')
 })
 
 test('a ticket bound to node A cannot open node B and is consumed; changed BMC profile also refuses',async t=>{
@@ -120,7 +130,7 @@ test('a ticket bound to node A cannot open node B and is consumed; changed BMC p
   const first=JSON.parse((await r.session(r.A)).text).ticket
   assert.equal((await upgrade(r.port,'/demo-api/kvm/stream?node='+r.B+'&ticket='+first,{Origin:ORIGIN})).status,403)
   assert.equal((await upgrade(r.port,'/demo-api/kvm/stream?node='+r.A+'&ticket='+first,{Origin:ORIGIN})).status,403)
-  await until(()=>r.bmc.log.deletes.length===1)
+  assert.equal(r.bmc.log.deletes.length,0)
   const second=JSON.parse((await r.session(r.A)).text).ticket
   r.controllers.get(r.A).profile={...r.controllers.get(r.A).profile,bmcAddress:'https://192.0.2.10'}
   assert.equal((await upgrade(r.port,'/demo-api/kvm/stream?ticket='+second,{Origin:ORIGIN})).status,403)
@@ -130,19 +140,20 @@ test('a ticket bound to node A cannot open node B and is consumed; changed BMC p
   assert.equal((await upgrade(r.port,'/demo-api/kvm/stream?ticket=x',{Origin:'https://evil.invalid'})).status,403)
 })
 
-test('unused tickets expire and delete the Redfish session',async t=>{
+test('unused tickets expire without deleting the retained session',async t=>{
   const bmc=await fakeBmc(t),kvm=createKvmRelay({connectTls:plainConnect(),ttlMs:60})
   t.after(()=>kvm.shutdown(200))
   const ticket=await kvm.createSession({bmcOrigin:bmc.origin,verifyCa:false,username:USER,password:PASS,nodeUuid:'node-a'})
   assert.equal(Date.parse(ticket.expiresAt)-Date.now()<=60,true)
   assert.equal(kvm.stats().tickets,1)
-  await until(()=>bmc.log.deletes.length===1)
-  assert.deepEqual(bmc.log.deletes[0],{url:'/redfish/v1/SessionService/Sessions/s1',token:'tok-s1'})
-  assert.equal(kvm.stats().tickets,0)
-  // Explicit close of a live ticket is idempotent and deletes once.
-  const other=await kvm.createSession({bmcOrigin:bmc.origin,verifyCa:false,username:USER,password:PASS,nodeUuid:'node-a'})
+  await until(()=>kvm.stats().tickets===0)
+  assert.equal(bmc.log.deletes.length,0)
+  const binding={bmcOrigin:bmc.origin,verifyCa:false,nodeUuid:'node-a'}
+  const other=await kvm.resumeSession(binding)
   await kvm.close(other.ticket);await kvm.close(other.ticket)
-  assert.equal(bmc.log.deletes.length,2);assert.equal(bmc.log.deletes[1].token,'tok-s2')
+  assert.equal(bmc.log.deletes.length,0)
+  await kvm.logout(binding)
+  assert.equal(bmc.log.deletes.length,1)
 })
 
 test('BMC 401 maps to a fixed message without echoing credentials or the BMC body',async t=>{
@@ -157,17 +168,19 @@ test('BMC 401 maps to a fixed message without echoing credentials or the BMC bod
   await assert.rejects(createKvmRelay({connectTls:()=>Promise.reject(Object.assign(new Error('connect ECONNREFUSED '+PASS),{code:'ECONNREFUSED'}))}).createSession({bmcOrigin:r.bmc.origin,verifyCa:false,username:USER,password:PASS,nodeUuid:'n'}),{message:'BMC 無法連線（ECONNREFUSED）'})
 })
 
-test('a non-101 BMC reply becomes 502 and the session is deleted; a changed certificate is never sent the token',async t=>{
+test('an unauthorized BMC upgrade drops the session; a changed certificate never receives the token',async t=>{
   const r=await apiRig(t)
   r.bmc.mode.non101=true
   const ticket=JSON.parse((await r.session()).text).ticket
-  assert.equal((await upgrade(r.port,'/demo-api/kvm/stream?ticket='+ticket,{Origin:ORIGIN})).status,502)
+  assert.equal((await upgrade(r.port,'/demo-api/kvm/stream?ticket='+ticket,{Origin:ORIGIN})).status,401)
   await until(()=>r.bmc.log.deletes.length===1)
+  assert.equal(JSON.parse((await post(r,'status')).text).code,'KVM_LOGIN_REQUIRED')
+  assert.equal(JSON.parse((await post(r,'resume')).text).code,'KVM_LOGIN_REQUIRED')
   let n=0
   const pinned=createKvmRelay({connectTls:plainConnect(()=>++n===1?'SYN-FP-1':'SYN-FP-OTHER')})
   const r2=await apiRig(t,{relay:pinned})
   const t2=JSON.parse((await r2.session()).text).ticket
-  assert.equal((await upgrade(r2.port,'/demo-api/kvm/stream?ticket='+t2,{Origin:ORIGIN})).status,502)
+  assert.equal((await upgrade(r2.port,'/demo-api/kvm/stream?ticket='+t2,{Origin:ORIGIN})).status,401)
   await new Promise(ok=>setTimeout(ok,100))
   assert.equal(r2.bmc.log.upgrades.length,0);assert.equal(r2.bmc.log.deletes.length,0)
 })
@@ -206,7 +219,8 @@ test('LAN gateway relays only the KVM stream upgrade and only for loopback peers
   assert.equal(ws.status,101)
   assert.equal((await collect(ws.socket,ws.rest,17)).toString('latin1'),'RFB 003.008\nEARLY')
   ws.socket.write('PING');assert.equal((await collect(ws.socket,Buffer.alloc(0),4)).toString(),'PING')
-  ws.socket.destroy();await until(()=>r.bmc.log.deletes.length===1)
+  ws.socket.destroy();await until(()=>r.kvm.stats().relays===0)
+  assert.equal(r.bmc.log.deletes.length,0)
   let status=null,body=''
   gateway.emit('request',{socket:{remoteAddress:'::ffff:192.168.100.55'},headers:{host:'10.23.0.1:5373'},url:'/demo-api/kvm/session',method:'POST'},
     {writeHead:code=>{status=code},end:text=>{body=text??''}})
@@ -243,14 +257,106 @@ test('review fixes: echoed node, gateway peer marker, parallel cap and browser h
   // The live cap is reserved before the BMC round-trip, so parallel requests cannot exceed it.
   const capped=createKvmRelay({connectTls:plainConnect(),maxLive:2})
   t.after(()=>capped.shutdown(500))
-  const results=await Promise.allSettled([1,2,3,4].map(()=>capped.createSession({bmcOrigin:r.bmc.origin,verifyCa:false,username:USER,password:PASS,nodeUuid:r.A})))
+  const results=await Promise.allSettled([1,2,3,4].map(i=>capped.createSession({bmcOrigin:r.bmc.origin,verifyCa:false,username:USER,password:PASS,nodeUuid:r.A+i})))
   assert.equal(results.filter(x=>x.status==='fulfilled').length,2)
-  // Browser FIN (half-close) tears down both sides and deletes the Redfish session.
+  // Browser FIN tears down both sockets and retains the Redfish session.
   const live=JSON.parse((await r.session()).text)
   const ws=await upgrade(r.port,'/demo-api/kvm/stream?ticket='+live.ticket,{Origin:ORIGIN})
   assert.equal(ws.status,101)
   const deletes=r.bmc.log.deletes.length
   ws.socket.end()
-  await until(()=>r.bmc.log.deletes.length===deletes+1)
   await until(()=>r.kvm.stats().relays===0)
+  assert.equal(r.bmc.log.deletes.length,deletes)
+})
+
+test('idle timer resets on reuse and deletes exactly at fifteen minutes of idle time',async t=>{
+  let time=0
+  const timers=new Map()
+  const kvm=createKvmRelay({connectTls:plainConnect(),now:()=>time,
+    scheduleIdle(fn,delay){const id=Symbol();timers.set(id,{fn,at:time+delay});return id},
+    cancelIdle:id=>timers.delete(id)})
+  const bmc=await fakeBmc(t), target={bmcOrigin:bmc.origin,verifyCa:false,nodeUuid:'n'}
+  t.after(()=>kvm.shutdown())
+  const advance=ms=>{
+    time+=ms
+    for(const [id,timer] of timers)if(timer.at<=time){timers.delete(id);timer.fn()}
+  }
+  await kvm.close((await kvm.createSession({...target,username:USER,password:PASS})).ticket)
+  advance(14*60_000)
+  await kvm.close((await kvm.resumeSession(target)).ticket)
+  advance(15*60_000-1)
+  assert.equal(kvm.sessionStatus(target).retained,true)
+  assert.equal(bmc.log.deletes.length,0)
+  advance(1)
+  await until(()=>bmc.log.deletes.length===1)
+  await assert.rejects(kvm.resumeSession(target),{code:'KVM_LOGIN_REQUIRED'})
+})
+
+test('eight retained sessions evict least recent use and shutdown logs out those still retained',async t=>{
+  const bmc=await fakeBmc(t),kvm=createKvmRelay({connectTls:plainConnect()})
+  t.after(()=>kvm.shutdown())
+  const target=i=>({bmcOrigin:bmc.origin,verifyCa:false,nodeUuid:'node-'+i})
+  const login=async i=>kvm.close((await kvm.createSession({...target(i),username:USER,password:PASS})).ticket)
+  for(let i=0;i<8;i++)await login(i)
+  await kvm.close((await kvm.resumeSession(target(0))).ticket)
+  await login(8)
+  await until(()=>bmc.log.deletes.length===1)
+  assert.equal(bmc.log.deletes[0].token,'tok-s2')
+  assert.equal(kvm.stats().sessions,8)
+  assert.equal(kvm.sessionStatus(target(0)).retained,true)
+  await kvm.shutdown()
+  assert.equal(kvm.stats().sessions,0)
+  assert.equal(new Set(bmc.log.deletes.map(d=>d.token)).size,9)
+})
+
+test('profile changes and deleted nodes invalidate retained logins without a WebSocket',async t=>{
+  const r=await apiRig(t)
+  assert.equal((await r.session(r.A)).status,200)
+  assert.equal((await r.session(r.B)).status,200)
+  r.controllers.delete(r.A)
+  r.controllers.get(r.B).profile.bmcAddress='https://192.0.2.10'
+  // Any retained-session lookup revalidates all retained bindings.
+  assert.equal(JSON.parse((await post(r,'resume',r.B)).text).code,'KVM_LOGIN_REQUIRED')
+  await until(()=>r.bmc.log.deletes.length===2)
+  assert.equal(r.kvm.stats().sessions,0)
+})
+
+test('resume rechecks certificate pin before issuing a ticket without sending the old token',async t=>{
+  let pin='SYN-FIRST'
+  const relay=createKvmRelay({connectTls:plainConnect(()=>pin)})
+  const r=await apiRig(t,{relay})
+  assert.equal((await r.session()).status,200)
+  pin='SYN-REPLACEMENT'
+  assert.equal(JSON.parse((await post(r,'resume')).text).code,'KVM_LOGIN_REQUIRED')
+  assert.equal(relay.stats().sessions,0)
+  await relay.shutdown()
+  assert.equal(r.bmc.log.upgrades.length,0)
+  assert.equal(r.bmc.log.deletes.length,0)
+})
+
+test('retention routes and stream tickets are scoped to the authenticated Demo operator',async t=>{
+  const auth={getSessionFromRequest(req){
+    const cookie=req.headers.cookie
+    return ['syn-a','syn-b'].includes(cookie)?{username:cookie,csrf:'csrf-'+cookie}:null
+  }}
+  const r=await apiRig(t,{auth})
+  for(const action of ['status','resume','logout']){
+    assert.equal((await post(r,action)).status,401)
+    assert.equal((await post(r,action,r.A,{Cookie:'syn-a','X-Demo-CSRF':'wrong'})).status,403)
+    assert.equal((await post(r,action,r.A,{Cookie:'syn-a','X-Demo-Gateway-Peer':'192.0.2.44'})).status,403)
+  }
+  const a={Cookie:'syn-a'}, b={Cookie:'syn-b','X-Demo-CSRF':'csrf-syn-b'}
+  const login=await http(r.port,'/demo-api/kvm/session',{...r.headers(r.A),...a},JSON.stringify({username:USER,password:PASS}))
+  assert.equal(login.status,200)
+  const {ticket}=JSON.parse(login.text)
+  assert.equal(JSON.parse((await post(r,'status',r.A,b)).text).retained,false)
+  assert.equal(JSON.parse((await post(r,'resume',r.A,b)).text).code,'KVM_LOGIN_REQUIRED')
+  assert.equal((await post(r,'logout',r.A,b)).status,200)
+  assert.equal((await upgrade(r.port,'/demo-api/kvm/stream?ticket='+ticket,{Origin:ORIGIN,...b})).status,403)
+  const ws=await upgrade(r.port,'/demo-api/kvm/stream?ticket='+ticket,{Origin:ORIGIN,...a})
+  t.after(()=>ws.socket.destroy())
+  assert.equal(ws.status,101)
+  assert.equal((await post(r,'logout',r.A,a)).status,200)
+  assert.equal(r.kvm.stats().relays,0)
+  assert.equal(r.bmc.log.deletes.length,1)
 })
