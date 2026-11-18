@@ -231,7 +231,7 @@ Node 1,362 項（1,360 通過、0 失敗、2 既有 TODO）、Python 357、`vue-
 - Node 1,367 項（1,365 通過、0 失敗、2 既有 TODO）、`vue-tsc`、Playwright 完整 UI 477 項（還原前跑的那輪 475 通過，2 項 KVM 失敗即為還原相關；還原後重跑兩份 KVM 規格 25／25）。
 - 使用者指示「測試通過後直接部署」。更新 `server/kvm-proxy.mjs`、`server/server.mjs` 與 `dist`。部署前確認主機檔案等於 `c6bdd13`、無執行中工作與流程。備份 `/root/w21g-backup-202611180103.tgz`。部署後服務 active、檔案核對通過、無錯誤日誌。
 
-## 16. 清理：單一批次開關、移除 W-20 後端、死碼（2026-11-18，已提交、**未部署**）
+## 16. 清理：單一批次開關、移除 W-20 後端、死碼（2026-11-18 提交；05:50 UTC 部署）
 
 ### 使用者決定
 - 合併為一個批次總開關 `AIDC_BATCH`（`=1` 開啟，預設關閉）；跑測的 `AIDC_CUSTOMER_HOLD`、`AIDC_BURNIN_FROM_MANAGEABLE` 移除、永遠開啟。
@@ -251,3 +251,6 @@ Node 1,291 項（1,289 通過、0 失敗、2 既有 TODO；較前少是刪除了
 
 ### 部署時必須
 主機 `/etc/aidc-demo/demo.env` 加上 `AIDC_BATCH=1`（否則批次全部關閉）；舊變數可移除（不移除也只會在啟動時提示）。
+
+### 部署（2026-11-18 05:50 UTC）
+使用者指示「部屬」。第一次執行時 aidchela01 的跑測工作正在執行，腳本自動中止、未做任何變更；改為每 2 分鐘重試，跑測工作結束後於 05:50 部署。內容：更新 9 個 server 檔、新增 `batch-settings.mjs`、刪除 `batch-chain.mjs`、更新 `dist`；`demo.env` 移除 14 個舊開關並加上 `AIDC_BATCH=1`。備份 `/root/w21h-backup-202611180539.tgz`、`/root/demo.env.before-w21h-202611180539`。部署後服務 active、檔案核對通過、無錯誤日誌。
