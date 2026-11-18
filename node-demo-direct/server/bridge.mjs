@@ -5,13 +5,20 @@ import { appRoot, pilot } from './pilot-config.mjs'
 
 const onboarding = new Set(['enroll-node', 'resolve-enrollment', 'old-node-preview', 'remove-old-node', 'registration-preview', 'registration-edit',
   'ip-preview', 'set_ip', 'ip-receipt'])
-const permitted = new Set(['snapshot', 'catalog', 'configdrive-read', 'deployment-proof', 'recycle-evidence', 'prepare', 'inspect', 'erase', 'ready', 'deploy', 'recycle', 'power', 'decommission', 'resume-job', 'burnin', 'burnin_finish', 'hold_capture', 'hold_start', 'hold_restore', ...onboarding])
+const permitted = new Set(['snapshot', 'catalog', 'glance-candidates', 'configdrive-read', 'deployment-proof', 'recycle-evidence', 'prepare', 'inspect', 'erase', 'ready', 'deploy', 'recycle', 'power', 'decommission', 'resume-job', 'burnin', 'burnin_finish', 'hold_capture', 'hold_start', 'hold_restore', ...onboarding])
+function workerProfile(bridge, action) {
+  if (bridge.imageApprovals && ['catalog','deploy'].includes(action)) {
+    return {...bridge.profile, approvedImages:bridge.imageApprovals.effective(bridge.profile)}
+  }
+  return bridge.profile
+}
+
 const MAX_STDOUT_BYTES = 12 * 1024 ** 2
 
 export function defaultTimeoutMs(action, isLocal = false) {
   if (onboarding.has(action)) return 120_000
   if (action === 'power') return 15 * 60_000  // soft power off waits up to 300 s plus readback
-  if (['snapshot', 'catalog', 'configdrive-read', 'deployment-proof', 'recycle-evidence', 'resume-job', 'hold_capture'].includes(action)) return 60_000
+  if (['snapshot', 'catalog', 'glance-candidates', 'configdrive-read', 'deployment-proof', 'recycle-evidence', 'resume-job', 'hold_capture'].includes(action)) return 60_000
   // Long Ironic steps (erase waits up to 16 h) must outlive the worker timeout, local or SSH.
   // A 15-minute local cap killed a running erase on 2026-11-02 and left the job unknown.
   return 22 * 60 * 60_000
@@ -79,7 +86,7 @@ export class SshBridge {
     if (!permitted.has(action) || action === 'resume-job') throw new Error('不支援的固定操作')
     if (this.transport) return this.transport(action, payload, onEvent)
     const source = await readFile(resolve(appRoot, onboarding.has(action) ? 'server/onboarding_remote.py' : 'server/remote.py'), 'utf8')
-    const request = { action, ...payload, profile: action === 'old-node-preview' || action === 'remove-old-node' ? { ...this.profile, oldNode: payload.oldNode } : this.profile }
+    const request = { action, ...payload, profile: action === 'old-node-preview' || action === 'remove-old-node' ? { ...this.profile, oldNode: payload.oldNode } : workerProfile(this, action) }
     const program = `REQUEST = __import__('json').loads(${JSON.stringify(JSON.stringify(request))})\n${source}`
     return new Promise((resolveResult, reject) => {
       const child = spawn('ssh', ['-F', this.profile.sshConfig, this.profile.sshHost, '/root/kolla/bin/python3 -'],
@@ -139,7 +146,7 @@ export class LocalWorkerBridge {
     const request = {
       action,
       ...payload,
-      profile: action === 'old-node-preview' || action === 'remove-old-node' ? { ...this.profile, oldNode: payload.oldNode } : this.profile,
+      profile: action === 'old-node-preview' || action === 'remove-old-node' ? { ...this.profile, oldNode: payload.oldNode } : workerProfile(this, action),
       ...(this.dbPath ? { _dbPath: this.dbPath } : {}),
       ...(this.runsDir ? { _runsDir: this.runsDir } : {}),
       ...(this.reportDbPath ? { _reportDbPath: this.reportDbPath } : {}),

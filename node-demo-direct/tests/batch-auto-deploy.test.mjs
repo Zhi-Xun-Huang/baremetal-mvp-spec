@@ -801,3 +801,30 @@ for (const status of ['running','completed','failed']) test('decommission '+stat
   assert.equal(result.nodes[0].startCycleRequired,false)
   assert.equal(f.node(0).store.cycleNumber(),1)
 })
+
+
+test('a database approval reaches auto deployment, native batch and single-node execution',async t=>{
+  const f=fixture(t,{count:1})
+  const image={id:randomUUID(),name:'synthetic database OS',sha512:'c'.repeat(128),approvalSource:'Demo 操作者核准'}
+  const candidate={...image,status:'active',containerFormat:'bare',diskFormat:'qcow2',hashAlgo:'sha512',
+    architecture:'x86_64',osDistro:'rocky',wholeDiskCompatible:true,rootfsUuid:null}
+  const approvals=f.fleet.imageApprovals
+  const loader=t.mock.method(f.fleet.legacy.bridge,'invoke',async()=>({ok:true,images:[candidate]}))
+  f.input.imageId=image.id
+  f.catalog.set(f.node(0).profile.nodeUuid,image)
+  assert.equal((await f.chain().preflight(f.input)).eligible,false)
+  await approvals.list('session')
+  await approvals.approve({imageId:image.id,distro:'rocky',variant:'base',raid1:false},operator,'session')
+  loader.mock.restore()
+  const node=f.node(0)
+  node.store.set('catalog',{images:[],checkedAt:null})
+  await f.fleet.batchRefresh([node.profile.nodeUuid],image.id)
+  assert.ok(node.state().catalog.images.some(i=>i.id===image.id))
+  const id=await f.begin()
+  assert.throws(()=>approvals.revoke(image.id),/批次部署/)
+  assert.equal((await f.run(id)).phase,'completed')
+  assert.equal(f.calls.filter(c=>c.action==='deploy').length,1)
+  approvals.revoke(image.id)
+  assert.ok(!f.node(0).state().catalog.images.some(i=>i.id===image.id))
+  await assert.rejects(f.node(0).prepare('deploy',image.id),/白名單|目前不可|已完成|上一/)
+})

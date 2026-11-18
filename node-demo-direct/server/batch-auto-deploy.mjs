@@ -1,3 +1,4 @@
+import { effectiveImages } from './image-approvals.mjs'
 import { randomUUID } from 'node:crypto'
 import { actionsFor } from './batch-actions.mjs'
 import { batchDigest, batchError, BATCH_PLAN_TTL_MS, only, uuid } from './batch-core.mjs'
@@ -31,7 +32,7 @@ const pairs = disks => disks.map(({ wwn, serial }) => [wwn, serial]).sort(([a], 
 const imageFor = (c, id) => {
   const catalog = c.store.get('catalog')
   const image = catalog?.images?.find(item => item.id === id)
-  const approved = c.profile.approvedImages?.find(item => item.id === id)
+  const approved = effectiveImages(c)?.find(item => item.id === id)
   return !catalog?.error && catalog?.checkedAt && image?.sha512 && image.sha512 === approved?.sha512 ? image : null
 }
 

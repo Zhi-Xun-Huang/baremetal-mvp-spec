@@ -257,6 +257,20 @@ export interface OsImage {
   sha512: string; virtualSizeBytes: number; minDiskGiB: number; approvalSource: string;
   architectureSource: string; rootfsUuid?: string | null; raidImageReady?: boolean; raidImageReason?: string;
 }
+export interface GlanceImageCandidate {
+  id:string; name:string; status:string; diskFormat:string; containerFormat:string; sizeBytes:number|null;
+  hashAlgo:string|null; sha512:string|null; osDistro:string|null; rootfsUuid:string|null;
+  architecture:string|null; visibility:string|null; createdAt:string|null;
+  approval:'builtin'|'approved'|'revoked'|'none'; eligible:boolean;
+  reasons:Array<{code:string;message:string}>; warnings:Array<{code:string;message:string}>;
+}
+export interface GlanceImageList { images:GlanceImageCandidate[] }
+export interface ApproveImageRequest { imageId:string; distro:string; variant:string; raid1:boolean }
+export interface ImageApprovalRecord {
+  id:string; name:string; distro:string; variant:string; architecture:'x86_64'; sha512:string; diskFormat:string;
+  rootfsUuid:string|null; raidImageReady:boolean; raidImageReason:string; approvalSource:string;
+  approvedBy:string; approvedAt:string; revokedAt:string|null;
+}
 export interface ImageCatalog { images: OsImage[]; checkedAt: string | null; error: string | null; notice: string }
 export interface ApprovalDisk { wwn: string; serial: string; model: string; transport: string; sizeBytes: number }
 // New-node storage approval: the full disk set from this node's own fresh report.

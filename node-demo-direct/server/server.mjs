@@ -1,3 +1,4 @@
+import { ImageApprovalError } from './image-approvals.mjs'
 import { batchEnabledFromEnv, warnObsoleteFlags } from './batch-settings.mjs'
 import http from 'node:http'
 import { randomBytes, timingSafeEqual, createHash } from 'node:crypto'
@@ -295,8 +296,16 @@ export function createApi(controller, {
     if (autoRoute && typeof controller.batchAutoDeploy !== 'function')
       return send(404, { error: '全自動批次部署尚未啟用' })
     if (path?.startsWith('/demo-api/batch/') && !isInspect && !isReady && !isPrepare && !isErase && !isIp && !isRecycle && !isBatchLocal && !autoRoute) return send(404, { error: '不存在的批次動作' })
+    const imageRevoke=/^\/demo-api\/images\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\/revoke$/.exec(path)
+    const imageRoute=path==='/demo-api/images/glance'||path==='/demo-api/images/approve'||Boolean(imageRevoke)
+    const imageError=error=>send(error instanceof ImageApprovalError?error.status:500,
+      {error:error instanceof ImageApprovalError?error.message:'映像核准服務無法完成操作'})
+    if (imageRoute && !controller.imageApprovals) return send(404,{error:'映像核准服務無法使用'})
+    if (req.method==='GET' && path==='/demo-api/images/glance') {
+      try { return send(200,await controller.imageApprovals.list(activeCsrf)) } catch(error) { return imageError(error) }
+    }
     let target
-    if (!isBatch) {
+    if (!isBatch && !imageRoute) {
       try { target = controller.forNode ? controller.forNode(req.headers['x-demo-node']) : controller }
       catch { return send(409, { error: '找不到指定節點，不會改用其他機器' }) }
     }
@@ -343,8 +352,13 @@ export function createApi(controller, {
       if (tooLarge) return send(413, { error: '輸入超出界限' })
       let value
       try { value = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}') }
-      catch { if (isPlan || isInspect || isReady || isPrepare || isErase || isIp || isRecycle || isBatchLocal || autoRoute || isBatchConfirm || batchCancel || batchRecovery || templateRoute) return send(400, { error: '輸入必須是有效 JSON' }); throw new Error('輸入必須是有效 JSON') }
+      catch { if (imageRoute || isPlan || isInspect || isReady || isPrepare || isErase || isIp || isRecycle || isBatchLocal || autoRoute || isBatchConfirm || batchCancel || batchRecovery || templateRoute) return send(400, { error: '輸入必須是有效 JSON' }); throw new Error('輸入必須是有效 JSON') }
       if (!value || Array.isArray(value) || typeof value !== 'object') return send(400, { error: '輸入必須是物件' })
+      if (path==='/demo-api/images/approve') return send(200,await controller.imageApprovals.approve(value,sessionUser??'local',activeCsrf))
+      if (imageRevoke) {
+        if (Object.keys(value).length) return send(400,{error:'撤銷請求須為空物件'})
+        return send(200,controller.imageApprovals.revoke(imageRevoke[1]))
+      }
       if (templateRoute) {
         const [, id, operation] = templateRoute
         if (id && !operation) return send(404, { error: '不存在的範本操作。' })
@@ -370,7 +384,7 @@ export function createApi(controller, {
           await controller.batchRefresh?.(Array.isArray(value.members) ? value.members.map(member => member?.nodeUuid) : value.nodeUuids)
           return send(200, await controller.batchPreflight(value, 'ip'))
         }
-        await controller.batchRefresh?.(value.nodeUuids)
+        await controller.batchRefresh?.(value.nodeUuids,isBatchPreflight ? value.imageId : undefined)
         if (isRecyclePreflight) return send(200, controller.batchPreflight(value, 'recycle'))
         return send(200, isInspectPreflight ? controller.batchPreflight(value, 'inspect') : isReadyPreflight ? controller.batchPreflight(value, 'ready') : isPreparePreflight ? controller.batchPreflight(value, 'prepare') : isErasePreflight ? controller.batchPreflight(value, 'erase') : controller.batchPreflight(value))
       }
@@ -387,7 +401,7 @@ export function createApi(controller, {
       if (isPlan || isBatchConfirm) {
         const method = isPlan ? 'batchPlan' : 'batchConfirm'
         if (typeof controller[method] !== 'function') return send(404, { error: '批次計畫服務未啟用' })
-        if (isPlan) await controller.batchRefresh?.(Array.isArray(value.members) ? value.members.map(member => member?.nodeUuid) : [])
+        if (isPlan) await controller.batchRefresh?.(Array.isArray(value.members) ? value.members.map(member => member?.nodeUuid) : [],isBatchPlan ? value.imageId : undefined)
         else await controller.batchBeforeConfirm?.(value)
         return send(isPlan ? 200 : 202, await controller[method](value, sessionUser ?? 'local', isPlan ? {
           ...(isRecyclePlan ? { action: 'recycle' } : isInspectPlan ? { action: 'inspect' } : isReadyPlan ? { action: 'ready' } : isPreparePlan ? { action: 'prepare' } : isErasePlan ? { action: 'erase' } : isIpPlan ? { action: 'ip' } : {}),
@@ -493,6 +507,7 @@ export function createApi(controller, {
       if (path === '/demo-api/acceptance') return send(200, await target.accept(value))
       return send(404, { error: '不存在的操作' })
     } catch (error) {
+      if (imageRoute) return imageError(error)
       if (templateRoute) return sendBatchTemplateError(send, error)
       const publicBatchError = error.status >= 400 && error.status < 500
       if (autoRoute) return send(publicBatchError ? error.status : 500, {

@@ -1,3 +1,4 @@
+import { effectiveImages } from './image-approvals.mjs'
 import { CUSTOMER_HOLD_REASON } from './domain.mjs'
 import { normalizeBatchMac, normalizeBatchIPv4 } from './batch-configdrive.mjs'
 import { inventoryFresh, retryIdle, stagesFor, storageTarget } from './domain.mjs'
@@ -119,7 +120,7 @@ function checkNode(row, controller, imageId, policy, now, admitting) {
     checkStorage(row, profile, mode, store.get('storageReceipt'))
   }
   const catalog = store.get('catalog')
-  const approved = profile.approvedImages?.find(image => image.id === imageId)
+  const approved = effectiveImages(controller)?.find(image => image.id === imageId)
   const image = Array.isArray(catalog?.images) ? catalog.images.find(image => image.id === imageId) : null
   if (!catalog || catalog.error || !catalog.checkedAt || !Array.isArray(catalog.images)) {
     add('IMAGE_CATALOG_UNAVAILABLE', '請先更新核准映像目錄')

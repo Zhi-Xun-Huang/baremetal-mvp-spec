@@ -1,3 +1,4 @@
+import { ImageApprovals } from './image-approvals.mjs'
 import { batchEnabledFromEnv } from './batch-settings.mjs'
 import { createHash, randomUUID } from 'node:crypto'
 import { isIP } from 'node:net'
@@ -85,7 +86,14 @@ export class Fleet {
       : process.env.AIDC_BRIDGE_MODE === 'local'
         ? createBridge({ profile: p })
         : new SshBridge({ profile: p }))
-    this.legacy=legacy;this.store=legacy.store;this.folder=folder;this.hardwareEnabled=hardwareEnabled;this.bridgeFactory=defaultFactory
+    this.legacy=legacy;this.store=legacy.store;this.folder=folder;this.hardwareEnabled=hardwareEnabled;this.imageApprovals=new ImageApprovals(this)
+    this.bridgeFactory=p=>{
+      const bridge=defaultFactory(p)
+      bridge.imageApprovals=this.imageApprovals
+      return bridge
+    }
+    legacy.imageApprovals=this.imageApprovals
+    if (legacy.bridge) legacy.bridge.imageApprovals=this.imageApprovals
     this.batchBurninPolicy = batchBurninPolicy
     this.batchEnabled = batchEnabled
     this.pilotNode=pilotIsNode()
@@ -122,6 +130,7 @@ export class Fleet {
     // Stage 9 deleted the Ironic record: archive the card; the job history stays in its store file.
     controller.onNodeDeleted=()=>this.archiveRemovedNode(row.profile.nodeUuid)
     controller.customerHoldBatchReserved=()=>this.batchNodeReserved(row.profile.nodeUuid)
+    controller.imageApprovals=this.imageApprovals
     this.controllers.set(row.profile.nodeUuid,controller)
   }
   // Default selection: the pilot when it is a node, otherwise the first enrolled machine.
@@ -187,10 +196,20 @@ export class Fleet {
   }
   // Read-only re-read. The page only refreshes the node it is showing, so the other
   // nodes age past the (unchanged) 60 s freshness check while the operator works.
-  async batchRefresh(nodeUuids) {
+  async batchRefresh(nodeUuids, imageId) {
     if (!Array.isArray(nodeUuids) || this.administrativePending()) return
     const ids = new Set(nodeUuids.filter(id => typeof id === 'string').map(id => id.toLowerCase()))
-    await Promise.allSettled([...this.controllers].filter(([id]) => ids.has(id)).map(([, controller]) => controller.refresh()))
+    const dbApproval = uuid(imageId) && this.imageApprovals?.row(imageId)
+    const reads = []
+    for (const [id,controller] of this.controllers) {
+      if (!ids.has(id)) continue
+      reads.push(controller.refresh())
+      if (dbApproval && !dbApproval.revokedAt &&
+          !controller.store.get('catalog')?.images?.some(i=>i.id===imageId && i.sha512===dbApproval.sha512)) {
+        reads.push(controller.refreshImages())
+      }
+    }
+    await Promise.allSettled(reads)
   }
   async batchBeforeConfirm(input) {
     let members = []

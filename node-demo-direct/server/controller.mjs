@@ -1,3 +1,4 @@
+import { effectiveImages } from './image-approvals.mjs'
 import { randomUUID, createHash } from 'node:crypto'
 import { actions, stagesFor, preparePlan, verifyConfirmation, snapshotHash, storageTarget, inventoryFresh, burninEligibility, BURNIN_DEADLINES, retryIdle, registrationRetryIdle, approvalDisks } from './domain.mjs'
 import { batchDigest } from './batch-core.mjs'
@@ -139,7 +140,9 @@ export class Controller {
         const result = await this.bridge.invoke('catalog')
         if (!result.ok || !result.catalog || !Array.isArray(result.catalog.images)) throw new Error('Glance 白名單查詢未成功')
         if (this.stopping) return null
-        this.store.set('catalog', result.catalog)
+        const images=result.catalog.images.filter(image=>image.approvalSource!=='Demo 操作者核准' ||
+          effectiveImages(this).some(approved=>approved.id===image.id && approved.sha512===image.sha512))
+        this.store.set('catalog', {...result.catalog,images})
       } catch (error) {
         if (this.stopping) return null
         // Never keep old selectable entries after a failed catalog read.
@@ -333,7 +336,7 @@ export class Controller {
     if (action === 'erase' && !['direct','raid1'].includes(requestedStorageMode)) throw new Error('請明確選擇只擦除或擦除並建立 OS RAID1')
     const storageMode = action === 'erase' ? requestedStorageMode : this.store.get('storageMode','direct')
     if (action === 'deploy') {
-      if (typeof imageId !== 'string' || !this.profile.approvedImages.some(i => i.id === imageId)) throw new Error('請選擇指定白名單內的作業系統映像')
+      if (typeof imageId !== 'string' || !effectiveImages(this).some(i => i.id === imageId)) throw new Error('請選擇指定白名單內的作業系統映像')
       await this.refreshImages()
     }
     if (!actions[action].local) await this.refresh()
@@ -418,7 +421,7 @@ export class Controller {
       checkRaidDeploymentTopology(plan.storageMode,this.profile.disks,this.profile.raidTargetBindingVersion)
       await this.refreshImages()
       const selected = this.store.get('catalog')?.images.find(i => i.id === plan.image?.id)
-      if (!selected || JSON.stringify(selected) !== JSON.stringify(plan.image)) throw new Error('選定映像或白名單已變更，請重新準備計畫')
+      if (!selected || !effectiveImages(this).some(i=>i.id===selected.id && (i.approvalSource!=='Demo 操作者核准' || i.sha512===selected.sha512)) || JSON.stringify(selected) !== JSON.stringify(plan.image)) throw new Error('選定映像或白名單已變更，請重新準備計畫')
     }
     const liveState = this.state()
     beforeBegin?.(plan, liveState)
@@ -681,7 +684,7 @@ export class Controller {
 
   customerHoldSummary(node, vifs) {
     const image = this.store.get('catalog')?.images?.find(image => image.id === node?.image_source)
-      ?? this.profile.approvedImages?.find(image => image.id === node?.image_source)
+      ?? effectiveImages(this)?.find(image => image.id === node?.image_source)
     const logicalDisks = node?.target_raid_config?.logical_disks
     return {
       imageName: image?.name ?? (/^[0-9a-f-]{36}$/i.test(node?.image_source ?? '') ? node.image_source : null),

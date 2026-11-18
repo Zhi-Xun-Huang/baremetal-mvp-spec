@@ -1971,7 +1971,7 @@ function fmtDiskSize(bytes: number): string {
 
       <!-- IMAGES -->
       <section v-show="activeTab === 'images'" role="tabpanel">
-        <ImagePanel :catalog="state.catalog" :ipa="state.noNodes ? undefined : state.ipa" :loading="loadingImages" :busy="anyBusy" @refresh="loadImages" />
+        <ImagePanel :catalog="state.catalog" :ipa="state.noNodes ? undefined : state.ipa" :loading="loadingImages" :busy="anyBusy" :active="activeTab === 'images'" @refresh="loadImages" />
       </section>
 
       <!-- ASSET -->

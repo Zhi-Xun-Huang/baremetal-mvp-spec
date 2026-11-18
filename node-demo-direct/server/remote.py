@@ -436,6 +436,21 @@ def snapshot(p):
          'hasEsp':bool(info.get('bootloader')),'hasDeployIso':bool(info.get('deploy_iso') or info.get('redfish_deploy_iso'))}
     return {'node':public,'vifs':vifs(p),'ipa':ipa,'checkedAt':now()}
 
+def approval_candidate(image):
+    props = image.get('properties') or {}
+    name = image.get('name') or ''
+    ipa = re.search(r'(^|[^a-z0-9])(ipa|initrd|initramfs|vmlinuz|burn[-_]?in)([^a-z0-9]|$)|ironic[-_]deploy[-_](kernel|ramdisk)', name.lower())
+    return dict(id=image['id'], name=name, status=image.get('status'), diskFormat=image.get('disk_format'),
+                containerFormat=image.get('container_format'), sizeBytes=image.get('size'), visibility=image.get('visibility'),
+                createdAt=image.get('created_at'), updatedAt=image.get('updated_at'), hashAlgo=props.get('os_hash_algo'),
+                sha512=props.get('os_hash_value'), osDistro=props.get('os_distro'), architecture=props.get('architecture'),
+                rootfsUuid=props.get('rootfs_uuid'), nonOs=bool(ipa or any(k.startswith('ipa_') for k in props)
+                or str(props.get('image_purpose',props.get('purpose',''))).lower().startswith(('ipa','burnin','burn-in'))),
+                wholeDiskCompatible=props.get('os_type') in (None,'linux') and not props.get('kernel_id')
+                and not props.get('ramdisk_id') and props.get('img_type') in (None,'whole-disk')
+                and props.get('hw_firmware_type') in (None,'uefi') and type(image.get('virtual_size')) is int
+                and image['virtual_size'] > 0 and type(image.get('min_disk')) is int and image['min_disk'] >= 0)
+
 def catalog_image(p,image):
     """Exact user-approved bytes + live Glance readiness, never active=approved."""
     approved=next((x for x in p.get('approvedImages',[]) if x['id']==image.get('id')),None)
@@ -456,16 +471,21 @@ def catalog_image(p,image):
         or props.get('hw_firmware_type') not in (None,'uefi')
         or type(image.get('virtual_size')) is not int or image['virtual_size']<=0
         or type(image.get('min_disk')) is not int or image['min_disk']<0):return None
+    database_approval = approved.get('approvalSource') == 'Demo 操作者核准'
+    if database_approval and image['disk_format']!=approved.get('diskFormat'):return None
     root_uuid=approved.get('rootfsUuid')
-    root_ok=isinstance(root_uuid,str) and re.fullmatch(r'[0-9a-f-]{36}',root_uuid) and props.get('rootfs_uuid') in (None,root_uuid)
+    if database_approval:
+        root_ok=bool(root_uuid and root_uuid==props.get('rootfs_uuid') and re.fullmatch(r'[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}',root_uuid))
+    else:
+        root_ok=isinstance(root_uuid,str) and re.fullmatch(r'[0-9a-f-]{36}',root_uuid) and props.get('rootfs_uuid') in (None,root_uuid)
     return {'id':image['id'],'name':name,'distro':approved['distro'],'variant':approved['variant'],
             'architecture':approved['architecture'],'sha512':approved['sha512'],
             'virtualSizeBytes':image['virtual_size'],'minDiskGiB':image['min_disk'],
-            'approvalSource':'2026-10-19 操作者核准選用清單',
+            'approvalSource':approved.get('approvalSource','2026-10-19 操作者核准選用清單'),
             'architectureSource':'Glance metadata' if props.get('architecture') else 'x86_64 選用設定（Glance 未標記，須另行實機驗收）',
             'rootfsUuid':root_uuid if root_ok else None,
             'raidImageReady':bool(root_ok and approved.get('raidImageReady') is True),
-            'raidImageReason':approved.get('raidImageReason','未提供與此映像 hash 綁定的 RAID 開機記錄') if root_ok else 'root filesystem UUID 缺失或與既有映像記錄不符'}
+            'raidImageReason':approved.get('raidImageReason','未提供與此映像 hash 綁定的 RAID 開機記錄') if root_ok else ('映像未提供 rootfs_uuid，只能單碟部署' if database_approval and not root_uuid else 'root filesystem UUID 缺失或與既有映像記錄不符')}
 
 def read_image(p,image_id):
     require(any(x['id']==image_id for x in p.get('approvedImages',[])),'IMAGE_NOT_IN_APPROVED_CATALOG')
@@ -1940,6 +1960,15 @@ def registered_identity(p):
 def main(request):
     global BATCH
     p=request['profile'];action=request['action']
+    if action=='glance-candidates':
+        api=api_required()
+        image_id=request.get('imageId')
+        if image_id is not None:
+            require(isinstance(image_id,str) and str(uuid.UUID(image_id))==image_id.lower(),'INVALID_IMAGE_ID')
+            images=[api.get_image(image_id)]
+        else:
+            images=api.list_images()
+        return {'ok':True,'images':[approval_candidate(i) for i in images],'writesStarted':False}
     registered,discovery,approved=enrolled_profile(p)
     if discovery:
         require(action in ('snapshot','catalog','prepare','inspect','power','decommission','hold_capture','hold_start','hold_restore') and not request.get('refreshInventory') and not request.get('resumeNetworkOnly'),'NEW_NODE_INSPECTION_ONLY')

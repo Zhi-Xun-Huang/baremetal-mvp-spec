@@ -11,7 +11,7 @@ OPERATIONS = {
     'get_node': False, 'find_node': False, 'nodes': False, 'ports': False,
     'port_groups': False, 'list_node_vifs': False, 'validate_node': False,
     'get_driver': False, 'get_port': False, 'network_ports': False,
-    'get_network': False, 'get_subnet': False, 'get_image': False,
+    'get_network': False, 'get_subnet': False, 'get_image': False, 'list_images': False,
     'create_node': True, 'delete_node': True, 'create_port': True,
     'patch_node': True, 'patch_port': True, 'set_node_provision_state': True,
     'set_node_power_state': True, 'unset_node_maintenance': True,
@@ -39,7 +39,7 @@ PHASES = {
     'unset_node_maintenance':'baremetal.node.maintenance.unset','set_node_raid_config':'baremetal.node.set',
     'attach_vif_to_node':'baremetal.node.vif.attach','detach_vif_from_node':'baremetal.node.vif.detach',
     'get_port':'port.show','network_ports':'port.list','get_network':'network.show','get_subnet':'subnet.show',
-    'create_network_port':'port.create','delete_network_port':'port.delete','get_image':'image.show',
+    'create_network_port':'port.create','delete_network_port':'port.delete','get_image':'image.show','list_images':'image.list',
 }
 
 
@@ -361,6 +361,11 @@ class OpenStackApi:
     def delete_network_port(self, port):
         # ignore_missing=False: a 404 is not proof of our delete; the caller reads back.
         return self._invoke('delete_network_port', 'network', 'delete_port', port, ignore_missing=False)
+
+    def list_images(self):
+        def wire_pages(images):
+            return [image_view(i.to_dict(original_names=True) if hasattr(i, 'to_dict') else i) for i in images]
+        return self._invoke('list_images', 'image', 'images', transform=wire_pages)
 
     def get_image(self, image):
         # SDK attribute names differ from Glance (hash_algo vs os_hash_algo) and SDK lifts

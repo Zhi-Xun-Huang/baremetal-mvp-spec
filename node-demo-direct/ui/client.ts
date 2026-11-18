@@ -1,6 +1,43 @@
 import type { ActionId, ActionPlan, Acceptance, AssetMetadata, BatchAcceptPreflightRequest, BatchAcceptPreflightResponse, BatchAcceptRequest, BatchAcceptResponse, BatchAutoDeployConfirmRequest, BatchAutoDeployConfirmResponse, BatchAutoDeployPlanResponse, BatchAutoDeployPreflightResponse, BatchAutoDeployRequest, BatchAutoDeployStatus, BatchCloseRequest, BatchConfirmRequest, BatchConfirmResponse, BatchCyclePreflightRequest, BatchCyclePreflightResponse, BatchCycleRequest, BatchCycleResponse, BatchDeployBatch, BatchErasePlanRequest, BatchErasePlanResponse, BatchErasePreflightRequest, BatchErasePreflightResponse, BatchInspectPlanRequest, BatchInspectPlanResponse, BatchInspectPreflightRequest, BatchInspectPreflightResponse, BatchListResponse, BatchPlanRequest, BatchPlanResponse, BatchPreflightRequest, BatchPreflightResponse, BatchPreparePlanRequest, BatchPreparePlanResponse, BatchPreparePreflightRequest, BatchPreparePreflightResponse, BatchReadyPlanRequest, BatchReadyPlanResponse, BatchReadyPreflightRequest, BatchReadyPreflightResponse, BatchRecyclePlanRequest, BatchRecyclePlanResponse, BatchRecyclePreflightRequest, BatchRecyclePreflightResponse, ConfigDriveDocument, DemoState, PowerTarget, StorageMode, StorageTarget } from '../contracts/demo-api'
 import type { BatchConfigDriveTemplate, BatchConfigDriveTemplateList, BatchConfigDriveTemplateSummary } from '../contracts/demo-api'
 import type { KvmRetentionStatus, KvmSessionTicket } from '../contracts/demo-api'
+
+export type GlanceApprovalStatus = 'builtin' | 'approved' | 'revoked' | 'none'
+
+export interface GlanceIssue {
+  code: string
+  message: string
+}
+
+export interface GlanceImageItem {
+  id: string
+  name: string
+  status: string
+  diskFormat: string | null
+  containerFormat: string | null
+  sizeBytes: number | null
+  sha512: string | null
+  osDistro: string | null
+  rootfsUuid: string | null
+  architecture: string | null
+  createdAt: string | null
+  approval: GlanceApprovalStatus
+  eligible: boolean
+  reasons: GlanceIssue[]
+  warnings: GlanceIssue[]
+}
+
+export interface GlanceImageListResponse {
+  images: GlanceImageItem[]
+}
+
+export interface ApproveGlanceImageRequest {
+  imageId: string
+  distro: string
+  variant: string
+  raid1: boolean
+}
+
 const templatePath = '/batch-deploy/templates'
 let csrf = ''
 let selectedNode = ''
@@ -67,6 +104,9 @@ export const demoApi = {
   state: () => request<DemoState>('/state'),
   refresh: () => request<DemoState>('/refresh', 'POST', {}),
   images: () => request<DemoState>('/images', 'POST', {}),
+  glanceImages: () => request<GlanceImageListResponse>('/images/glance'),
+  approveGlanceImage: (input: ApproveGlanceImageRequest) => request<GlanceImageItem>('/images/approve', 'POST', input),
+  revokeGlanceImage: (id: string) => request<unknown>('/images/' + encodeURIComponent(id) + '/revoke', 'POST', {}),
   prepare: (action: ActionId, imageId?: string, storageMode?: StorageMode,storageTarget?:StorageTarget) => request<ActionPlan>('/plans', 'POST', { action, ...(imageId ? { imageId } : {}), ...(storageMode ? { storageMode } : {}),...(storageTarget?{storageTarget}:{}) }),
   // forceOffFallback: operator opt-in to a hard power off when the OS ignores the ACPI request.
   execute: (plan: ActionPlan, confirmation: string, exclusiveWindow: boolean, overwriteDisks: boolean, forceOffFallback = false) =>

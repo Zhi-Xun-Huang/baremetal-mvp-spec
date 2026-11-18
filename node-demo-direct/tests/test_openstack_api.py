@@ -176,12 +176,36 @@ class ApiContract(unittest.TestCase):
         api,proxy,_,_=self.api()
         proxy.get_image=lambda image:(proxy.record('get_image',image),SdkImage())[1]
         image=api.get_image('IMG')
+        proxy.images=lambda:iter([SdkImage(),SdkImage()])
+        self.assertEqual(api.list_images(),[image,image])
         props=image['properties']
         self.assertEqual((props['os_hash_algo'],props['os_hash_value']),('sha512','h'))
         self.assertEqual((props['os_distro'],props['architecture'],props['rootfs_uuid'],props['ipa_x']),('ubuntu','x86_64','R','1'))
         self.assertNotIn('kernel_id',props)  # unset stays absent, as in the CLI
         for core in ('id','status','disk_format','visibility','virtual_size','min_disk'):self.assertNotIn(core,props)
         self.assertEqual(image['status'],'active')
+
+    def test_glance_approval_worker_redacts_properties_and_deploy_rechecks_pinned_bytes(self):
+        image_id=str(uuid.uuid4())
+        image={'id':image_id,'name':'synthetic','status':'active','disk_format':'raw','container_format':'bare',
+               'min_disk':0,'virtual_size':100,'properties':{'os_hash_algo':'sha512','os_distro':'rocky',
+               'os_hash_value':'a'*128,'secret':'SYN_PRIVATE','rootfs_uuid':str(uuid.uuid4())}}
+        api=SimpleNamespace(list_images=lambda:[image],get_image=lambda key:image if key==image_id else None)
+        req={'profile':{},'action':'glance-candidates'}
+        for fields in ({},{'imageId':image_id}):
+            reply=remote.run({**req,**fields},api=api,engine=None,emit=lambda event:None)
+            self.assertTrue(reply['ok'])
+            self.assertFalse(reply['writesStarted'])
+            self.assertEqual(reply['images'][0]['sha512'],'a'*128)
+            self.assertNotIn('SYN_PRIVATE',json.dumps(reply))
+        bound={'id':image_id,'distro':'rocky','variant':'base','architecture':'x86_64','sha512':'a'*128,
+               'diskFormat':'raw','rootfsUuid':image['properties']['rootfs_uuid'],'raidImageReady':True,'approvalSource':'Demo 操作者核准'}
+        profile={'approvedImages':[bound]}
+        self.assertTrue(remote.catalog_image(profile,image)['raidImageReady'])
+        del image['properties']['rootfs_uuid']
+        self.assertFalse(remote.catalog_image(profile,image)['raidImageReady'])
+        image['properties']['os_hash_value']='b'*128
+        self.assertIsNone(remote.catalog_image(profile,image))
 
     def test_owner_required_before_session_or_creation_and_mismatch_is_unknown(self):
         api,proxy,sessions,_=self.api()
