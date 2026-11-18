@@ -192,7 +192,7 @@ W-20 的串接對整個流程只有一個 30 分鐘期限，不適用於會跑�
 - Node 1,356 項（1,354 通過、0 失敗、2 既有 TODO）、Python 357、`vue-tsc`、Playwright 完整 UI 498／498：主 agent 於合併後版本執行。
 - 使用者指示「可以部屬了」。部署前確認主機 3 個 server 檔（去除 CR）等於前一版、兩台手動部署已完成、無執行中工作或全自動流程。更新 `server/batch-auto-deploy.mjs`、`batch-deploy.mjs`、`controller.mjs` 與 `dist`。備份 `/root/w21e-backup-202611170925.tgz`。部署後服務 active、檔案核對通過、無錯誤日誌。
 
-## 14. 版面簡化與共用 ConfigDrive 範本清單（2026-11-17，已提交、**未部署**）
+## 14. 版面簡化與共用 ConfigDrive 範本清單（2026-11-17 提交；2026-11-18 00:08 UTC 部署）
 
 ### 版面簡化（使用者核可第 1、2、4 項；T120 agy、T123 唯讀審查 blocker 0、should-fix 0）
 - 移除獨立「批次設定部署 IP」按鈕與對話框。
@@ -210,3 +210,6 @@ W-20 的串接對整個流程只有一個 30 分鐘期限，不適用於會跑�
 
 ### 驗證（主 agent 於合併後版本執行）
 Node 1,362 項（1,360 通過、0 失敗、2 既有 TODO）、Python 357、`vue-tsc`、Playwright 完整 UI 466／466（刪除了兩份已移除功能的測試檔）。
+
+### 部署（2026-11-18 00:08 UTC）
+使用者指示「部署」。部署前確認主機 6 個 server 檔（去除 CR）等於 `aaa6c83`、新檔不存在、無執行中工作、批次或全自動流程。部署內容取自提交版本：更新 `batch-auto-deploy.mjs`、`batch-configdrive.mjs`、`batch-deploy.mjs`、`batch-store.mjs`、`fleet.mjs`、`server.mjs`，新增 `batch-configdrive-templates.mjs`，更新 `dist`；開關不變（`AIDC_BATCH_READY_WITH_IP` 仍為 1，但畫面已無入口）。備份 `/root/w21f-backup-202611180007.tgz`。部署後服務 active、檔案核對通過、無錯誤日誌、範本資料表已建立。
