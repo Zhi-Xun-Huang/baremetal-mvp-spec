@@ -214,7 +214,7 @@ Node 1,362 項（1,360 通過、0 失敗、2 既有 TODO）、Python 357、`vue-
 ### 部署（2026-11-18 00:08 UTC）
 使用者指示「部署」。部署前確認主機 6 個 server 檔（去除 CR）等於 `aaa6c83`、新檔不存在、無執行中工作、批次或全自動流程。部署內容取自提交版本：更新 `batch-auto-deploy.mjs`、`batch-configdrive.mjs`、`batch-deploy.mjs`、`batch-store.mjs`、`fleet.mjs`、`server.mjs`，新增 `batch-configdrive-templates.mjs`，更新 `dist`；開關不變（`AIDC_BATCH_READY_WITH_IP` 仍為 1，但畫面已無入口）。備份 `/root/w21f-backup-202611180007.tgz`。部署後服務 active、檔案核對通過、無錯誤日誌、範本資料表已建立。
 
-## 15. 批次歷程紀錄與 KVM 保留 BMC session（2026-11-18 01:04 UTC 部署）
+## 15. 批次歷程紀錄與 KVM 保留 BMC session（2026-11-18 01:04 UTC 部署；操作者實機確認兩項正常）
 
 ### 批次歷程（使用者選三項全做；T124 agy）
 - 看板出現沒見過的批次 ID 時自動切換；手動選舊批次後，直到下一筆新批次前不會被切走。
