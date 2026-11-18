@@ -257,3 +257,26 @@ Node 1,291 項（1,289 通過、0 失敗、2 既有 TODO；較前少是刪除了
 
 ## 17. 電源強制操作移除輸入名稱確認（2026-11-18 07:38 UTC 部署）
 使用者要求。強制關機、強制重新開機改用與其他電源操作相同的確認視窗（保留資料遺失警告）；後端仍要求 `confirmed:true`。commit `78c8072`。驗證：`vue-tsc`、demo 畫面測試 61／61、KVM 畫面測試 20／20。部署只更新 `dist`，備份 `/root/w21i-backup-202611180738.tgz`；服務 active、檔案核對通過。
+
+## 18. 映像核准（2026-11-18，已提交、**未部署**）
+
+### 背景與決定
+部署白名單原本寫死在主機設定檔，加映像要改檔並重新部署。使用者選擇：映像照舊由控制機上傳 Glance，Demo 做「映像核准」；不做瀏覽器上傳（映像數 GB、經反向代理不穩、安全責任大）。
+
+### 實作（T130 codex 後端、T131 agy 畫面）
+- fleet 表 `approved_images`；有效白名單＝設定檔 `approvedImages` ∪ 未撤銷的資料庫核准（設定檔優先），單機／批次／全自動共用，核准後不需重新部署。
+- `GET /demo-api/images/glance`：唯讀列出 Glance 映像與可否核准（active、bare、raw／qcow2、sha512、x86_64 或未標、`os_distro`、whole-disk 相容）；排除 IPA kernel／ramdisk、跑測映像。
+- `POST /demo-api/images/approve`：重新讀取並與操作者看到的清單比對；只有映像具合法 `rootfs_uuid` 才可宣告 RAID1。部署時仍重新核對 SHA512、disk_format、RAID 所需 UUID。
+- `POST /demo-api/images/{id}/revoke`：有未結束的部署工作、批次或全自動流程使用時拒絕；設定檔內建不可撤銷。
+- 畫面：映像分頁新增 Glance 表格、核准與撤銷對話框。主 agent 整合時把「發行版」改為唯讀（後端要求等於 `os_distro`）。
+- 範圍偏差（codex 自行回報）：一次全目錄搜尋使 `pilot-config.mjs` 的一行宣告出現在結果，未開啟檔案、未讀值、未修改。
+
+### 審查（T132 claude）
+blocker 0、should-fix 1、nit 2。should-fix（全自動流程撤銷圍欄只看 `running`）經主 agent 查證為誤判：全自動流程的 phase 只有 running／completed／partial／stopped／cancelled，`paused_restart`／`needs_reconciliation` 是原生批次狀態，已由批次圍欄涵蓋。nit 不影響安全。
+
+### 驗證（主 agent 於合併後版本執行）
+Node 1,298 項（1,296 通過、0 失敗、2 既有 TODO）、Python 全過、`vue-tsc`、Playwright 完整 UI 483／483。
+
+### 相關
+- SteamOS 修復映像（`steamdeck-oobe-repair-20260707`，raw 約 8.12 GB）：使用者決定先不上傳；且 SteamOS 幾乎不支援 NVIDIA。
+- Windows：可用 Cloudbase-Init 讀 ConfigDrive，需另建含驅動與 sysprep 的整碟映像與 Windows 範本，尚未決定是否進行。
