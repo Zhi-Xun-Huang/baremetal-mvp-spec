@@ -170,33 +170,6 @@ export interface BatchCycleRequest { members: Array<{nodeUuid: string; expectedC
 export interface BatchLocalResult { nodeUuid: string; ok: boolean; code?: string; message?: string }
 export interface BatchAcceptResponse { results: BatchLocalResult[] }
 export interface BatchCycleResponse { results: BatchLocalResult[] }
-export interface BatchReadyIpRequestMember { nodeUuid: string; ip?: string }
-export type BatchReadyIpPreflightRequest = { nodeUuids: string[] } | { members: BatchReadyIpRequestMember[] };
-export interface BatchReadyIpPlanRequest { members: BatchReadyIpRequestMember[]; concurrency?: number }
-export interface BatchReadyIpPreflightNode {
-  nodeUuid: string; eligible: boolean; changesIp: boolean; ip: BatchIpPreflightNode; ready: BatchReadyPreflightNode;
-}
-export interface BatchReadyIpPreflightResponse { eligible: boolean; nodes: BatchReadyIpPreflightNode[] }
-export interface BatchReadyIpReadyMember extends BatchReadyMember { expectedIp: string; profileIdentityHash: string }
-export interface BatchReadyIpPlan {
-  id: string; action: 'batch_ready_ip'; createdBy: string; createdAt: string; expiresAt: string;
-  confirmation: string; digest: string; concurrency: number; ipaBaseline: Record<string,string>;
-  request: { members: BatchReadyIpRequestMember[]; concurrency: number };
-  ipMembers: BatchIpMember[]; readyMembers: BatchReadyIpReadyMember[]; releaseNetworkRequired: boolean;
-}
-export type BatchReadyIpPlanResponse = { eligible:false; nodes:BatchReadyIpPreflightNode[]; plan:null }
-  | { eligible:true; nodes:BatchReadyIpPreflightNode[]; plan:BatchReadyIpPlan };
-export interface BatchReadyIpConfirmRequest {
-  planId: string; digest: string; confirmation: string; idempotencyKey: string; exclusiveWindow: true; releaseNetwork?: true;
-}
-export interface BatchReadyIpConfirmResponse { chainId: string }
-export type BatchReadyIpPhase = 'ip_running'|'ip_done'|'ready_running'|'completed'|'partial'|'stopped'|'cancelled';
-export interface BatchReadyIpStatus {
-  chainId: string; planId: string; phase: BatchReadyIpPhase; deadline: string; reason: string|null; message: string|null;
-  ipBatchId: string|null; readyBatchId: string|null; ip: BatchDeployBatch|null; ready: BatchDeployBatch|null;
-  members: Array<{ nodeUuid: string; expectedIp: string; ipStatus: BatchMemberStatus|'unchanged';
-    readyStatus: BatchMemberStatus|null; exclusion: BatchPreflightIssue|null }>;
-}
 export interface BatchConfirmResponse { batchId: string }
 export interface BatchAutoDeployRequest extends Omit<BatchPlanRequest, 'members'> {
   members: Array<BatchPlanRequest['members'][number] & { storageMode: StorageMode; ip?: string }>;
@@ -223,7 +196,7 @@ export interface BatchAutoDeployPlan {
   releaseNetworkRequired: boolean; members: BatchAutoDeployMember[];
 }
 export interface BatchAutoDeployPlanResponse extends BatchAutoDeployPreflightResponse { plan: BatchAutoDeployPlan|null }
-export interface BatchAutoDeployConfirmRequest extends BatchReadyIpConfirmRequest { overwriteDisks: true }
+export interface BatchAutoDeployConfirmRequest { planId: string; digest: string; confirmation: string; idempotencyKey: string; exclusiveWindow: true; releaseNetwork?: true; overwriteDisks: true }
 export interface BatchAutoDeployConfirmResponse { chainId: string }
 export type BatchAutoDeployStage = 'prepare'|'inspect'|'erase'|'reinspect'|'ip'|'ready'|'deploy';
 export interface BatchAutoDeployStatus {

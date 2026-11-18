@@ -70,7 +70,7 @@ test('T121 API is fleet-scoped, authenticated and CSRF protected, with scrubbed 
   const auth = new AuthStore({usersFile:join(folder,'synthetic-auth.json')})
   auth.upsertUser('synthetic', 'TestOnlyPassword123!')
   const controller={batchConfigDriveTemplates:()=>lib,forNode:()=>assert.fail('template API must not select a node')}
-  const server=createApi(controller,{port:0,auth,batchDeploy:true})
+  const server=createApi(controller,{port:0,auth,batchEnabled:true})
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve))
   t.after(async()=>{server.closeAllConnections();await new Promise(resolve=>server.close(resolve))})
   const origin='http://127.0.0.1:'+server.address().port, base='/demo-api/batch-deploy/templates'

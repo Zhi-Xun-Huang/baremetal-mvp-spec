@@ -109,11 +109,6 @@ export class BatchStore {
     return { batchId }
   }
 
-  stopIpChain(batchId, reason, phase = 'stopped') {
-    this.db.prepare("UPDATE batch_chains SET phase=?,reason=? WHERE ip_batch_id=? AND phase IN ('ip_running','ip_done')")
-      .run(phase, reason, batchId)
-  }
-
   stopAutoChain(batchId) {
     const result = this.db.prepare(`UPDATE batch_auto_chains SET phase='stopped',reason='AUTO_RECONCILIATION_REQUIRED'
       WHERE current_batch_id=? AND phase='running' RETURNING id`).get(batchId)
@@ -269,7 +264,6 @@ export class BatchStore {
     this.transaction(() => {
       const result = this.db.prepare("UPDATE batch_members SET status=?,result_code=?,reserved=?,finished_at=? WHERE id=? AND batch_id=? AND status IN ('admitting','running')")
         .run(status, code, unsafe ? 1 : 0, new Date().toISOString(), memberId, id)
-      if (result.changes && status === 'unknown') this.stopIpChain(id, 'IP_REQUIRES_RECONCILIATION')
       if (result.changes && (status === 'unknown' || unsafe)) this.stopAutoChain(id)
       if (unsafe) this.db.prepare("UPDATE batch_runs SET status='draining',stop_reason=COALESCE(stop_reason,?) WHERE id=? AND status IN ('dispatching','draining')").run(code, id)
     })
@@ -283,7 +277,6 @@ export class BatchStore {
     const batch = this.get(id)
     if (!batch) throw batchError(404, 'BATCH_NOT_FOUND', '找不到指定批次')
     if (['completed','partial','cancelled','closed_unresolved'].includes(batch.status)) return batch
-    this.stopIpChain(id, 'IP_CANCELLED', 'cancelled')
     const now = new Date().toISOString()
     this.db.prepare("UPDATE batch_members SET status='cancelled',reserved=0,result_code='BATCH_CANCELLED',finished_at=? WHERE batch_id=? AND status='pending'").run(now, id)
     // After a restart no dispatcher is running, so a paused batch must stay reconcilable
@@ -308,11 +301,31 @@ export class BatchStore {
       if (!batch || !['dispatching','draining'].includes(batch.status) || batch.counts.admitting || batch.counts.running) return
       if ((batch.stopReason && batch.stopReason !== 'BATCH_RESTART_PAUSED') || batch.counts.unknown) {
         this.db.prepare("UPDATE batch_runs SET status='needs_reconciliation' WHERE id=?").run(id)
-        this.stopIpChain(id, 'IP_REQUIRES_RECONCILIATION')
         this.stopAutoChain(id)
       } else if (!batch.counts.pending) {
         this.finalize(id)
       }
+    })
+  }
+
+  retireReadyIpChains() {
+    return this.transaction(() => {
+      const retired = this.db.prepare(
+        "UPDATE batch_chains SET phase='stopped',reason='W20_RETIRED' WHERE phase IN ('ip_running','ip_done','ready_running') RETURNING ip_batch_id,ready_batch_id"
+      ).all()
+      for (const {ip_batch_id, ready_batch_id} of retired) {
+        for (const id of [ip_batch_id, ready_batch_id]) {
+          if (!id) continue
+          const child = this.get(id)
+          // Only release children that were confirmed but never dispatched.
+          // Started children retain the ordinary restart and reconciliation fences.
+          if (child?.status === 'confirmed' && child.counts.pending === child.members.length) {
+            this.cancelInTransaction(id)
+            this.finalize(id)
+          }
+        }
+      }
+      return retired.length
     })
   }
 
@@ -331,7 +344,6 @@ export class BatchStore {
           const job = controllers.get(member.node_uuid)?.store.getJob(member.job_id)
           if (!job || job.status === 'unknown') this.db.prepare("UPDATE batch_members SET status='unknown',result_code='BATCH_JOB_RESTART_UNKNOWN' WHERE id=?").run(member.id)
         }
-        this.stopIpChain(id, 'IP_REQUIRES_RECONCILIATION')
       }
     })
   }
@@ -340,7 +352,6 @@ export class BatchStore {
     this.transaction(()=>{
       this.db.prepare("UPDATE batch_members SET status='unknown',reserved=1,result_code='BATCH_ACTION_UNKNOWN' WHERE batch_id=? AND status IN ('admitting','running')").run(id)
       this.db.prepare("UPDATE batch_runs SET status='needs_reconciliation',stop_reason=COALESCE(stop_reason,'BATCH_ACTION_UNKNOWN') WHERE id=?").run(id)
-      this.stopIpChain(id, 'IP_REQUIRES_RECONCILIATION')
     })
   }
 

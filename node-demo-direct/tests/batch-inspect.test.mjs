@@ -41,7 +41,6 @@ function inspectRig(t, { count = 2, refresh = false, concurrency = 1 } = {}) {
   let cleanup
   t.after(async () => { await cleanup?.() })
   const base = noPilot(() => rig(t, { nodes: 1 })), { fleet, store, calls, gates, snapshotGates } = base
-  const initialInspect = fleet.batchInspectEnabled
   const folder = fleet.folder, Bridge = fleet.legacy.bridge.constructor
   const rows = [], snapshots = new Map(), physical = new Map(), resumes = new Map()
   const image = { id: randomUUID(), name: 'synthetic-os', sha512: 'a'.repeat(128), raidImageReady: true }
@@ -76,7 +75,7 @@ function inspectRig(t, { count = 2, refresh = false, concurrency = 1 } = {}) {
     return bridge
   }
   fleet.bridgeFactory = factory
-  fleet.batchDeployEnabled = true; fleet.batchInspectEnabled = true; fleet.batchDispatchEnabled = true
+  fleet.batchEnabled = true
   const nodes = Array.from({ length: count }, (_, index) => {
     const nodeUuid = randomUUID(), name = 'node-' + String.fromCharCode(97 + index)
     const disks = [{ wwn: 'eui.synthetic-' + index, serial: 'SYN-' + index, model: 'Synthetic SSD', transport: 'nvme',
@@ -114,7 +113,7 @@ function inspectRig(t, { count = 2, refresh = false, concurrency = 1 } = {}) {
     for (const gate of gates.values()) gate.resolve({ ok: true })
     await Promise.allSettled(fleet.dispatcher.tasks.values())
   }
-  return { ...base, nodes, rows, folder, factory, snapshots, physical, resumes, inventory, input, image, make, executions, finish, initialInspect }
+  return { ...base, nodes, rows, folder, factory, snapshots, physical, resumes, inventory, input, image, make, executions, finish }
 }
 
 for (const refresh of [false, true]) test(`full real Controller flow: ${refresh ? 'refresh available' : 'first manageable'}`, async t => {
@@ -257,7 +256,7 @@ for (const phase of ['completed', 'failed', 'not-started']) test('persistent res
   r.fleet.shutdown(); r.fleet.closeChildren(); r.fleet.controllers.clear()
   const root = new Store(join(r.folder, 'demo.sqlite')), profile = { nodeUuid: randomUUID(), nodeName: 'service-template', disks: [] }
   const legacy = new Controller({ store: root, profile, bridge: r.factory(profile), machine: { disks: [], gpus: [] }, assets: [] })
-  const fleet = noPilot(() => new Fleet({ legacy, folder: r.folder, bridgeFactory: r.factory, hardwareEnabled: true, batchDeploy: true, batchInspect: true }))
+  const fleet = noPilot(() => new Fleet({ legacy, folder: r.folder, bridgeFactory: r.factory, hardwareEnabled: true, batchEnabled: true }))
   t.after(() => { fleet.shutdown(); fleet.closeChildren(); root.close() })
   r.resumes.set(r.nodes[0].profile.nodeUuid, phase === 'completed' ? { ok: true, result: {} } : { ok: false, jobStatus: 'failed', reason: 'SYN_FAILED' })
   assert.equal(fleet.batchGet(batchId).status, 'paused_restart')
@@ -267,28 +266,7 @@ for (const phase of ['completed', 'failed', 'not-started']) test('persistent res
   if (phase === 'failed') assert.equal(result.members[0].resultCode, 'BATCH_INSPECT_FAILED')
 })
 
-test('inspect flag is fail-closed before consumption and state exposes the combined gate', t => {
-  const r = inspectRig(t, { count: 1 }), plan = r.make()
-  r.fleet.batchInspectEnabled = false
-  errorCode(() => r.fleet.batchConfirm(consent(plan), 'operator-A'), 'BATCH_ACTION_DISABLED')
-  assert.equal(r.fleet.batchDatabase().plan(plan.id).consumed, false)
-  assert.equal(r.fleet.state(r.nodes[0].profile.nodeUuid).capabilities.batchInspect, false)
-  r.fleet.batchInspectEnabled = true; r.fleet.batchDeployEnabled = false
-  errorCode(() => r.fleet.batchConfirm(consent(plan), 'operator-A'), 'BATCH_ACTION_DISABLED')
-  assert.equal(r.fleet.batchDatabase().plan(plan.id).consumed, false)
-  assert.equal(r.executions().length, 0)
-})
 
-for (const enabled of [false, true]) test('Fleet inspect environment flag ' + enabled, t => {
-  const previous = process.env.AIDC_BATCH_INSPECT
-  try {
-    if (enabled) process.env.AIDC_BATCH_INSPECT = '1'; else delete process.env.AIDC_BATCH_INSPECT
-    const r = inspectRig(t, { count: 1 })
-    assert.equal(r.initialInspect, enabled)
-  } finally {
-    if (previous === undefined) delete process.env.AIDC_BATCH_INSPECT; else process.env.AIDC_BATCH_INSPECT = previous
-  }
-})
 
 test('completed inspection can approve disks while the next node is still running', async t => {
   const r = inspectRig(t), { batchId } = r.fleet.batchConfirm(consent(r.make()), 'operator-A')
@@ -325,7 +303,8 @@ test('deployment batch permits only unreserved disk approvals and revocation, no
 async function httpRig(t, options = {}) {
   const r = inspectRig(t, { count: 1 }), csrf = 'synthetic-csrf'
   const auth = { getSessionFromRequest: req => req.headers.cookie ? { username: req.headers.cookie, csrf } : null }
-  const server = createApi(r.fleet, { port: 0, auth, batchDeploy: true, batchInspect: true, batchDispatch: false, ...options })
+  r.fleet.batchDispatcher().stop() // Keep the confirmed batch available for HTTP assertions.
+  const server = createApi(r.fleet, { port: 0, auth, batchEnabled: true, ...options })
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
   t.after(() => new Promise(resolve => server.close(resolve)))
   const call = (path, body, headers = {}, method = 'POST', raw = false) => new Promise((resolve, reject) => {
@@ -338,11 +317,6 @@ async function httpRig(t, options = {}) {
   return { ...r, call }
 }
 
-for (const flags of [{ batchDeploy: false, batchInspect: false }, { batchDeploy: false, batchInspect: true }, { batchDeploy: true, batchInspect: false }]) test('HTTP disabled gates ' + JSON.stringify(flags), async t => {
-  const r = await httpRig(t, flags)
-  for (const path of ['preflight', 'plans']) assert.equal((await r.call('batch/inspect/' + path, {})).status, 404)
-  assert.equal(r.calls.length, 0)
-})
 
 test('HTTP inspect routes share security, refresh, explicit action selection and shared execute/query', async t => {
   const r = await httpRig(t), ids = r.nodes.map(c => c.profile.nodeUuid)
@@ -362,7 +336,7 @@ test('HTTP inspect routes share security, refresh, explicit action selection and
   assert.equal(response.status, 202)
   const read = await r.call('batch-deploy/batches/' + response.body.batchId, undefined, {}, 'GET')
   assert.equal(read.body.action, 'batch_inspect'); assert.equal(read.body.status, 'confirmed')
-  for (const path of ['batch/erase/plans', 'batch/inspect/unknown', 'batch/arbitrary/preflight']) assert.equal((await r.call(path, {})).status, 404)
+  for (const path of ['batch/ready-ip/plans', 'batch/inspect/unknown', 'batch/arbitrary/preflight']) assert.equal((await r.call(path, {})).status, 404)
   assert.equal((await r.call('batch/inspect/preflight', JSON.stringify({ nodeUuids: ids }) + ' '.repeat(13000), {}, 'POST', true)).status, 413)
   assert.equal((await r.call('batch/inspect/plans', JSON.stringify(r.input) + ' '.repeat(15000), {}, 'POST', true)).status, 200)
   assert.equal((await r.call('batch/inspect/plans', ' '.repeat(1024 * 1024 + 1), {}, 'POST', true)).status, 413)
@@ -374,12 +348,6 @@ test('HTTP inspect routes share security, refresh, explicit action selection and
   assert.equal(preflightError.status, 409); assert.doesNotMatch(JSON.stringify(preflightError), /SYN-PRIVATE|\/srv\/synthetic/)
 })
 
-test('shared execute refuses an inspect plan when only the API inspect flag is disabled', async t => {
-  const r = await httpRig(t, { batchInspect: false }), plan = r.make()
-  const result = await r.call('batch-deploy/execute', consent(plan))
-  assert.equal(result.status, 409); assert.equal(result.body.code, 'BATCH_ACTION_DISABLED')
-  assert.equal(r.fleet.batchDatabase().plan(plan.id).consumed, false); assert.equal(r.executions().length, 0)
-})
 
 test('storage approval HTTP preserves the fixed batch-node reservation code', async t => {
   const r = await httpRig(t), plan = r.make(), id = r.nodes[0].profile.nodeUuid

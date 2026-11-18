@@ -43,8 +43,7 @@ function fixture(t, { count = 1, deployed = true, flags = {} } = {}) {
   process.env.AIDC_PILOT_NODE = '0'
   let fleet
   try {
-    fleet = new Fleet({ legacy, folder, bridgeFactory: bridge, hardwareEnabled: true, batchDeploy: true,
-      batchAccept: true, batchCycle: true, batchPrepare: true, ...flags })
+    fleet = new Fleet({ legacy, folder, bridgeFactory: bridge, hardwareEnabled: true, batchEnabled: true, ...flags })
   } finally {
     if (previous === undefined) delete process.env.AIDC_PILOT_NODE
     else process.env.AIDC_PILOT_NODE = previous
@@ -367,7 +366,7 @@ for (const [label, setup, code] of [
 async function http(t, r, options = {}) {
   const csrf = 'synthetic-t98-csrf'
   const auth = { getSessionFromRequest: req => req.headers.cookie ? { username: operator, csrf } : null }
-  const server = createApi(r.fleet, { port: 0, auth, batchDeploy: true, batchAccept: true, batchCycle: true, ...options })
+  const server = createApi(r.fleet, { port: 0, auth, batchEnabled: true, ...options })
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
   t.after(() => new Promise(resolve => server.close(resolve)))
   return (path, body, { method = 'POST', headers = {}, raw = false } = {}) => new Promise((resolve, reject) => {
@@ -401,19 +400,6 @@ for (const path of ['batch/accept/preflight', 'batch/cycle/preflight', 'batch/ac
     assert.equal(failure.status, 500)
     assert.equal(failure.body.code, 'BATCH_LOCAL_FAILED')
     assert.doesNotMatch(JSON.stringify(failure.body), new RegExp(fake))
-    assert.deepEqual(r.calls, [])
-  })
-}
-
-for (const [batchDeploy, batchAccept, batchCycle] of [[false, true, true], [true, false, true], [true, true, false]]) {
-  test('local HTTP gates are independent for ' + [batchDeploy, batchAccept, batchCycle].join('/'), async t => {
-    const flags = { batchDeploy, batchAccept, batchCycle }, r = fixture(t, { flags }), call = await http(t, r, flags)
-    for (const [action, gate] of [['accept', batchAccept], ['cycle', batchCycle]]) {
-      const enabled = batchDeploy && gate
-      for (const suffix of ['', '/preflight']) assert.equal((await call('batch/' + action + suffix, {})).status, enabled ? 400 : 404)
-      const state = r.fleet.state(r.ids[0])
-      assert.equal(state.capabilities[action === 'accept' ? 'batchAccept' : 'batchCycle'], enabled)
-    }
     assert.deepEqual(r.calls, [])
   })
 }

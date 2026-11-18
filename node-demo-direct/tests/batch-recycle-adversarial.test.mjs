@@ -77,8 +77,7 @@ function fixture(t, { count = 2, accepted = true } = {}) {
     const prev = process.env.AIDC_PILOT_NODE
     process.env.AIDC_PILOT_NODE = '0'
     try {
-      fleet = new Fleet({ legacy, folder, bridgeFactory: bridge, hardwareEnabled: true, batchDeploy: true,
-        batchDispatch: true, batchRecycle: true, batchPrepare: true })
+      fleet = new Fleet({ legacy, folder, bridgeFactory: bridge, hardwareEnabled: true, batchEnabled: true })
     } finally {
       if (prev === undefined) delete process.env.AIDC_PILOT_NODE
       else process.env.AIDC_PILOT_NODE = prev
@@ -538,7 +537,7 @@ test('paused recycle keeps the old child binding after a new cycle and never sub
 async function http(t, r, flags = {}) {
   const csrf = 'synthetic-t98-csrf'
   const auth = { getSessionFromRequest: req => req.headers.cookie ? { username: operator, csrf } : null }
-  const server = createApi(r.fleet, { auth, port: 0, batchDeploy: true, batchRecycle: true, batchDispatch: false, ...flags })
+  const server = createApi(r.fleet, { auth, port: 0, batchEnabled: true, ...flags })
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
   t.after(() => new Promise(resolve => server.close(resolve)))
   return (path, body, { method = 'POST', headers = {}, raw = false } = {}) => new Promise((resolve, reject) => {
@@ -554,12 +553,11 @@ async function http(t, r, flags = {}) {
 }
 
 test('disabling recycle also rejects confirmation of a plan that already exists', async t => {
-  const r = fixture(t, { count: 1 }), plan = r.make(), call = await http(t, r, { batchRecycle: false })
+  const r = fixture(t, { count: 1 }), plan = r.make(), call = await http(t, r, { batchEnabled:false })
   assert.equal((await call('batch/recycle/preflight', { nodeUuids: r.ids })).status, 404)
   assert.equal((await call('batch/recycle/plans', inputs(r.ids))).status, 404)
   const res = await call('batch-deploy/execute', confirm(plan))
-  assert.equal(res.status, 409)
-  assert.equal(res.body.code, 'BATCH_ACTION_DISABLED')
+  assert.equal(res.status, 404)
   assert.equal(r.fleet.batchDatabase().plan(plan.id).consumed, false)
   assert.deepEqual(r.calls, [])
 })

@@ -44,7 +44,6 @@ function inspectRig(t, { count = 2, refresh = false, concurrency = 1 } = {}) {
   let cleanup
   t.after(async () => { await cleanup?.() })
   const base = noPilot(() => rig(t, { nodes: 1 })), { fleet, store, calls, gates, snapshotGates } = base
-  const initialInspect = fleet.batchInspectEnabled
   const folder = fleet.folder, Bridge = fleet.legacy.bridge.constructor
   const rows = [], snapshots = new Map(), physical = new Map(), resumes = new Map()
   const image = { id: randomUUID(), name: 'synthetic-os', sha512: 'a'.repeat(128), raidImageReady: true }
@@ -80,7 +79,7 @@ function inspectRig(t, { count = 2, refresh = false, concurrency = 1 } = {}) {
     return bridge
   }
   fleet.bridgeFactory = factory
-  fleet.batchDeployEnabled = true; fleet.batchInspectEnabled = true; fleet.batchDispatchEnabled = true
+  fleet.batchEnabled = true
   const nodes = Array.from({ length: count }, (_, index) => {
     const nodeUuid = randomUUID(), name = 'node-' + String.fromCharCode(97 + index)
     const disks = [{ wwn: 'eui.synthetic-' + index, serial: 'SYN-' + index, model: 'Synthetic SSD', transport: 'nvme',
@@ -119,7 +118,7 @@ function inspectRig(t, { count = 2, refresh = false, concurrency = 1 } = {}) {
     await Promise.allSettled(fleet.dispatcher.tasks.values())
     await until(() => nodes.every(c => !['running','queued'].includes(c.store.unresolved()?.status) && !c.refreshPromise))
   }
-  return { ...base, nodes, rows, folder, factory, snapshots, physical, resumes, inventory, input, image, make, executions, finish, initialInspect }
+  return { ...base, nodes, rows, folder, factory, snapshots, physical, resumes, inventory, input, image, make, executions, finish }
 }
 
 // T52: independent attacks against real Controller/Fleet/SQLite. The copied
@@ -280,7 +279,7 @@ for (const order of ['approval-first', 'confirm-first']) test('D synchronous int
 async function httpRig(t, options = {}) {
   const r = inspectRig(t, { count: 1 }), csrf = 'SYN-T52-CSRF'
   const auth = { getSessionFromRequest: req => req.headers.cookie === 'synthetic-session' ? { username: 'operator-A', csrf } : null }
-  const server = createApi(r.fleet, { port: 0, auth, batchDeploy: true, batchInspect: true, batchDispatch: false, ...options })
+  const server = createApi(r.fleet, { port: 0, auth, batchEnabled: true, ...options })
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
   t.after(() => new Promise(resolve => server.close(resolve)))
   const call = (path, body, headers = {}, method = 'POST', raw = false) => new Promise((resolve, reject) => {
@@ -293,7 +292,7 @@ async function httpRig(t, options = {}) {
   return { ...r, call }
 }
 
-for (const suffix of ['Inspect/preflight','inspect/preflight/','%69nspect/preflight','inspect/%70reflight','inspect/../inspect/preflight','inspect//preflight','inspect/plans%2f','erase/plans','inspect/execute','INSPECT/plans']) test('E path variant never executes: ' + suffix, async t => {
+for (const suffix of ['Inspect/preflight','inspect/preflight/','%69nspect/preflight','inspect/%70reflight','inspect/../inspect/preflight','inspect//preflight','inspect/plans%2f','retired/plans','inspect/execute','INSPECT/plans']) test('E path variant never executes: ' + suffix, async t => {
   const r = await httpRig(t)
   const reply = await r.call('batch/' + suffix, { nodeUuids: [idOf(r)] })
   assert.equal(reply.status, 404); assert.equal(r.calls.length, 0)
@@ -320,11 +319,6 @@ for (const endpoint of ['preflight','plans']) test('E malformed JSON, prototype 
   assert.equal(r.executions().length, 0)
 })
 
-for (const flags of [{ batchDeploy:false,batchInspect:false },{ batchDeploy:false,batchInspect:true },{ batchDeploy:true,batchInspect:false }]) test('E disabled feature combination ' + JSON.stringify(flags), async t => {
-  const r = await httpRig(t, flags)
-  for (const endpoint of ['preflight','plans']) assert.equal((await r.call('batch/inspect/' + endpoint, {})).status, 404)
-  assert.equal(r.calls.length, 0)
-})
 
 test('E valid requests ignore selected-node header and refresh only requested nodes', async t => {
   const r = await httpRig(t), id = idOf(r)

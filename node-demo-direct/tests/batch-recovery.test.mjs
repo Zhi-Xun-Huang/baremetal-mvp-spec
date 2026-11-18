@@ -42,7 +42,7 @@ function recoveryRig(t, count = 2) {
     return bridge
   }
   fleet.bridgeFactory = factory
-  fleet.batchDeployEnabled = false; fleet.batchDispatchEnabled = false
+  fleet.batchEnabled = true
   const rows = []
   const nodes = Array.from({ length: count }, (_, index) => {
     const id = randomUUID(), captured = new Date().toISOString()
@@ -71,7 +71,7 @@ function recoveryRig(t, count = 2) {
   const { plan } = fleet.batchPlan(input, 'operator-A')
   const confirmation = { planId: plan.id, digest: plan.digest, confirmation: plan.confirmation,
     exclusiveWindow: true, overwriteDisks: true, idempotencyKey: randomUUID() }
-  const { batchId } = fleet.batchConfirm(confirmation, 'operator-A'), db = fleet.batchDatabase()
+  const { batchId } = fleet.batchConfirm(confirmation, 'operator-A', {deploy:true,dispatch:false}), db = fleet.batchDatabase()
   db.db.prepare("UPDATE batch_runs SET status='paused_restart',stop_reason='BATCH_RESTART_PAUSED' WHERE id=?").run(batchId)
   function member(index) { return db.recoveryMembers(batchId)[index] }
   function setMember(index, status, reason = null) {
@@ -256,7 +256,7 @@ function rebuildFleet(t, r) {
   const profile = { nodeUuid: randomUUID(), nodeName: 'service-template', disks: [] }
   const legacy = new Controller({ store, profile, machine: { disks: [], gpus: [] }, assets: [], bridge: r.factory(profile) })
   const fleet = withoutPilot(() => new Fleet({ legacy, folder: r.fleet.folder, bridgeFactory: r.factory,
-    hardwareEnabled: true, batchDeploy: true, batchDispatch: false }))
+    hardwareEnabled: true, batchEnabled: true }))
   t.after(() => { fleet.shutdown(); fleet.closeChildren(); store.close() })
   return fleet
 }
@@ -348,7 +348,7 @@ test('HTTP recovery keeps authentication, CSRF and Host-Origin and works with di
   r.fleet.forNode = () => assert.fail('recovery must ignore selected node')
   const csrf = 'synthetic-csrf'
   const auth = { getSessionFromRequest: req => req.headers.cookie ? { username: 'operator-A', csrf } : null }
-  const servers = [true, false].map(batchDeploy => createApi(r.fleet, { port: 0, auth, batchDeploy, batchDispatch: false }))
+  const servers = [true, false].map(batchDeploy => createApi(r.fleet, { port: 0, auth, batchEnabled:batchDeploy }))
   for (const server of servers) {
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
     t.after(() => new Promise(resolve => server.close(resolve)))

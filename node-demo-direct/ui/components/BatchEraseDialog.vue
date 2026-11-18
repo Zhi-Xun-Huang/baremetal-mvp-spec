@@ -3,7 +3,6 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { tr, locale } from '../i18n'
 import { demoApi, operationId } from '../client'
 import type {
-  BatchEraseMember,
   BatchErasePlan,
   BatchErasePlanRequest,
   BatchErasePreflightNode,

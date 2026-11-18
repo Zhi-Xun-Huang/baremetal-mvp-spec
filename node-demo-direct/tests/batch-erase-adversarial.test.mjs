@@ -83,8 +83,7 @@ function rig(t, { count = 2, seed = true, bmcAlias = false, sharedWwn = false } 
     const pilot = process.env.AIDC_PILOT_NODE
     process.env.AIDC_PILOT_NODE = '0'
     try {
-      fleet = new Fleet({ legacy, folder, bridgeFactory: bridge, hardwareEnabled: true, batchDeploy: true,
-        batchDispatch: false, batchErase: true, batchPrepare: true, batchInspect: true, batchReady: true })
+      fleet = new Fleet({ legacy, folder, bridgeFactory: bridge, hardwareEnabled: true, batchEnabled: true })
     } finally {
       if (pilot === undefined) delete process.env.AIDC_PILOT_NODE
       else process.env.AIDC_PILOT_NODE = pilot
@@ -805,7 +804,8 @@ for (const update of ['change mode', 'change RAID pair']) test(`persisted reques
 async function httpRig(t, flags = {}) {
   const r = rig(t, { count: 1 }), csrf = 'SYNTHETIC-CSRF'
   const auth = { getSessionFromRequest: req => req.headers.cookie === 'SYN-T80' ? { username: operator, csrf } : null }
-  const server = createApi(r.fleet, { port: 0, auth, batchDeploy: true, batchErase: true, batchDispatch: false, ...flags })
+  r.fleet.batchDispatcher().stop() // Keep the confirmed batch available for HTTP assertions.
+  const server = createApi(r.fleet, { port: 0, auth, batchEnabled: true, ...flags })
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
   t.after(() => new Promise(resolve => server.close(resolve)))
   const call = (path, { body, headers, method = 'POST', raw = false } = {}) => new Promise((resolve, reject) => {
@@ -866,19 +866,6 @@ test('HTTP erase routes do not accept alternate spellings or a wildcard action',
   assert.equal(r.launched().length, 0)
 })
 
-for (const [batchDeploy, batchErase] of [[false, false], [false, true], [true, false]]) {
-  test(`HTTP erase feature is fenced when deploy=${batchDeploy} erase=${batchErase}`, async t => {
-    const r = await httpRig(t, { batchDeploy, batchErase }), p = r.make().plan
-    for (const endpoint of ['preflight', 'plans']) {
-      assert.equal((await r.call('batch/erase/' + endpoint, { body: r.body(endpoint) })).status, 404)
-    }
-    const reply = await r.call('batch-deploy/execute', { body: consent(p) })
-    assert.equal(reply.status, batchDeploy ? 409 : 404)
-    if (batchDeploy) assert.equal(reply.body.code, 'BATCH_ACTION_DISABLED')
-    assert.equal(r.db().plan(p.id).consumed, false)
-    assert.equal(r.launched().length, 0)
-  })
-}
 
 test('HTTP shared confirmation rejects storage overrides and can return an erase batch without dispatch', async t => {
   const r = await httpRig(t)

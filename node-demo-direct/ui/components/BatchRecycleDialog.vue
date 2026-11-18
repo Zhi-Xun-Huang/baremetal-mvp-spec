@@ -1,10 +1,9 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { tr, locale } from '../i18n'
+import { tr } from '../i18n'
 import { demoApi, operationId } from '../client'
 import type {
   BatchPreflightIssue,
-  BatchRecycleMember,
   BatchRecyclePlan,
   BatchRecyclePlanRequest,
   BatchRecyclePreflightNode,
@@ -72,14 +71,6 @@ function formatIssue(issue: BatchPreflightIssue): string {
   if (known) return `${tr(known)}（${issue.code}）`
   if (issue.message && issue.message !== issue.code) return `${tr(issue.message)}（${issue.code}）`
   return issue.code
-}
-
-function fmtTime(value: string | null | undefined): string {
-  if (!value) return '—'
-  return new Date(value).toLocaleString(locale.value === 'en' ? 'en-US' : 'zh-TW', {
-    timeZone: 'Asia/Taipei',
-    hour12: false,
-  }) + ' (UTC+8)'
 }
 
 /* ---------- Selection State ---------- */

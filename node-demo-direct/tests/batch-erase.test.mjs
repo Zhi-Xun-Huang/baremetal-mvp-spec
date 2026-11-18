@@ -82,7 +82,7 @@ function fixture(t, { counts = [1, 3], concurrency = 1, unprepared = [] } = {}) 
     process.env.AIDC_PILOT_NODE = '0'
     try {
       fleet = new Fleet({ legacy, folder, bridgeFactory: factory, hardwareEnabled: true,
-        batchDeploy: true, batchInspect: true, batchReady: true, batchPrepare: true, batchDispatch: true })
+        batchEnabled: true })
     } finally {
       if (prior === undefined) delete process.env.AIDC_PILOT_NODE
       else process.env.AIDC_PILOT_NODE = prior
@@ -95,8 +95,7 @@ function fixture(t, { counts = [1, 3], concurrency = 1, unprepared = [] } = {}) 
     root.close()
   }
   open()
-  const initialEraseFlag = fleet.batchEraseEnabled
-  fleet.batchEraseEnabled = true
+  fleet.batchEnabled = true
   const rows = counts.map((count, index) => {
     const nodeUuid = randomUUID(), nodeName = 'synthetic-node-' + (index + 1)
     const disks = Array.from({ length: count }, (_, disk) => ({
@@ -142,7 +141,7 @@ function fixture(t, { counts = [1, 3], concurrency = 1, unprepared = [] } = {}) 
   })
   return {
     get fleet() { return fleet },
-    node: (index = 0) => fleet.node(ids[index]), ids, input, make, calls, launches, initialEraseFlag, image,
+    node: (index = 0) => fleet.node(ids[index]), ids, input, make, calls, launches, image,
     finish: (index, result) => gates.get(ids[index]).resolve(result),
     snapshot: (patch, index = 0) => {
       Object.assign(snapshots.get(ids[index]).node, patch)
@@ -150,7 +149,7 @@ function fixture(t, { counts = [1, 3], concurrency = 1, unprepared = [] } = {}) 
     },
     preflight: () => fleet.batchPreflight({ nodeUuids: ids }, 'erase'),
     cleanup, resumes, success, inventoryFor,
-    restart() { close(); open(); fleet.batchEraseEnabled = true },
+    restart() { close(); open(); fleet.batchEnabled = true },
   }
 }
 
@@ -497,38 +496,13 @@ for (const phase of ['completed', 'failed', 'not-started']) test(`restart reconc
   assert.equal(r.launches().length, 0)
 })
 
-test('erase feature requires the shared flag and is disabled before plan consumption', t => {
-  const r = fixture(t, { counts: [1] }), p = r.make()
-  for (const [deploy, erase] of [[false, false], [false, true], [true, false]]) {
-    r.fleet.batchDeployEnabled = deploy
-    r.fleet.batchEraseEnabled = erase
-    assert.equal(r.fleet.state(r.ids[0]).capabilities.batchErase, false)
-    assert.equal(r.fleet.emptyState().capabilities.batchErase, false)
-    checkCode(() => r.fleet.batchConfirm(confirm(p), operator), 'BATCH_ACTION_DISABLED')
-    assert.equal(r.fleet.batchDatabase().plan(p.id).consumed, false)
-  }
-  r.fleet.batchDeployEnabled = r.fleet.batchEraseEnabled = true
-  assert.equal(r.fleet.state(r.ids[0]).capabilities.batchErase, true)
-  assert.equal(r.fleet.emptyState().capabilities.batchErase, true)
-})
 
-for (const enabled of [false, true]) test(`AIDC_BATCH_ERASE environment enabled=${enabled}`, t => {
-  const prior = process.env.AIDC_BATCH_ERASE
-  try {
-    if (enabled) process.env.AIDC_BATCH_ERASE = '1'
-    else delete process.env.AIDC_BATCH_ERASE
-    assert.equal(fixture(t, { counts: [1] }).initialEraseFlag, enabled)
-  } finally {
-    if (prior === undefined) delete process.env.AIDC_BATCH_ERASE
-    else process.env.AIDC_BATCH_ERASE = prior
-  }
-})
 
 async function httpFixture(t, options = {}) {
   const r = fixture(t, { counts: [2] })
   const csrf = 'SYN-CSRF'
   const auth = { getSessionFromRequest: req => req.headers.cookie ? { username: operator, csrf } : null }
-  const server = createApi(r.fleet, { port: 0, auth, batchDeploy: true, batchErase: true, batchDispatch: false, ...options })
+  const server = createApi(r.fleet, { port: 0, auth, batchEnabled: true, ...options })
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
   t.after(() => new Promise(resolve => server.close(resolve)))
   const call = (path, { body, headers = {}, method = 'POST', raw = false } = {}) => new Promise((resolve, reject) => {
@@ -544,13 +518,6 @@ async function httpFixture(t, options = {}) {
   return { ...r, call }
 }
 
-for (const [batchDeploy, batchErase] of [[false, false], [false, true], [true, false]]) {
-  test(`HTTP erase routes closed with deploy=${batchDeploy} erase=${batchErase}`, async t => {
-    const r = await httpFixture(t, { batchDeploy, batchErase })
-    for (const path of ['preflight', 'plans']) assert.equal((await r.call('batch/erase/' + path, { body: {} })).status, 404)
-    assert.equal(r.calls.length, 0)
-  })
-}
 
 test('HTTP erase uses explicit routes, refresh, security gates, masking and shared confirmation/query', async t => {
   const r = await httpFixture(t)
@@ -601,14 +568,6 @@ test('HTTP erase uses explicit routes, refresh, security gates, masking and shar
   }
 })
 
-test('HTTP shared confirmation refuses a disabled erase plan without consuming it', async t => {
-  const r = await httpFixture(t, { batchErase: false }), p = r.make()
-  const response = await r.call('batch-deploy/execute', { body: confirm(p) })
-  assert.equal(response.status, 409)
-  assert.equal(response.body.code, 'BATCH_ACTION_DISABLED')
-  assert.equal(r.fleet.batchDatabase().plan(p.id).consumed, false)
-  assert.equal(r.launches().length, 0)
-})
 
 test('four existing action plans keep their exact digest and cannot confirm against erase digest', t => {
   const r = fixture(t, { counts: [2, 1, 1], unprepared: [2] })

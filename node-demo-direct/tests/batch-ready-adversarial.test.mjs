@@ -244,7 +244,7 @@ for(const started of [false,true])test('5 registry rollback without ready: confi
 
 async function httpRig(t,flags={}){
   const r=readyRig(t,{count:1}),csrf='SYN-T57',auth={getSessionFromRequest:req=>req.headers.cookie==='SYN'?{username:'operator-A',csrf}:null}
-  const server=createApi(r.fleet,{port:0,auth,batchDeploy:true,batchReady:true,batchDispatch:false,...flags})
+  const server=createApi(r.fleet,{port:0,auth,batchEnabled:true,...flags})
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));t.after(()=>new Promise(resolve=>server.close(resolve)))
   const call=(path,body,headers={},method='POST',raw=false)=>new Promise((resolve,reject)=>{
     const req=request({host:'127.0.0.1',port:server.address().port,path:'/demo-api/'+path,method,headers:{Cookie:'SYN','Content-Type':'application/json','X-Demo-CSRF':csrf,'X-Demo-Node':randomUUID(),...headers}},res=>{const chunks=[];res.on('data',x=>chunks.push(x));res.on('end',()=>{const text=Buffer.concat(chunks).toString();resolve({status:res.statusCode,body:JSON.parse(text),text})})})
@@ -265,22 +265,10 @@ for(const endpoint of ['preflight','plans'])test('6 ready '+endpoint+' security,
 for(const suffix of ['Ready/preflight','ready/preflight/','%72eady/plans','ready/%70lans','ready/../ready/plans','ready//plans','ready/plans%2f','ready/execute','unknown/plans'])test('6 path is explicit '+suffix,async t=>{
   const r=await httpRig(t);assert.equal((await r.call('batch/'+suffix,{})).status,404);assert.equal(r.calls.length,0)
 })
-for(const flags of [{batchDeploy:false,batchReady:false},{batchDeploy:false,batchReady:true},{batchDeploy:true,batchReady:false}])test('6 disabled flags '+JSON.stringify(flags),async t=>{
-  const r=await httpRig(t,flags),p=r.make()
-  for(const e of ['preflight','plans'])assert.equal((await r.call('batch/ready/'+e,{})).status,404)
-  const reply=await r.call('batch-deploy/execute',consent(p))
-  assert.equal(reply.status,flags.batchDeploy?409:404);assert.equal(r.fleet.batchDatabase().plan(p.id).consumed,false);assert.equal(r.executions().length,0)
-})
 for(const endpoint of ['preflight','plans'])for(const status of [undefined,500])test(`6 ${endpoint} internal error status=${status} is masked`,async t=>{
   const r=await httpRig(t);r.fleet[endpoint==='plans'?'batchPlan':'batchPreflight']=()=>{throw Object.assign(new Error('SYN_PRIVATE /srv/synthetic/secret'),status?{status,code:'SYN_INTERNAL'}:{})}
   const reply=await r.call('batch/ready/'+endpoint,endpoint==='plans'?r.input:{nodeUuids:[idOf(r)]})
   assert.equal(reply.status,status??409);assert.doesNotMatch(reply.text,/SYN_PRIVATE|\/srv\/synthetic/)
-})
-test('6 ready enabled but dispatch disabled confirms without starting hardware',async t=>{
-  const r=await httpRig(t),p=(await r.call('batch/ready/plans',r.input)).body.plan
-  const reply=await r.call('batch-deploy/execute',consent(p))
-  assert.equal(reply.status,202);assert.equal(r.fleet.batchGet(reply.body.batchId).status,'confirmed')
-  assert.equal(r.executions().length,0)
 })
 
 test('7 adapter paths read no ConfigDrive; inherited Controller display reads do not freeze or change it',async t=>{
@@ -315,7 +303,6 @@ function readyRig(t, { count = 2, refresh = true, concurrency = 1 } = {}) {
   let cleanup
   t.after(async () => { await cleanup?.() })
   const base = noPilot(() => rig(t, { nodes: 1 })), { fleet, store, calls, gates, snapshotGates } = base
-  const initialReady = fleet.batchReadyEnabled
   const folder = fleet.folder, Bridge = fleet.legacy.bridge.constructor
   const rows = [], snapshots = new Map(), physical = new Map(), resumes = new Map()
   const image = { id: randomUUID(), name: 'synthetic-os', sha512: 'a'.repeat(128), raidImageReady: true }
@@ -347,7 +334,7 @@ function readyRig(t, { count = 2, refresh = true, concurrency = 1 } = {}) {
     return bridge
   }
   fleet.bridgeFactory = factory
-  fleet.batchDeployEnabled = true; fleet.batchInspectEnabled = true; fleet.batchReadyEnabled = true; fleet.batchDispatchEnabled = true
+  fleet.batchEnabled = true
   const nodes = Array.from({ length: count }, (_, index) => {
     const nodeUuid = randomUUID(), name = 'node-' + String.fromCharCode(97 + index)
     const disks = [{ wwn: 'eui.synthetic-' + index, serial: 'SYN-' + index, model: 'Synthetic SSD', transport: 'nvme',
@@ -386,6 +373,5 @@ function readyRig(t, { count = 2, refresh = true, concurrency = 1 } = {}) {
     await Promise.allSettled(fleet.dispatcher.tasks.values())
     await until(() => nodes.filter(c => fleet.controllers.get(c.profile.nodeUuid) === c).every(c => !['running','queued'].includes(c.store.unresolved()?.status) && !c.refreshPromise))
   }
-  return { ...base, nodes, rows, folder, factory, snapshots, physical, resumes, inventory, input, image, make, executions, finish, initialReady }
+  return { ...base, nodes, rows, folder, factory, snapshots, physical, resumes, inventory, input, image, make, executions, finish }
 }
-

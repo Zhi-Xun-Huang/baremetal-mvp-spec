@@ -387,16 +387,6 @@ const provenance = computed(() => {
   color: #d6e8f2;
 }
 
-.spec-chip {
-  display: inline-block;
-  margin: 2px 6px 0 0;
-  padding: 2px 8px;
-  font-size: 12px;
-  border-radius: 999px;
-  background: var(--asset-chip-bg, #e4f3f0);
-  color: var(--asset-chip-fg, #0f6d58);
-}
-
 .section-title {
   margin: 0 0 10px;
   font-size: 14px;

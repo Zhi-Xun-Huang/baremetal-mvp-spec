@@ -84,7 +84,7 @@ export function approvalDisks(inventory,nodeUuid) {
   for(const key of ['wwn','serial']) if(new Set(devices.map(d=>d[key])).size!==devices.length) throw new Error('盤點中有重複的磁碟 '+key+'，不能核定。')
   return devices.map(d=>({wwn:d.wwn,serial:d.serial,model:d.model,transport:d.transport,size_bytes:d.size_bytes})).sort((a,b)=>a.wwn<b.wwn?-1:a.wwn>b.wwn?1:0)
 }
-export function stagesFor({ enrolled, snapshot, jobs, hardwareEnabled, accepted, inventory, quarantine, removable = true, inventoryOnly = false, customerHold = false }) {
+export function stagesFor({ enrolled, snapshot, jobs, hardwareEnabled, accepted, inventory, removable = true, inventoryOnly = false, customerHold = false }) {
   jobs=jobs.filter(j=>!['burnin','burnin_finish'].includes(j.action))
   const done = new Set(jobs.filter(j => j.status === 'completed').map(j => j.action))
   if (enrolled) done.add('enroll')

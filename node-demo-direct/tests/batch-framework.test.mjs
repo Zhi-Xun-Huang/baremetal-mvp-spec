@@ -84,7 +84,7 @@ function frameworkRig(t,{count=3,concurrency=1}={}) {
   let fleet
   function open() {
     const root=new Store(join(folder,'fleet.sqlite')),f=Object.create(Fleet.prototype)
-    Object.assign(f,{store:root,controllers:new Map(),executingNodes:new Set(),hardwareEnabled:true,batchDeployEnabled:true,batchDispatchEnabled:true,batchActionRegistry:actions,administrativePending:()=>false})
+    Object.assign(f,{store:root,controllers:new Map(),executingNodes:new Set(),hardwareEnabled:true,batchEnabled:true,batchActionRegistry:actions,administrativePending:()=>false})
     for(const profile of profiles) {
       const store=new Store(join(folder,profile.nodeUuid+'.sqlite'))
       const c={profile,store,connected:true,shutdown(){},

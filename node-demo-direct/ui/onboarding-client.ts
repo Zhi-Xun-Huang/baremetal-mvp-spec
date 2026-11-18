@@ -24,8 +24,3 @@ export const onboardingApi:OnboardingApi={
   execute:(planId,input,confirmation)=>demoRequest<EnrollmentResult>('/onboarding/execute','POST',{planId,input,confirmation}),
   resolve:operationId=>demoRequest<EnrollmentResult>('/onboarding/resolve','POST',{operationId}),
 }
-export const oldRecordApi={
-  prepare:()=>demoRequest<{alreadyDeleted?:boolean;id:string;nodeUuid:string;nodeName:string;confirmation:string;expiresAt:string;summary:unknown}>('/onboarding/old/prepare','POST',{}),
-  execute:(planId:string,confirmation:string)=>demoRequest<{deleted:boolean;nodeUuid:string;canPrepareAgain?:boolean;reason?:string}>('/onboarding/old/execute','POST',{planId,confirmation}),
-  resolve:(planId:string)=>demoRequest<{deleted:boolean;nodeUuid:string;reason?:string}>('/onboarding/old/resolve','POST',{planId}),
-}

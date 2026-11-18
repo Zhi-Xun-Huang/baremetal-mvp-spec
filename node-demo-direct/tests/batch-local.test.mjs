@@ -35,7 +35,7 @@ function hold(c) {
   assert.equal(c.store.customerHoldState().blocked, true)
 }
 
-function fixture(t, { count = 1, deployed = true, batchDeploy = true, batchAccept = true, batchCycle = true } = {}) {
+function fixture(t, { count = 1, deployed = true, batchEnabled = true } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'aidc-t94-'))
   const store = new Store(join(dir, 'demo.sqlite'))
   const snapshots = new Map(), calls = [], hooks = new Map()
@@ -54,7 +54,7 @@ function fixture(t, { count = 1, deployed = true, batchDeploy = true, batchAccep
   process.env.AIDC_PILOT_NODE = '0'
   let fleet
   try { fleet = new Fleet({ legacy, folder: dir, bridgeFactory: factory, hardwareEnabled: true,
-    batchDeploy, batchAccept, batchCycle, batchPrepare: true }) }
+    batchEnabled }) }
   finally {
     if (prev === undefined) delete process.env.AIDC_PILOT_NODE
     else process.env.AIDC_PILOT_NODE = prev
@@ -297,7 +297,7 @@ test('cycle and preflight input are strict and unknown UUIDs remain per-member',
 async function apiFixture(t, options = {}) {
   const r = fixture(t, { count: 2, ...options })
   const csrf = 'synthetic-csrf', auth = { getSessionFromRequest: req => req.headers.cookie ? { username: operator, csrf } : null }
-  const server = createApi(r.fleet, { port: 0, auth, batchDeploy: true, batchAccept: true, batchCycle: true, ...options })
+  const server = createApi(r.fleet, { port: 0, auth, batchEnabled: true, ...options })
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
   t.after(() => new Promise(resolve => server.close(resolve)))
   const call = (path, body, { headers = {}, method = 'POST', raw = false } = {}) => new Promise((resolve, reject) => {
@@ -313,20 +313,6 @@ async function apiFixture(t, options = {}) {
   return { ...r, call }
 }
 
-for (const [batchDeploy, batchAccept, batchCycle] of [[false, true, true], [true, false, true], [true, true, false], [true, false, false]]) {
-  test(`HTTP gates ${batchDeploy}/${batchAccept}/${batchCycle}`, async t => {
-    const r = await apiFixture(t, { batchDeploy, batchAccept, batchCycle })
-    for (const [action, enabled] of [['accept', batchAccept], ['cycle', batchCycle]]) {
-      const capability = action === 'accept' ? 'batchAccept' : 'batchCycle'
-      assert.equal(r.fleet.state(r.ids[0]).capabilities[capability], batchDeploy && enabled)
-      for (const suffix of ['', '/preflight']) {
-        const res = await r.call('batch/' + action + suffix, {})
-        assert.equal(res.status, batchDeploy && enabled ? 400 : 404)
-      }
-    }
-    assert.deepEqual(r.calls, [])
-  })
-}
 
 test('HTTP routes apply security gates, mask unexpected errors and return partial success as HTTP 200', async t => {
   const r = await apiFixture(t), [id, other] = r.ids

@@ -51,8 +51,7 @@ function adversarialRecoveryRig(t, { count = 3, concurrency = 1, initialStatus =
   }
 
   fleet.bridgeFactory = factory
-  fleet.batchDeployEnabled = true
-  fleet.batchDispatchEnabled = false
+  fleet.batchEnabled = true
 
   const rows = []
   const nodes = Array.from({ length: count }, (_, index) => {
@@ -131,7 +130,7 @@ function adversarialRecoveryRig(t, { count = 3, concurrency = 1, initialStatus =
     overwriteDisks: true,
     idempotencyKey: randomUUID(),
   }
-  const { batchId } = fleet.batchConfirm(confirmation, 'operator-A')
+  const { batchId } = fleet.batchConfirm(confirmation, 'operator-A', { dispatch:false })
   const db = fleet.batchDatabase()
   db.db.prepare('UPDATE batch_runs SET status=?,stop_reason=? WHERE id=?').run(initialStatus, stopReason, batchId)
 
@@ -363,7 +362,7 @@ test('after close: closed_unresolved rejects reconcile, ignores cancel, blocks h
     exclusiveWindow: true,
     overwriteDisks: true,
     idempotencyKey: randomUUID(),
-  }, 'operator-B')
+  }, 'operator-B', { dispatch:false })
   assert.ok(newBatch.batchId)
   assert.notEqual(newBatch.batchId, r.batchId)
 })

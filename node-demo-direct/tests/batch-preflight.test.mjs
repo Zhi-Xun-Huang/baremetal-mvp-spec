@@ -56,7 +56,7 @@ test('plan and confirm routes re-read before the synchronous freshness decision'
     async batchRefresh(ids) { order.push(['refresh', ids]) }, async batchBeforeConfirm(value) { order.push(['before', value.planId]) },
     batchPlan() { order.push(['plan']); return {} }, batchConfirm() { order.push(['confirm']); return { batchId: 'synthetic' } },
   }
-  const api = createApi(fake, { port: 0, batchDeploy: true, auth: { getSessionFromRequest: () => ({ username: 'synthetic-user', csrf }) } })
+  const api = createApi(fake, { port: 0, batchEnabled: true, auth: { getSessionFromRequest: () => ({ username: 'synthetic-user', csrf }) } })
   await new Promise(resolve => api.listen(0, '127.0.0.1', resolve))
   t.after(() => new Promise(resolve => api.close(resolve)))
   const post = (path, body) => new Promise((resolve, reject) => {
@@ -260,7 +260,7 @@ test('batch preflight HTTP uses normal guards and does not route via the selecte
   const order = [], evaluate = fleet.batchPreflight.bind(fleet)
   fleet.batchRefresh = async ids => { order.push(['refresh', ids]) }
   fleet.batchPreflight = value => { order.push(['preflight']); return evaluate(value) }
-  const api = createApi(fleet, { port: 0, auth })
+  const api = createApi(fleet, { port: 0, auth, batchEnabled:true })
   await new Promise(resolve => api.listen(0, '127.0.0.1', resolve))
   t.after(() => new Promise(resolve => api.close(resolve)))
   const url = `http://127.0.0.1:${api.address().port}/demo-api/batch-deploy/preflight`

@@ -15,12 +15,12 @@ function parse(input) {
 
 // Mirrors Controller.state's inspect stage, including discovery-only machines.
 // In particular, a discovery-only refresh never restores an old deployment VIF.
-function inspectStage(controller, snapshot, enrolled, pending) {
+function inspectStage(controller, snapshot, enrolled) {
   const { store, profile } = controller
   let stage = stagesFor({
     enrolled, snapshot, jobs: store.jobs().filter(job => job.cycleNumber === store.cycleNumber()),
     hardwareEnabled: controller.hardwareEnabled, accepted: store.get('acceptance'),
-    inventory: store.get('inventory'), quarantine: pending?.status === 'unknown',
+    inventory: store.get('inventory'),
     removable: profile.registeredNode === true, inventoryOnly: profile.inventoryOnly === true,
   }).find(stage => stage.id === 'inspect')
   if (profile.inventoryOnly) {
@@ -63,7 +63,7 @@ export function batchInspectPreflight(input, fleet, { now = Date.now() } = {}) {
     if (store.get('burninOpen')) add('BURNIN_OPEN', CUSTOMER_HOLD_REASON)
     if (!fresh) add('SNAPSHOT_REFRESH_REQUIRED', '需更新狀態')
     else if (node.uuid !== nodeUuid || node.name !== controller.profile.nodeName) add('SNAPSHOT_IDENTITY_MISMATCH', '節點快照身分不符')
-    const stage = inspectStage(controller, fresh ? snapshot : null, enrolled, pending)
+    const stage = inspectStage(controller, fresh ? snapshot : null, enrolled)
     row.mode = stage.refreshInventory ? 'refresh' : 'first'
     row.restoreAvailable = node?.provision_state === 'available'
     if (!stage.enabled) add('INSPECT_STAGE_UNAVAILABLE', stage.reason)

@@ -86,14 +86,14 @@ function syntheticRig(t, { count = 3, concurrency = 2, enabled = true } = {}) {
     return controller
   })
   store.set('registeredNodes', rows)
-  fleet.batchDeployEnabled = enabled; fleet.batchDispatchEnabled = enabled
+  fleet.batchEnabled = true
   fleet.dispatcher = new BatchDispatcher(fleet, { pollMs: 5, now: () => clock.now })
   const input = { imageId: image.id, concurrency, template: defaultBatchTemplate(), namingRule: { prefix: 'node-', startIndex: 1 },
     members: nodes.map(controller => ({ nodeUuid: controller.profile.nodeUuid,
       storageTarget: { kind: 'disk', memberWwns: [controller.profile.disks[0].wwn] } })) }
   const plan = fleet.batchPlan(input, 'operator-A').plan
   const value = confirm(plan)
-  const start = () => fleet.batchConfirm(value, 'operator-A')
+  const start = () => fleet.batchConfirm(value, 'operator-A', { dispatch:enabled })
   const deployments = () => calls.filter(call => call.action === 'deploy')
   const finish = index => gates.get(nodes[index].profile.nodeUuid).resolve({ ok: true })
   const get = id => fleet.batchGet(id)
@@ -249,8 +249,8 @@ test('S5 all started jobs unknown preserve quarantine and never claim the remain
 test('dispatch flags and hardware off leave confirmation read-only with zero bridge calls', async t => {
   const r = syntheticRig(t, { enabled: false })
   const before = r.nodes.map(changes)
-  for (const features of [{ deploy: true, dispatch: false }, { deploy: false, dispatch: true }]) {
-    const result = r.fleet.batchConfirm(r.value, 'operator-A', features)
+  {
+    const result = r.fleet.batchConfirm(r.value, 'operator-A', { dispatch:false })
     assert.equal(r.get(result.batchId).status, 'confirmed')
   }
   r.fleet.hardwareEnabled = false
@@ -445,7 +445,7 @@ for (const phase of ['admitting','running']) test(`S6 actual Fleet and node Stor
   const oldFlag = process.env.AIDC_PILOT_NODE
   process.env.AIDC_PILOT_NODE = '0'
   let fleet
-  try { fleet = new Fleet({ legacy, folder: r.folder, hardwareEnabled: true, bridgeFactory: r.factory, batchDeploy: true, batchDispatch: true }) }
+  try { fleet = new Fleet({ legacy, folder: r.folder, hardwareEnabled: true, bridgeFactory: r.factory, batchEnabled: true }) }
   finally { if (oldFlag === undefined) delete process.env.AIDC_PILOT_NODE; else process.env.AIDC_PILOT_NODE = oldFlag }
   t.after(() => { fleet.shutdown(); fleet.closeChildren(); reopened.close() })
   const batch = fleet.batchGet(batchId)
@@ -511,13 +511,13 @@ test('separate Node processes share the atomic claim limit in the migrated Fleet
   assert.equal(r.calls.length, 0)
 })
 
-test('cancel API ignores selected node, enforces session/CSRF/Host-Origin and remains available with dispatch disabled', async t => {
+test('cancel API ignores selected node, enforces session/CSRF/Host-Origin while a dispatch is running', async t => {
   const r = syntheticRig(t, { concurrency: 1 }), { batchId } = r.start()
   await until(() => r.deployments().length === 1)
   r.fleet.forNode = () => assert.fail('batch cancel must not select a node')
   const csrf = 'synthetic-csrf'
   const auth = { getSessionFromRequest: req => req.headers.cookie ? { username: 'operator-A', csrf } : null }
-  const server = createApi(r.fleet, { port: 0, auth, batchDeploy: false, batchDispatch: false })
+  const server = createApi(r.fleet, { port: 0, auth, batchEnabled: true })
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
   t.after(() => new Promise(resolve => server.close(resolve)))
   function post(body = {}, headers = {}) {
@@ -543,36 +543,4 @@ test('cancel API ignores selected node, enforces session/CSRF/Host-Origin and re
   assert.equal((await post()).body.counts.cancelled, 2)
   r.finish(0)
   await until(() => r.get(batchId).status === 'partial')
-})
-
-test('HTTP execute honors the dispatch switch and enabling both switches admits the confirmed batch once', async t => {
-  const r = syntheticRig(t, { count: 1, concurrency: 1, enabled: false })
-  const csrf = 'synthetic-csrf', auth = { getSessionFromRequest: () => ({ username: 'operator-A', csrf }) }
-  r.fleet.batchRefresh = async () => {}; r.fleet.batchBeforeConfirm = async () => {}
-  const servers = [false, true].map(batchDispatch => createApi(r.fleet, { port: 0, auth, batchDeploy: true, batchDispatch }))
-  for (const server of servers) {
-    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
-    t.after(() => new Promise(resolve => server.close(resolve)))
-  }
-  function execute(server) {
-    return new Promise((resolve, reject) => {
-      const req = request({ host: '127.0.0.1', port: server.address().port, method: 'POST', path: '/demo-api/batch-deploy/execute',
-        headers: { 'Content-Type': 'application/json', 'X-Demo-CSRF': csrf } }, response => {
-        const chunks = []; response.on('data', chunk => chunks.push(chunk))
-        response.on('end', () => resolve({ status: response.statusCode, body: JSON.parse(Buffer.concat(chunks).toString()) }))
-      })
-      req.on('error', reject); req.end(JSON.stringify(r.value))
-    })
-  }
-  const preview = await execute(servers[0])
-  assert.equal(preview.status, 202)
-  assert.equal(r.get(preview.body.batchId).status, 'confirmed')
-  assert.equal(r.calls.length, 0)
-  const dispatched = await execute(servers[1])
-  assert.deepEqual(dispatched, preview)
-  await until(() => r.deployments().length === 1)
-  r.finish(0)
-  await until(() => r.get(dispatched.body.batchId).status === 'completed')
-  await execute(servers[1])
-  assert.equal(r.deployments().length, 1)
 })

@@ -45,6 +45,8 @@ function readyRig(t, count = 2) {
   const input = { imageId: image.id, members: nodes.map(node => ({ nodeUuid: node.profile.nodeUuid,
     storageTarget: { kind: 'disk', memberWwns: [node.profile.disks[0].wwn] } })), template: defaultBatchTemplate(),
     namingRule: { prefix: 'node-', startIndex: 1, padWidth: 2 } }
+  fleet.batchEnabled = true
+  fleet.batchDispatcher = () => ({ start() {} }) // Exercise confirmation synchronously in this fixture.
   return { ...setup, nodes, input, image, counts: () => [changes(fleet.store), ...nodes.map(node => changes(node.store))] }
 }
 
@@ -313,11 +315,11 @@ test('batchGet rejects malformed ids and unknown ids without touching rows', t =
 function httpRig(t, fleet, batchDeploy) {
   const csrf = 'synthetic-csrf'
   const auth = { getSessionFromRequest: req => req.headers.cookie ? { username: req.headers.cookie, csrf } : null }
-  const original = process.env.AIDC_BATCH_DEPLOY
-  delete process.env.AIDC_BATCH_DEPLOY
+  const original = process.env.AIDC_BATCH
+  delete process.env.AIDC_BATCH
   fleet.batchRefresh = async () => {}; fleet.batchBeforeConfirm = async () => {}
-  const api = createApi(fleet, { port: 0, auth, ...(batchDeploy ? { batchDeploy: true } : {}) })
-  if (original !== undefined) process.env.AIDC_BATCH_DEPLOY = original
+  const api = createApi(fleet, { port: 0, auth, batchEnabled: batchDeploy })
+  if (original !== undefined) process.env.AIDC_BATCH = original
   const ready = new Promise(resolve => api.listen(0, '127.0.0.1', resolve))
   t.after(() => new Promise(resolve => api.close(resolve)))
   const call = async (path, raw, headers = {}, method = 'POST') => {

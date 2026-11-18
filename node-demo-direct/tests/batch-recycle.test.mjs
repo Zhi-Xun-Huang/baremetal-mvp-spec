@@ -71,7 +71,7 @@ function fixture(t, { count = 2, concurrency = 1, accepted = true } = {}) {
     const previous = process.env.AIDC_PILOT_NODE
     process.env.AIDC_PILOT_NODE = '0'
     try { fleet = new Fleet({ legacy, folder, bridgeFactory: factory, hardwareEnabled: true,
-      batchDeploy: true, batchDispatch: true, batchRecycle: true }) }
+      batchEnabled: true }) }
     finally {
       if (previous === undefined) delete process.env.AIDC_PILOT_NODE
       else process.env.AIDC_PILOT_NODE = previous
@@ -418,7 +418,8 @@ test('restart reconciles bound completed and unknown jobs after cycle advance wi
 async function apiFixture(t, options = {}) {
   const r = fixture(t, { count: 1 })
   const csrf = 'synthetic-csrf', auth = { getSessionFromRequest: req => req.headers.cookie ? { username: operator, csrf } : null }
-  const server = createApi(r.fleet, { port: 0, auth, batchDeploy: true, batchRecycle: true, batchDispatch: false, ...options })
+  r.fleet.batchDispatcher().stop() // Keep the confirmed batch available for HTTP assertions.
+  const server = createApi(r.fleet, { port: 0, auth, batchEnabled: true, ...options })
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
   t.after(() => new Promise(resolve => server.close(resolve)))
   const call = (path, body, { headers = {}, method = 'POST', raw = false } = {}) => new Promise((resolve, reject) => {
@@ -434,15 +435,6 @@ async function apiFixture(t, options = {}) {
   return { ...r, call }
 }
 
-for (const [batchDeploy, batchRecycle] of [[false, false], [false, true], [true, false]]) test(`HTTP gates ${batchDeploy}/${batchRecycle}`, async t => {
-  const r = await apiFixture(t, { batchDeploy, batchRecycle })
-  for (const path of ['preflight', 'plans']) assert.equal((await r.call('batch/recycle/' + path, {})).status, 404)
-  if (batchDeploy) {
-    const p = r.make(), result = await r.call('batch-deploy/execute', confirm(p))
-    assert.equal(result.body.code, 'BATCH_ACTION_DISABLED')
-    assert.equal(r.fleet.batchDatabase().plan(p.id).consumed, false)
-  }
-})
 
 test('HTTP explicit routes, security, public errors and shared confirmation and query', async t => {
   const r = await apiFixture(t)
@@ -458,9 +450,9 @@ test('HTTP explicit routes, security, public errors and shared confirmation and 
   }
   for (const path of ['batch/recycle/unknown', 'batch/recycle/plans/', 'batch/RECYCLE/plans']) assert.equal((await r.call(path, {})).status, 404)
   assert.equal(r.fleet.state(r.ids[0]).capabilities.batchRecycle, true)
-  r.fleet.batchRecycleEnabled = false
+  r.fleet.batchEnabled = false
   assert.equal(r.fleet.state(r.ids[0]).capabilities.batchRecycle, false)
-  r.fleet.batchRecycleEnabled = true
+  r.fleet.batchEnabled = true
   const plan = (await r.call('batch/recycle/plans', r.input)).body.plan
   assert.equal(Object.hasOwn(plan, 'request'), false)
   assert.equal(JSON.stringify(plan).includes('bmc-0.invalid'), false)

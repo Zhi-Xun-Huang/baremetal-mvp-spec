@@ -14,7 +14,7 @@ function parse(input) {
 // Controller.state's ready projection, without calling state() (which reads
 // ConfigDrive for presentation). No inspect-specific refresh/retry overrides
 // apply to ready; inventoryOnly disables it with the same single-node reason.
-function readyStage(c, snapshot, enrolled, pending) {
+function readyStage(c, snapshot, enrolled) {
   const inventory = c.store.get('inventory')
   const cycleNumber = c.store.cycleNumber()
   const cycleJobs = c.store.jobs().filter(j => !['burnin','burnin_finish'].includes(j.action) && j.cycleNumber === cycleNumber)
@@ -22,7 +22,6 @@ function readyStage(c, snapshot, enrolled, pending) {
   const stage = stagesFor({ enrolled, snapshot,
     jobs: networkStageJobs(invalidation, cycleJobs),
     hardwareEnabled: c.hardwareEnabled, accepted: c.store.get('acceptance'), inventory,
-    quarantine: pending?.status === 'unknown' && !['burnin','burnin_finish'].includes(pending?.action),
     removable: c.profile.registeredNode === true, inventoryOnly: c.profile.inventoryOnly === true,
   }).find(s => s.id === 'ready')
   if (c.profile.inventoryOnly) return { ...stage, enabled:false, reason:inventory
@@ -59,7 +58,7 @@ export function batchReadyPreflight(input, fleet, { now = Date.now() } = {}) {
     if (!fresh) add('SNAPSHOT_REFRESH_REQUIRED','需更新狀態')
     else if (node.uuid !== nodeUuid || node.name !== c.profile.nodeName) add('SNAPSHOT_IDENTITY_MISMATCH','節點快照身分不符')
     const live = c.connected && c.checkedAt && controllerAge <= 60_000
-    const stage = readyStage(c, live ? snapshot : null, enrolled, pending)
+    const stage = readyStage(c, live ? snapshot : null, enrolled)
     if (!stage.enabled) add('READY_STAGE_UNAVAILABLE',stage.reason)
     if (stage.retryOf) add('READY_RETRY_SINGLE_NODE','上次網路準備未完成，請到單機頁重新嘗試')
     const remaining = Date.parse(store.get('inventory')?.report?.captured_at) + 30*60_000 - now

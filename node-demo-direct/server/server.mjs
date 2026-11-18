@@ -1,3 +1,4 @@
+import { batchEnabledFromEnv, warnObsoleteFlags } from './batch-settings.mjs'
 import http from 'node:http'
 import { randomBytes, timingSafeEqual, createHash } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
@@ -154,17 +155,7 @@ export function createApi(controller, {
   lanHosts = [],
   trustedProxies = [],
   auth = null,
-  batchDeploy = process.env.AIDC_BATCH_DEPLOY === '1',
-  batchDispatch = process.env.AIDC_BATCH_DISPATCH === '1',
-  batchInspect = process.env.AIDC_BATCH_INSPECT === '1',
-  batchReady = process.env.AIDC_BATCH_READY === '1',
-  batchPrepare = process.env.AIDC_BATCH_PREPARE === '1',
-  batchErase = process.env.AIDC_BATCH_ERASE === '1',
-  batchIp = process.env.AIDC_BATCH_IP === '1',
-  batchRecycle = process.env.AIDC_BATCH_RECYCLE === '1',
-  batchAccept = process.env.AIDC_BATCH_ACCEPT === '1',
-  batchCycle = process.env.AIDC_BATCH_CYCLE === '1',
-  batchReadyWithIp = process.env.AIDC_BATCH_READY_WITH_IP === '1',
+  batchEnabled,
   reportStore = null,
   burninImage = controller?.burninImage ?? controller?.legacy?.burninImage ?? null,
   kvm = createKvmRelay(),
@@ -288,12 +279,6 @@ export function createApi(controller, {
     const isBatchAccept = isAcceptCheck || path === '/demo-api/batch/accept'
     const isBatchCycle = isCycleCheck || path === '/demo-api/batch/cycle'
     const isBatchLocal = isBatchAccept || isBatchCycle
-    const isReadyIpCheck = path === '/demo-api/batch/ready-ip/preflight'
-    const isReadyIpPlan = path === '/demo-api/batch/ready-ip/plans'
-    const isReadyIpConfirm = path === '/demo-api/batch/ready-ip/execute'
-    const readyIpQuery = /^\/demo-api\/batch\/ready-ip\/([0-9a-fA-F-]{36})$/.exec(path ?? '')
-    const readyIpCancel = /^\/demo-api\/batch\/ready-ip\/([0-9a-fA-F-]{36})\/cancel$/.exec(path ?? '')
-    const isReadyIp = isReadyIpCheck || isReadyIpPlan || isReadyIpConfirm || Boolean(readyIpQuery || readyIpCancel)
     const autoRoute = /^\/demo-api\/batch\/auto-deploy\/(preflight|plans|execute|[0-9a-fA-F-]{36})(\/cancel)?$/.exec(path ?? '')
     const isPreflight = isBatchPreflight || isInspectPreflight || isReadyPreflight || isPreparePreflight || isErasePreflight || isIpPreflight || isRecyclePreflight
     const isPlan = isBatchPlan || isInspectPlan || isReadyPlan || isPreparePlan || isErasePlan || isIpPlan || isRecyclePlan
@@ -303,25 +288,13 @@ export function createApi(controller, {
     const batchRecovery = /^\/demo-api\/batch-deploy\/batches\/([0-9a-f-]{36})\/(reconcile|close)$/.exec(path ?? '')
     const isBatchList = path === '/demo-api/batch-deploy/batches'
     const templateRoute = /^\/demo-api\/batch-deploy\/templates(?:\/([0-9a-f-]{36})(?:\/(rename|update|delete))?)?$/.exec(path ?? '')
-    const isBatch = isPreflight || isPlan || isBatchConfirm || isBatchList || isBatchLocal || isReadyIp || Boolean(templateRoute || autoRoute || batchQuery || batchCancel || batchRecovery)
-    if (templateRoute && (!batchDeploy || typeof controller.batchConfigDriveTemplates !== 'function'))
+    const isBatch = isPreflight || isPlan || isBatchConfirm || isBatchList || isBatchLocal || Boolean(templateRoute || autoRoute || batchQuery || batchCancel || batchRecovery)
+    if (isBatch && !(batchEnabled ?? controller.batchEnabled ?? batchEnabledFromEnv())) return send(404, { error: '批次服務未啟用' })
+    if (templateRoute && typeof controller.batchConfigDriveTemplates !== 'function')
       return send(404, { error: '批次 ConfigDrive 範本服務未啟用。' })
-    if (isInspect && !(batchDeploy && batchInspect)) return send(404, { error: '批次盤點服務未啟用' })
-    if (isReady && !(batchDeploy && batchReady)) return send(404, { error: '批次網路準備服務未啟用' })
-    if (isPrepare && !(batchDeploy && batchPrepare)) return send(404, { error: '批次回收服務未啟用' })
-    if (isErase && !(batchDeploy && batchErase)) return send(404, { error: '批次擦除服務未啟用' })
-    if (isIp && !(batchDeploy && batchIp)) return send(404, { error: '批次設定部署 IP 尚未啟用' })
-    if (isRecycle && !(batchDeploy && batchRecycle)) return send(404, { error: '批次退役回收尚未啟用' })
-    if (isBatchAccept && !(batchDeploy && batchAccept)) return send(404, { error: '批次驗收尚未啟用' })
-    if (isBatchCycle && !(batchDeploy && batchCycle)) return send(404, { error: '批次開始新一輪尚未啟用' })
-    if (isReadyIp && (!(batchDeploy && batchIp && batchReady && batchReadyWithIp) || typeof controller.batchChain !== 'function')) {
-      return send(404, { error: '批次網路準備與部署 IP 整合尚未啟用' })
-    }
-    if (autoRoute && (!(batchDeploy && batchDispatch && batchInspect && batchErase && batchReady) ||
-        typeof controller.batchAutoDeploy !== 'function' || controller.batchAutoDeployEnabled !== true))
+    if (autoRoute && typeof controller.batchAutoDeploy !== 'function')
       return send(404, { error: '全自動批次部署尚未啟用' })
-    if (path?.startsWith('/demo-api/batch/') && !isInspect && !isReady && !isPrepare && !isErase && !isIp && !isRecycle && !isBatchLocal && !isReadyIp && !autoRoute) return send(404, { error: '不存在的批次動作' })
-    if ((isBatchPlan || isBatchConfirm || batchRecovery) && !batchDeploy) return send(404, { error: '批次計畫服務未啟用' })
+    if (path?.startsWith('/demo-api/batch/') && !isInspect && !isReady && !isPrepare && !isErase && !isIp && !isRecycle && !isBatchLocal && !autoRoute) return send(404, { error: '不存在的批次動作' })
     let target
     if (!isBatch) {
       try { target = controller.forNode ? controller.forNode(req.headers['x-demo-node']) : controller }
@@ -346,10 +319,6 @@ export function createApi(controller, {
         return batch ? send(200, batch) : send(404, { error: '找不到指定批次' })
       } catch { return send(404, { error: '找不到指定批次' }) }
     }
-    if (req.method === 'GET' && readyIpQuery) {
-      try { return send(200, controller.batchChain().get(readyIpQuery[1])) }
-      catch { return send(404, { error: '找不到指定組合批次' }) }
-    }
     if (req.method === 'GET' && autoRoute && !autoRoute[2] && autoRoute[1].length === 36) {
       try { return send(200, controller.batchAutoDeploy().get(autoRoute[1])) }
       catch { return send(404, { error: '找不到指定全自動批次' }) }
@@ -369,12 +338,12 @@ export function createApi(controller, {
     const chunks = []; let size = 0, tooLarge = false
     try {
       const limit = templateRoute ? 2 * 1024 * 1024 :
-        path === '/demo-api/configdrive/save' || isPlan || isReadyIpPlan || autoRoute ? 1024 * 1024 : 12_000
+        path === '/demo-api/configdrive/save' || isPlan || autoRoute ? 1024 * 1024 : 12_000
       for await (const chunk of req) { size += chunk.length; if (size > limit) { tooLarge = true; break } chunks.push(chunk) }
       if (tooLarge) return send(413, { error: '輸入超出界限' })
       let value
       try { value = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}') }
-      catch { if (isPlan || isInspect || isReady || isPrepare || isErase || isIp || isRecycle || isBatchLocal || isReadyIp || autoRoute || isBatchConfirm || batchCancel || batchRecovery || templateRoute) return send(400, { error: '輸入必須是有效 JSON' }); throw new Error('輸入必須是有效 JSON') }
+      catch { if (isPlan || isInspect || isReady || isPrepare || isErase || isIp || isRecycle || isBatchLocal || autoRoute || isBatchConfirm || batchCancel || batchRecovery || templateRoute) return send(400, { error: '輸入必須是有效 JSON' }); throw new Error('輸入必須是有效 JSON') }
       if (!value || Array.isArray(value) || typeof value !== 'object') return send(400, { error: '輸入必須是物件' })
       if (templateRoute) {
         const [, id, operation] = templateRoute
@@ -385,14 +354,6 @@ export function createApi(controller, {
         const method = isAcceptCheck || isCycleCheck ? 'batchLocalPreflight' : 'batchLocalExecute'
         if (typeof controller[method] !== 'function') return send(404, { error: '本機批次服務未啟用' })
         return send(200, await controller[method](value, isBatchAccept ? 'accept' : 'cycle'))
-      }
-      if (isReadyIp) {
-        if (readyIpQuery) return send(404, { error: '不存在的操作' })
-        const chain = controller.batchChain(), operator = sessionUser ?? 'local'
-        if (isReadyIpCheck) return send(200, await chain.preflight(value))
-        if (isReadyIpPlan) return send(200, await chain.plan(value, operator))
-        if (isReadyIpConfirm) return send(202, await chain.confirm(value, operator, { dispatch: batchDispatch }))
-        return send(200, chain.cancel(readyIpCancel[1], value))
       }
       if (autoRoute) {
         const [, operation, cancel] = autoRoute
@@ -428,10 +389,9 @@ export function createApi(controller, {
         if (typeof controller[method] !== 'function') return send(404, { error: '批次計畫服務未啟用' })
         if (isPlan) await controller.batchRefresh?.(Array.isArray(value.members) ? value.members.map(member => member?.nodeUuid) : [])
         else await controller.batchBeforeConfirm?.(value)
-        return send(isPlan ? 200 : 202, await controller[method](value, sessionUser ?? 'local', {
-          deploy: batchDeploy, dispatch: batchDispatch, inspect: batchInspect, ready: batchReady, prepare: batchPrepare, erase: batchErase, ip: batchIp, recycle: batchRecycle,
+        return send(isPlan ? 200 : 202, await controller[method](value, sessionUser ?? 'local', isPlan ? {
           ...(isRecyclePlan ? { action: 'recycle' } : isInspectPlan ? { action: 'inspect' } : isReadyPlan ? { action: 'ready' } : isPreparePlan ? { action: 'prepare' } : isErasePlan ? { action: 'erase' } : isIpPlan ? { action: 'ip' } : {}),
-        }))
+        } : undefined))
       }
       if (['/demo-api/kvm/session','/demo-api/kvm/resume','/demo-api/kvm/status','/demo-api/kvm/logout'].includes(path)) {
         // A resume ticket grants the same access as entering credentials.
@@ -535,7 +495,7 @@ export function createApi(controller, {
     } catch (error) {
       if (templateRoute) return sendBatchTemplateError(send, error)
       const publicBatchError = error.status >= 400 && error.status < 500
-      if (isReadyIp || autoRoute) return send(publicBatchError ? error.status : 500, {
+      if (autoRoute) return send(publicBatchError ? error.status : 500, {
         code: publicBatchError ? error.code : 'BATCH_PLAN_STOPPED',
         error: publicBatchError ? error.message : '組合批次未完成，請核對後重新準備',
       })
@@ -670,6 +630,7 @@ export async function startServer({
   burninImage = loadBurninImage(),
   batchBurninPolicy = {},
 } = {}) {
+  warnObsoleteFlags()
   const isLanMode = lanHosts.length > 0 || process.argv.includes('--lan') || listenHost === '0.0.0.0'
   if (auth === undefined && process.env.AIDC_DISABLE_AUTH === '1') {
     if (isLanMode) {

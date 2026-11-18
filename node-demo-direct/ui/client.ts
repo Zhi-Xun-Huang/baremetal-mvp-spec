@@ -88,7 +88,6 @@ export const demoApi = {
   // One confirmed power job; a lost reply is never resent (state polling shows the outcome).
   power:(target:PowerTarget,expectedPowerState:string|null)=>request<{jobId:string}>('/power','POST',{target,expectedPowerState,confirmed:true,idempotencyKey:operationId()}),
   batchList:()=>request<BatchListResponse>('/batch-deploy/batches','GET',undefined,true),
-  batchGet:(id:string)=>request<BatchDeployBatch>('/batch-deploy/batches/'+encodeURIComponent(id),'GET',undefined,true),
   batchPreflight:(input:BatchPreflightRequest)=>request<BatchPreflightResponse>('/batch-deploy/preflight','POST',input,true),
   batchPlan:(input:BatchPlanRequest)=>request<BatchPlanResponse>('/batch-deploy/plans','POST',input,true),
   batchInspectPreflight:(input:BatchInspectPreflightRequest)=>request<BatchInspectPreflightResponse>('/batch/inspect/preflight','POST',input,true),

@@ -88,7 +88,7 @@ function fixture(t) {
     process.env.AIDC_PILOT_NODE = '0'
     try {
       fleet = new Fleet({ legacy, folder, bridgeFactory: bridge, hardwareEnabled: true,
-        batchDeploy: true, batchIp: true, batchDispatch: true, batchReady: true })
+        batchEnabled: true })
     } finally {
       if (prior === undefined) delete process.env.AIDC_PILOT_NODE
       else process.env.AIDC_PILOT_NODE = prior
@@ -353,7 +353,8 @@ for (const failure of ['failed', 'lost response']) test(`IP batch handles ${fail
 
 test('HTTP exposes only enabled IP routes and returns a serialized synthetic preflight', async t => {
   const r = fixture(t)
-  const server = createApi(r.fleet, { port: 0, batchDeploy: true, batchIp: true, batchDispatch: false })
+  r.fleet.batchDispatcher().stop() // Keep the confirmed batch available for HTTP assertions.
+  const server = createApi(r.fleet, { port: 0, batchEnabled: true })
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
   t.after(() => new Promise(resolve => server.close(resolve)))
   const base = 'http://127.0.0.1:' + server.address().port + '/demo-api/'
@@ -374,4 +375,19 @@ test('HTTP exposes only enabled IP routes and returns a serialized synthetic pre
   assert.equal(batch.action, 'batch_ip')
   assert.equal(batch.members[0].newIp, input.members[0].ip)
   assert.equal(r.writes().length, 0)
+})
+
+test('retiring an unfinished ready-ip chain releases a confirmed IP child without submitting work',async t=>{
+  const r=fixture(t)
+  await r.refresh()
+  const {plan}=await r.fleet.batchPlan(r.input,operator,'ip')
+  const {batchId}=await r.fleet.batchConfirm(confirm(plan,{releaseNetwork:true}),operator,manual)
+  const db=r.fleet.batchDatabase()
+  assert.equal(db.get(batchId).status,'confirmed')
+  assert.equal(db.reserved(r.ids[0]),true)
+  db.db.prepare("INSERT INTO batch_chains(id,plan,phase,ip_batch_id) VALUES(?,?,'ip_running',?)").run(randomUUID(),'{}',batchId)
+  r.restart()
+  assert.equal(r.fleet.batchGet(batchId).status,'cancelled')
+  assert.ok(r.ids.every(id=>!r.fleet.batchDatabase().reserved(id)))
+  assert.deepEqual(r.writes(),[])
 })

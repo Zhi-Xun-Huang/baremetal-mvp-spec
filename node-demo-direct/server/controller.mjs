@@ -1,7 +1,7 @@
 import { randomUUID, createHash } from 'node:crypto'
 import { actions, stagesFor, preparePlan, verifyConfirmation, snapshotHash, storageTarget, inventoryFresh, burninEligibility, BURNIN_DEADLINES, retryIdle, registrationRetryIdle, approvalDisks } from './domain.mjs'
 import { batchDigest } from './batch-core.mjs'
-import { CUSTOMER_HOLD_REASON, CUSTOMER_HOLD_INCONSISTENT, customerHoldActions, customerHoldFenced, isCustomerHoldAction } from './domain.mjs'
+import { CUSTOMER_HOLD_REASON, CUSTOMER_HOLD_INCONSISTENT, customerHoldFenced, isCustomerHoldAction } from './domain.mjs'
 import { historicalMachine, historicalAssets, pilot } from './pilot-config.mjs'
 import {validateConfigDrive,saveConfigDriveVersion,readConfigDriveVersion,defaultConfigDrive,deleteConfigDriveVersion} from './configdrive.mjs'
 import {checkRaidDeploymentTopology} from './storage-deployment-gate.mjs'
@@ -41,8 +41,6 @@ export class Controller {
     this.connected = false; this.error = null; this.refreshPromise = null; this.checkedAt = null
     this.stopping = false; this.timers = new Set(); this.activeRuns = new Map()
     this.catalogPromise = null
-    this.customerHoldEnabled = process.env.AIDC_CUSTOMER_HOLD === '1'
-    this.burninFromManageable = process.env.AIDC_BURNIN_FROM_MANAGEABLE === '1'
     this.requireBurninInventory = requireBurninInventory
     const interrupted=this.store.get('burninOpen')
     if(interrupted&&(!interrupted.origin || interrupted.origin==='available')&&this.store.getJob(interrupted.jobId)?.status==='unknown')
@@ -229,7 +227,7 @@ export class Controller {
     const hold = this.store.customerHoldState()
     const networkInvalidation = networkPreparationInvalidation(this.store, cycleNumber)
     state.stages = stagesFor({ enrolled: machine.enrolled, snapshot: live ? snapshot : null, jobs:networkStageJobs(networkInvalidation, cycleJobs), customerHold: hold.blocked,
-      hardwareEnabled: this.hardwareEnabled, accepted, inventory, quarantine, removable: this.profile.registeredNode === true, inventoryOnly: this.profile.inventoryOnly === true })
+      hardwareEnabled: this.hardwareEnabled, accepted, inventory, removable: this.profile.registeredNode === true, inventoryOnly: this.profile.inventoryOnly === true })
     if (networkInvalidation?.partial) state.stages = state.stages.map(stage => {
       if (stage.id === 'deploy') return { ...stage, enabled: false, reason: stage.status === 'completed' ? stage.reason : PARTIAL_IP_RELEASE_MESSAGE }
       if (stage.id !== 'ready') return stage
@@ -268,8 +266,8 @@ export class Controller {
         state.power = { ...state.power, enabled:false, targets:[], reason }
       }
     }
-    state.capabilities.burninFromActive = this.customerHoldEnabled
-    state.capabilities.burninFromManageable = this.burninFromManageable
+    state.capabilities.burninFromActive = true
+    state.capabilities.burninFromManageable = true
     state.evidence = this.evidenceLog(inventory, accepted, cycleNumber)
     return state
   }
@@ -558,14 +556,14 @@ export class Controller {
     if (hold.inconsistent || (hold.blocked && customerHoldFenced.has(jobRow?.action))) return null
     if (jobRow?.status === 'unknown' && jobRow.action === 'hold_release') {
       const plan = this.store.getPlan(jobRow.plan_id)
-      if ((this.customerHoldEnabled || plan?.origin==='active') && plan?.consumed && hold.jobId === plan.holdId) {
+      if (plan?.consumed && hold.jobId === plan.holdId) {
         this.store.finishCustomerHold(id,plan.holdId,'已放棄保留')
       }
       return this.state()
     }
     if (jobRow?.status === 'unknown' && ['hold_start','hold_restore'].includes(jobRow.action)) {
       const plan = this.store.getPlan(jobRow.plan_id)
-      if (this.customerHoldEnabled && plan && typeof this.bridge.resume === 'function') await this.runCustomerHold(id,plan,{resume:true})
+      if (plan && typeof this.bridge.resume === 'function') await this.runCustomerHold(id,plan,{resume:true})
       return this.state()
     }
     if(jobRow?.status==='unknown'&&['burnin','burnin_finish'].includes(jobRow.action)) {
@@ -737,34 +735,9 @@ export class Controller {
       releaseEnabled:!releaseReason,releaseReason}
   }
 
-  async prepareCustomerHold(action) {
-    if (!this.customerHoldEnabled) throw new Error('客戶機檢測尚未啟用')
-    if (action !== 'hold_release') await this.refresh()
-    const hold = this.store.customerHoldState()
-    const view = this.customerHoldView(hold)
-    const kind = action.slice('hold_'.length)
-    if (!view[kind+'Enabled']) throw new Error(hold.backupIssue && action === 'hold_restore'
-      ? CUSTOMER_HOLD_INCONSISTENT + '（無法核對保存的部署資料）' : view[kind+'Reason'])
-    const backup = this.customerHoldBackup(hold)
-    const snapshot = this.store.get('snapshot'), spec = customerHoldActions[action]
-    const latest = view.latestJob
-    const retryOf = action === 'hold_restore' && latest?.action === action && latest.status === 'failed' && !latest.retriedBy
-      && this.store.getPlan(this.store.getJob(latest.id).plan_id)?.holdId === hold.jobId ? latest.id : undefined
-    const plan = {id:randomUUID(),action,title:spec.title,nodeName:this.profile.nodeName,nodeUuid:this.profile.nodeUuid,
-      profileHash:this.profileHash,cycleNumber:this.store.cycleNumber(), expiresAt:new Date(Date.now()+120_000).toISOString(),
-      confirmation:action === 'hold_release' ? '' : spec.title+' '+this.profile.nodeName,
-      destructive:false,disks:[],effects:spec.effects,shutdownMayBeNeeded:action === 'hold_start',
-      savedSummary:action === 'hold_start' ? this.customerHoldSummary(snapshot?.node,vifIds(snapshot)) : view.savedSummary,
-      snapshotHash:snapshotHash(snapshot),holdId:hold?.jobId ?? null,holdDigest:backup?.sha256 ?? null,...(retryOf ? {retryOf} : {})}
-    this.store.plan(plan)
-    const {snapshotHash:_,holdId:__,holdDigest:___,...publicPlan} = plan
-    return publicPlan
-  }
-
   async executeCustomerHold(value) {
     if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(value.idempotencyKey ?? '')) throw new Error('缺少操作去重識別碼')
     const plan = this.store.getPlan(value.planId)
-    if (plan?.origin !== 'active' && !this.customerHoldEnabled) throw new Error('客戶機檢測尚未啟用')
     // Validate even replays, while allowing the original consumed plan to be queried.
     const prior = this.store.byIdempotency(value.idempotencyKey)
     if (prior && prior.plan_id !== value.planId) throw new Error('重複識別碼不可換計畫')
@@ -878,15 +851,13 @@ export class Controller {
       :pending?'請先完成執行中或結果未知的工作':this.customerHoldBatchReserved?.()?'批次仍保留這台機器':''
     let reason=common
     if (!reason && origin==='active') {
-      reason=!this.customerHoldEnabled?'已部署的機器暫不開放跑測':!inventory?.report?'請先完成硬體盤點':this.customerHoldView(hold,true).startReason
-    } else if (!reason && origin==='manageable' && this.burninFromManageable) {
+      reason=!inventory?.report?'請先完成硬體盤點':this.customerHoldView(hold,true).startReason
+    } else if (!reason && origin==='manageable') {
       reason=!inventory?.report?'請先完成硬體盤點':this.bridge?.customerHoldResumable===false?'跑測需要可續作的本機 worker'
         :node.maintenance||node.reservation||node.target_provision_state||node.target_power_state||node.last_error
           ||node.instance_uuid||node.allocation_uuid||node.power_state!=='power off'||node.deploy_interface!=='direct'
           ||![sha256('{}'),sha256('null')].includes(node.instanceInfoHash)||vifIds(snapshot).length>1
           ?'需要閒置、非維護、關機且無部署資訊的 manageable 節點':''
-    } else if (!reason && origin==='manageable') {
-      reason='manageable 狀態的機器暫不開放跑測；請先完成第 5 步網路準備'
     } else if (!reason) {
       reason=!['available','manageable'].includes(origin)?'目前的佈建狀態無法開始跑測：'+(origin??'未知')
         :origin==='available'&&(this.requireBurninInventory||this.profile.inventoryOnly)&&!inventory?.report?'請先完成硬體盤點'

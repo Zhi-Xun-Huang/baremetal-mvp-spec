@@ -44,7 +44,6 @@ function prepareRig(t, { count = 2, refresh = true, concurrency = 1 } = {}) {
   let cleanup
   t.after(async () => { await cleanup?.() })
   const base = noPilot(() => rig(t, { nodes: 1 })), { fleet, store, calls, gates, snapshotGates } = base
-  const initialPrepare = fleet.batchPrepareEnabled
   const folder = fleet.folder, Bridge = fleet.legacy.bridge.constructor
   const rows = [], snapshots = new Map(), physical = new Map(), resumes = new Map()
   const image = { id: randomUUID(), name: 'synthetic-os', sha512: 'a'.repeat(128), raidImageReady: true }
@@ -76,7 +75,7 @@ function prepareRig(t, { count = 2, refresh = true, concurrency = 1 } = {}) {
     return bridge
   }
   fleet.bridgeFactory = factory
-  fleet.batchDeployEnabled = true; fleet.batchInspectEnabled = true; fleet.batchReadyEnabled = true; fleet.batchPrepareEnabled = true; fleet.batchDispatchEnabled = true
+  fleet.batchEnabled = true
   const nodes = Array.from({ length: count }, (_, index) => {
     const nodeUuid = randomUUID(), name = 'node-' + String.fromCharCode(97 + index)
     const disks = [{ wwn: 'eui.synthetic-' + index, serial: 'SYN-' + index, model: 'Synthetic SSD', transport: 'nvme',
@@ -114,7 +113,7 @@ function prepareRig(t, { count = 2, refresh = true, concurrency = 1 } = {}) {
     await Promise.allSettled(fleet.dispatcher.tasks.values())
     await until(() => nodes.filter(c => fleet.controllers.get(c.profile.nodeUuid) === c).every(c => !['running','queued'].includes(c.store.unresolved()?.status) && !c.refreshPromise))
   }
-  return { ...base, nodes, rows, folder, factory, snapshots, physical, resumes, inventory, input, image, make, executions, finish, initialPrepare }
+  return { ...base, nodes, rows, folder, factory, snapshots, physical, resumes, inventory, input, image, make, executions, finish }
 }
 
 const idOf = r => r.nodes[0].profile.nodeUuid
@@ -242,7 +241,7 @@ for(const phase of ['completed','failed','not-started'])test('real DB restart re
   r.fleet.shutdown();r.fleet.closeChildren();r.fleet.controllers.clear()
   const root=new Store(join(r.folder,'demo.sqlite')),profile={nodeUuid:randomUUID(),nodeName:'service-template',disks:[]}
   const legacy=new Controller({store:root,profile,bridge:r.factory(profile),machine:{disks:[],gpus:[]},assets:[]})
-  const fleet=noPilot(()=>new Fleet({legacy,folder:r.folder,bridgeFactory:r.factory,hardwareEnabled:true,batchDeploy:true,batchPrepare:true}))
+  const fleet=noPilot(()=>new Fleet({legacy,folder:r.folder,bridgeFactory:r.factory,hardwareEnabled:true,batchEnabled:true}))
   t.after(()=>{fleet.shutdown();fleet.closeChildren();root.close()})
   r.resumes.set(idOf(r),phase==='completed'?{ok:true,result:{}}:{ok:false,jobStatus:'failed',reason:'SYN_FAIL'})
   assert.equal(fleet.batchGet(batchId).status,'paused_restart')
@@ -251,19 +250,6 @@ for(const phase of ['completed','failed','not-started'])test('real DB restart re
   if(phase==='failed')assert.equal(result.members[0].resultCode,'BATCH_PREPARE_FAILED')
 })
 
-test('prepare action disabled before consumption; combined capability',t=>{
-  const r=prepareRig(t,{count:1}),p=r.make()
-  for(const [deploy,ready]of [[true,false],[false,true],[false,false]]){
-    r.fleet.batchDeployEnabled=deploy;r.fleet.batchPrepareEnabled=ready
-    errorCode(()=>r.fleet.batchConfirm(consent(p),'operator-A'),'BATCH_ACTION_DISABLED')
-    assert.equal(r.fleet.state(idOf(r)).capabilities.batchPrepare,false);assert.equal(r.fleet.batchDatabase().plan(p.id).consumed,false)
-  }
-  r.fleet.batchDeployEnabled=true;r.fleet.batchPrepareEnabled=true;assert.equal(r.fleet.state(idOf(r)).capabilities.batchPrepare,true)
-})
-for(const enabled of [false,true])test('prepare environment default '+enabled,t=>{
-  const prior=process.env.AIDC_BATCH_PREPARE
-  try{if(enabled)process.env.AIDC_BATCH_PREPARE='1';else delete process.env.AIDC_BATCH_PREPARE;assert.equal(prepareRig(t,{count:1}).initialPrepare,enabled)}finally{if(prior===undefined)delete process.env.AIDC_BATCH_PREPARE;else process.env.AIDC_BATCH_PREPARE=prior}
-})
 test('prepare digest cannot be interchanged with deploy, inspect or ready',t=>{
   const r=prepareRig(t),prepare=r.make(false,[r.input.members[0]])
   record(r.nodes[1],'prepare');const snap=r.snapshots.get(r.nodes[1].profile.nodeUuid);snap.node.provision_state='manageable';snap.node.power_state='power off';r.nodes[1].store.set('snapshot',snap)
@@ -283,16 +269,14 @@ test('prepare digest cannot be interchanged with deploy, inspect or ready',t=>{
 
 async function httpRig(t,flags={}){
   const r=prepareRig(t,{count:1}),csrf='SYN-CSRF',auth={getSessionFromRequest:req=>req.headers.cookie?{username:'operator-A',csrf}:null}
-  const server=createApi(r.fleet,{port:0,auth,batchDeploy:true,batchPrepare:true,batchDispatch:false,...flags})
+  r.fleet.batchDispatcher().stop() // Keep the confirmed batch available for HTTP assertions.
+  const server=createApi(r.fleet,{port:0,auth,batchEnabled:true,...flags})
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));t.after(()=>new Promise(resolve=>server.close(resolve)))
   const call=(path,body,headers={},raw=false,method='POST')=>new Promise((resolve,reject)=>{
     const req=request({host:'127.0.0.1',port:server.address().port,path:'/demo-api/'+path,method,headers:{Cookie:'SYN','Content-Type':'application/json','X-Demo-CSRF':csrf,'X-Demo-Node':randomUUID(),...headers}},res=>{const chunks=[];res.on('data',x=>chunks.push(x));res.on('end',()=>resolve({status:res.statusCode,body:JSON.parse(Buffer.concat(chunks).toString())}))})
     req.on('error',reject);req.end(body===undefined?undefined:raw?body:JSON.stringify(body))
   });return {...r,call}
 }
-for(const flags of [{batchDeploy:false,batchPrepare:false},{batchDeploy:false,batchPrepare:true},{batchDeploy:true,batchPrepare:false}])test('HTTP prepare flags '+JSON.stringify(flags),async t=>{
-  const r=await httpRig(t,flags);for(const p of ['preflight','plans'])assert.equal((await r.call('batch/prepare/'+p,{})).status,404);assert.equal(r.calls.length,0)
-})
 test('HTTP prepare successful routes, security parity, masking, size, unknown actions and query action',async t=>{
   const r=await httpRig(t),ids=[idOf(r)]
   for(const p of ['preflight','plans']){
@@ -303,7 +287,7 @@ test('HTTP prepare successful routes, security parity, masking, size, unknown ac
   const p=(await r.call('batch/prepare/plans',r.input)).body.plan
   const b=await r.call('batch-deploy/execute',consent(p));assert.equal(b.status,202)
   const read=await r.call('batch-deploy/batches/'+b.body.batchId,undefined,{},false,'GET');assert.equal(read.body.action,'batch_prepare')
-  for(const path of ['batch/prepare/unknown','batch/PREPARE/plans','batch/erase/plans'])assert.equal((await r.call(path,{})).status,404)
+  for(const path of ['batch/prepare/unknown','batch/PREPARE/plans','batch/retired/plans'])assert.equal((await r.call(path,{})).status,404)
   assert.equal((await r.call('batch/prepare/preflight',' '.repeat(12001),{},true)).status,413)
   assert.equal((await r.call('batch/prepare/plans',' '.repeat(1024*1024+1),{},true)).status,413)
   for(const method of ['batchPlan','batchPreflight']){
@@ -312,10 +296,6 @@ test('HTTP prepare successful routes, security parity, masking, size, unknown ac
     assert.equal(e.status,500);assert.doesNotMatch(JSON.stringify(e.body),/SYN_PRIVATE|\/srv\/synthetic/)
   }
   assert.ok(r.calls.some(c=>c.action==='snapshot'))
-})
-test('HTTP prepare flag disabled refuses old plan without consumption',async t=>{
-  const r=await httpRig(t,{batchPrepare:false}),p=r.make(),res=await r.call('batch-deploy/execute',consent(p))
-  assert.equal(res.status,409);assert.equal(res.body.code,'BATCH_ACTION_DISABLED');assert.equal(r.fleet.batchDatabase().plan(p.id).consumed,false)
 })
 
 test('ready golden is identical with the pre-prepare registry',t=>{
@@ -332,4 +312,3 @@ test('ready golden is identical with the pre-prepare registry',t=>{
   assert.deepEqual(actual,createBatchPlan(input,'operator-A',fleet,options))
   assert.equal(actual.plan.digest,'6e4c519ea118785940ef79bd2af699661b88471be56d60bd2ac3a430c0f05508')
 })
-

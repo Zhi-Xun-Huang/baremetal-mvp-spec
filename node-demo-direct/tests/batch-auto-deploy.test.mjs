@@ -15,8 +15,7 @@ import { createApi } from '../server/server.mjs'
 import { batchDigest } from '../server/batch-core.mjs'
 import { renderBatchConfigDrives } from '../server/batch-configdrive.mjs'
 
-const flags = { batchAutoDeploy:true, batchDeploy:true, batchDispatch:true, batchInspect:true,
-  batchErase:true, batchReady:true, batchIp:true, batchReadyWithIp:true, batchPrepare:true }
+const flags = { batchEnabled:true }
 const operator = 'synthetic-operator'
 const consent = plan => ({ planId:plan.id, digest:plan.digest, confirmation:plan.confirmation, idempotencyKey:randomUUID(),
   exclusiveWindow:true, overwriteDisks:true, ...(plan.releaseNetworkRequired ? { releaseNetwork:true } : {}) })
@@ -410,11 +409,21 @@ test('mismatched second inspection excludes the member from ready and deploy',as
   assert.equal(f.calls.some(c=>c.id===nodeUuid && ['ready','deploy'].includes(c.action)),false)
 })
 
-test('a ready-ip chain between native batches excludes an overlapping auto chain',async t=>{
-  const f=fixture(t), plan=await f.make(), db=f.fleet.batchDatabase().db
-  db.prepare("INSERT INTO batch_chains(id,plan,phase) VALUES(?,?,'ip_done')").run(randomUUID(),'{}')
-  await assert.rejects(f.chain().confirm(consent(plan),operator),{code:'BATCH_IN_PROGRESS'})
-  assert.equal(f.fleet.batchDatabase().list(20).length,0)
+test('restart retires all unfinished W-20 phases once and admits the next auto deployment',async t=>{
+  const f=fixture(t)
+  const phases=['ip_running','ip_done','ready_running','completed']
+  const insert=f.fleet.batchDatabase().db.prepare('INSERT INTO batch_chains(id,plan,phase) VALUES(?,?,?)')
+  for (const phase of phases) insert.run(phase,'{}',phase)
+  const warning=t.mock.method(console,'warn',()=>{})
+  f.restart()
+  const rows=f.fleet.batchDatabase().db.prepare('SELECT id,phase,reason FROM batch_chains ORDER BY rowid').all()
+  assert.deepEqual(rows.map(row=>[row.id,row.phase,row.reason]),phases.map(phase=>phase==='completed'
+    ? [phase,phase,null] : [phase,'stopped','W20_RETIRED']))
+  f.restart()
+  assert.equal(warning.mock.calls.filter(call=>String(call.arguments[0]).includes('W-20')).length,1)
+  assert.equal(f.calls.length,0)
+  const plan=await f.make()
+  assert.ok((await f.chain().confirm(consent(plan),operator)).chainId)
 })
 
 test('report replacement after erase confirmation is caught at native admission',async t=>{
@@ -429,10 +438,10 @@ test('report replacement after erase confirmation is caught at native admission'
   assert.deepEqual(f.calls.filter(c=>c.action==='erase').map(c=>c.id),[f.rows[1].profile.nodeUuid])
 })
 
-test('disabled chain and optional IP feature fail closed',async t=>{
-  const f=fixture(t,{withIp:true,options:{batchIp:false}})
+test('master batch switch disables auto deployment with IP',async t=>{
+  const f=fixture(t,{withIp:true,options:{batchEnabled:false}})
   await assert.rejects(f.chain().preflight(f.input),{status:404,code:'BATCH_ACTION_DISABLED'})
-  f.fleet.batchAutoDeployEnabled=false
+  f.fleet.batchEnabled=false
   await assert.rejects(f.chain().plan(f.input,operator),{status:404,code:'BATCH_ACTION_DISABLED'})
 })
 
@@ -440,7 +449,7 @@ test('HTTP contracts, private plan input, feature gating and exception masking',
   const f=fixture(t)
   const csrf='synthetic-csrf'
   const auth={getSessionFromRequest:req=>req.headers.cookie?{username:operator,csrf}:null}
-  const server=createApi(f.fleet,{port:0,auth,...flags})
+  const server=createApi(f.fleet,{port:0,auth})
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve))
   t.after(()=>new Promise(resolve=>server.close(resolve)))
   const call=(route,value,method='POST',token=csrf)=>new Promise((resolve,reject)=>{
@@ -470,7 +479,7 @@ test('HTTP contracts, private plan input, feature gating and exception masking',
   const fault=await call('plans',f.input)
   assert.equal(fault.status,500)
   assert.doesNotMatch(JSON.stringify(fault.body),/SYN_INTERNAL/)
-  f.fleet.batchAutoDeployEnabled=false
+  f.fleet.batchEnabled=false
   assert.equal((await call('preflight',f.input)).status,404)
   assert.equal((await call(chainId,undefined,'GET')).status,404)
 })
@@ -615,14 +624,10 @@ test('preflight excludes unsafe starting states and residual deployment metadata
   assert.equal(f.calls.length,0)
 })
 
-test('available member requires the native prepare enable flag and stage eligibility',async t=>{
-  const f=fixture(t,{available:[0],options:{batchPrepare:false}})
-  let result=await f.chain().preflight(f.input)
-  assert.ok(result.nodes[0].reasons.some(r=>r.code==='BATCH_ACTION_DISABLED'))
-  assert.equal(result.nodes[1].eligible,true)
-  f.fleet.batchPrepareEnabled=true
+test('available member requires native prepare stage eligibility',async t=>{
+  const f=fixture(t,{available:[0]})
   record(f.node(0),'prepare')
-  result=await f.chain().preflight(f.input)
+  const result=await f.chain().preflight(f.input)
   assert.ok(result.nodes[0].reasons.some(r=>r.code==='PREPARE_STAGE_UNAVAILABLE'))
   assert.equal(result.nodes[0].eligible,false)
 })
@@ -796,4 +801,3 @@ for (const status of ['running','completed','failed']) test('decommission '+stat
   assert.equal(result.nodes[0].startCycleRequired,false)
   assert.equal(f.node(0).store.cycleNumber(),1)
 })
-

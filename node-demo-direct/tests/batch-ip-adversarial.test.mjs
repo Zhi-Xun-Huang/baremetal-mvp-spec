@@ -102,8 +102,7 @@ function fixture(t) {
     const pilot = process.env.AIDC_PILOT_NODE
     process.env.AIDC_PILOT_NODE = '0'
     try {
-      fleet = new Fleet({ legacy, folder: dir, bridgeFactory: bridge, hardwareEnabled: true,
-        batchIp: true, batchDeploy: true, batchDispatch: true, batchReady: true })
+      fleet = new Fleet({ legacy, folder: dir, bridgeFactory: bridge, hardwareEnabled: true, batchEnabled: true })
     } finally {
       if (pilot === undefined) delete process.env.AIDC_PILOT_NODE
       else process.env.AIDC_PILOT_NODE = pilot
@@ -446,7 +445,8 @@ test('confirmation binds release consent, exact IP N, digest and idempotency key
 async function httpFixture(t, options = {}) {
   const r = fixture(t), csrf = 'T87-SYNTHETIC', cookie = 't87-session=yes'
   const auth = { getSessionFromRequest: req => req.headers.cookie === cookie ? { username: operator, csrf } : null }
-  const server = createApi(r.fleet, { auth, port: 0, batchDeploy: true, batchIp: true, batchDispatch: false, ...options })
+  r.fleet.batchDispatcher().stop() // Keep the confirmed batch available for HTTP assertions.
+  const server = createApi(r.fleet, { auth, port: 0, batchEnabled: true, ...options })
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
   t.after(() => new Promise(resolve => server.close(resolve)))
   function call(path, { body, method = 'POST', headers = {}, raw = false } = {}) {
@@ -518,17 +518,6 @@ test('IP routes require an exact path and reject ambiguous two-phase preflight s
   assert.deepEqual(r.writes(), [])
 })
 
-for (const [batchDeploy, batchIp] of [[false, false], [false, true], [true, false]]) {
-  test(`HTTP IP feature flags fence both routes and shared confirmation (${batchDeploy}, ${batchIp})`, async t => {
-    const r = await httpFixture(t, { batchDeploy, batchIp }), plan = await r.make()
-    for (const endpoint of ['preflight', 'plans']) assert.equal((await r.call('batch/ip/' + endpoint, { body: { members: [r.member()] } })).status, 404)
-    const response = await r.call('batch-deploy/execute', { body: consent(plan) })
-    assert.equal(response.status, batchDeploy ? 409 : 404)
-    if (batchDeploy) assert.equal(response.body.code, 'BATCH_ACTION_DISABLED')
-    assert.equal(r.fleet.batchDatabase().plan(plan.id).consumed, false)
-    assert.deepEqual(r.writes(), [])
-  })
-}
 
 test('HTTP shared confirmation rejects IP, hostname and disk overrides, then lists the confirmed IP batch', async t => {
   const r = await httpFixture(t), body = { members: [r.member()] }

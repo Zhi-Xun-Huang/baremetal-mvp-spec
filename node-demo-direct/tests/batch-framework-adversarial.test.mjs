@@ -52,7 +52,7 @@ function withoutPilot(work) {
   }
 }
 
-function deploySyntheticRig(t, { count = 2, concurrency = 1, enabled = true } = {}) {
+function deploySyntheticRig(t, { count = 2, concurrency = 1 } = {}) {
   const cleanupState = { skip: false }
   let cleanup
   t.after(async () => { if (!cleanupState.skip) await cleanup?.() })
@@ -146,8 +146,7 @@ function deploySyntheticRig(t, { count = 2, concurrency = 1, enabled = true } = 
     return controller
   })
   store.set('registeredNodes', rows)
-  fleet.batchDeployEnabled = enabled
-  fleet.batchDispatchEnabled = enabled
+  fleet.batchEnabled = true
   fleet.dispatcher = new BatchDispatcher(fleet, { pollMs: 5, now: () => clock.now })
   const input = {
     imageId: image.id,
@@ -253,8 +252,7 @@ function customFrameworkRig(t, { count = 2, concurrency = 1, patchAdapter = {} }
     controllers: new Map(),
     executingNodes: new Set(),
     hardwareEnabled: true,
-    batchDeployEnabled: true,
-    batchDispatchEnabled: true,
+    batchEnabled: true,
     batchActionRegistry: actions,
     administrativePending: () => false,
   })
@@ -332,7 +330,7 @@ function customFrameworkRig(t, { count = 2, concurrency = 1, patchAdapter = {} }
 // ================================================================================================
 
 test('A-1: deployment parse, capture, confirmation error codes and admission call order match pre-refactor contract', async t => {
-  const r = deploySyntheticRig(t, { count: 1, concurrency: 1, enabled: false })
+  const r = deploySyntheticRig(t, { count: 1, concurrency: 1 })
   const nodeUuid = r.nodes[0].profile.nodeUuid
   const validTarget = { kind: 'disk', memberWwns: [r.nodes[0].profile.disks[0].wwn] }
 
@@ -351,8 +349,7 @@ test('A-1: deployment parse, capture, confirmation error codes and admission cal
   // 3. Admission order for deploy:
   // Framework calls controller.refresh() ('snapshot') -> deploy.prepare calls refreshImages() ('catalog')
   // and controller.prepare('deploy') ('catalog' + 'snapshot') -> controller.execute() ('snapshot' + 'catalog' + 'deploy')
-  r.fleet.batchDeployEnabled = true
-  r.fleet.batchDispatchEnabled = true
+  r.fleet.batchEnabled = true
   const { batchId } = r.start()
   await until(() => r.deployments().length === 1)
   const actionsCalled = r.calls.filter(c => c.nodeUuid === nodeUuid).map(c => c.action)
@@ -887,7 +884,7 @@ test('D-3: if all members are still pending when action disappears and batch is 
 // ================================================================================================
 
 test('E-1: pre-refactor batch_plans row with action:"batch_deploy" supports get, list, confirm, and reconcile', async t => {
-  const r = deploySyntheticRig(t, { count: 1, concurrency: 1, enabled: false })
+  const r = deploySyntheticRig(t, { count: 1, concurrency: 1 })
   const db = r.fleet.batchDatabase()
 
   // Verify the saved plan in batch_plans has action: 'batch_deploy'
@@ -920,7 +917,7 @@ test('E-1: pre-refactor batch_plans row with action:"batch_deploy" supports get,
 })
 
 test('E-2: malformed legacy plan missing action field (or action: null/empty) is never treated as deploy and fails closed with BATCH_ACTION_UNKNOWN', async t => {
-  const r = deploySyntheticRig(t, { count: 1, concurrency: 1, enabled: false })
+  const r = deploySyntheticRig(t, { count: 1, concurrency: 1 })
   const db = r.fleet.batchDatabase()
 
   for (const badAction of [undefined, null, '', 'deploy']) {
@@ -947,8 +944,7 @@ test('E-2: malformed legacy plan missing action field (or action: null/empty) is
   assert.equal(r.fleet.batchList().batches.length, 1)
 
   // start, tick, and reconcile all reject with BATCH_ACTION_UNKNOWN and never run deploy
-  r.fleet.batchDeployEnabled = true
-  r.fleet.batchDispatchEnabled = true
+  r.fleet.batchEnabled = true
   assertCode(() => r.fleet.dispatcher.start(batchId), 'BATCH_ACTION_UNKNOWN', 409)
   db.start(batchId)
   r.fleet.dispatcher.batchId = batchId

@@ -1358,10 +1358,6 @@ const machineGroupTabs = computed(() =>
 const assetGroupTabs = computed(() =>
   tabSources.filter(t => assetTabIds.includes(t.id)).map(t => ({ ...t, label: tr(t.label) }))
 )
-const currentTabLabel = computed(() => {
-  const found = tabSources.find(t => t.id === activeTab.value)
-  return found ? tr(found.label) : ''
-})
 // Only once state is loaded: before that the capability is simply not known yet.
 watch(() => !!state.value && !batchAnyEnabled.value && activeTab.value === 'batch', leave => { if (leave) activeTab.value = 'flow' }, { immediate: true })
 // The language button names the language it switches to, in that language.

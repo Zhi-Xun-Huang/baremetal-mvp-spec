@@ -20,7 +20,6 @@ const drift = () => issue('BATCH_MEMBER_DRIFT', '節點、部署設定或核准�
 const diskMismatch = () => issue('AUTO_DISKS_MISMATCH', '本次盤點與核定的磁碟 WWN、序號或顆數不符')
 const startStateIssue = () => issue('AUTO_REQUIRES_MANAGEABLE_OFF',
   '全自動部署需要 manageable 或 available、關機的機器；已部署的機器請先退役回收')
-const prepareDisabled = () => issue('BATCH_ACTION_DISABLED', '批次回收至可管理尚未啟用')
 const cycleExited = () => issue('AUTO_CYCLE_DECOMMISSIONED', '這台機器已退出或正在退出，不能開始新一輪')
 const planDrift = () => batchError(409, 'BATCH_PLAN_DRIFT', '全自動部署基準已變更，請重新準備')
 const emptyInstanceHashes = new Set([batchDigest({}), batchDigest(null)])
@@ -36,10 +35,6 @@ const imageFor = (c, id) => {
   return !catalog?.error && catalog?.checkedAt && image?.sha512 && image.sha512 === approved?.sha512 ? image : null
 }
 
-export function autoDeployEnabled(fleet) {
-  return fleet.batchAutoDeployEnabled && fleet.batchDeployEnabled && fleet.batchDispatchEnabled &&
-    fleet.batchInspectEnabled && fleet.batchEraseEnabled && fleet.batchReadyEnabled
-}
 
 function parse(input, fleet) {
   const invalid = () => { throw batchError(400, 'BATCH_INPUT_INVALID', '請核對全自動部署的機器、儲存目標與 IP') }
@@ -48,8 +43,6 @@ function parse(input, fleet) {
     if (!only(member, ['nodeUuid', 'storageMode', 'storageTarget', 'hostname', 'ip'])
         || !['direct', 'raid1'].includes(member.storageMode)
         || (member.ip !== undefined && normalizeBatchIPv4(member.ip) !== member.ip)) invalid()
-    if (member.ip !== undefined && !fleet.batchIpEnabled)
-      throw batchError(404, 'BATCH_ACTION_DISABLED', '批次設定部署 IP 尚未啟用')
     const { storageMode, ip, ...deployment } = member
     return deployment
   })
@@ -158,7 +151,7 @@ export class BatchAutoDeploy {
     this.nativeFleet.batchNodeReserved = id => this.store.reserved(id)
   }
 
-  enabled() { return autoDeployEnabled(this.fleet) }
+  enabled() { return this.fleet.batchEnabled }
   requireEnabled() {
     if (!this.enabled()) throw batchError(404, 'BATCH_ACTION_DISABLED', '全自動批次部署尚未啟用')
   }
@@ -231,7 +224,6 @@ export class BatchAutoDeploy {
       if (decommissioned) reasons.unshift(cycleExited())
       if (!(prepareRequired ? canPrepareAvailable(node) : idleOff(node, 'manageable')))
         reasons.push(startStateIssue())
-      if (prepareRequired && !this.fleet.batchPrepareEnabled) reasons.push(prepareDisabled())
       if (!prepareRequired && c.state().stages.find(stage => stage.id === 'prepare')?.status !== 'completed')
         add('AUTO_PREPARE_REQUIRED', '請先完成第 2 步回收至可管理')
       let target
@@ -337,8 +329,7 @@ export class BatchAutoDeploy {
       this.requireEnabled()
       const row = this.read(input.planId), now = this.now()
       this.verify(row, input, operator)
-      if (this.active() || this.store.active() || this.db.prepare(
-          "SELECT 1 FROM batch_chains WHERE phase IN ('ip_running','ip_done','ready_running')").get())
+      if (this.active() || this.store.active())
         throw batchError(409, 'BATCH_IN_PROGRESS', '已有批次或組合流程進行中')
       const captured = this.captureCurrent(row.request, observations)
       if (!captured.eligible || batchDigest(captured.members) !== batchDigest(row.plan.members)) throw planDrift()
@@ -448,7 +439,6 @@ export class BatchAutoDeploy {
 
   checkMember(row, stage, nodeUuid, fleet = this.fleet) {
     const member = row.plan.members.find(m => m.nodeUuid === nodeUuid)
-    if (stage === 'prepare' && !this.fleet.batchPrepareEnabled) return prepareDisabled()
     return autoStageGuard(member, stage, fleet.controllers.get(nodeUuid), { ...row.plan, template: row.request.template },
       row.state.inventory[nodeUuid], row.state.ipJobs[nodeUuid])
   }
@@ -543,7 +533,7 @@ export class BatchAutoDeploy {
     const current = step?.batchId && this.store.get(step.batchId)
     const deadline = this.now() >= row.state.deadline ? 'AUTO_CHAIN_EXPIRED' :
       (!current || current.status === 'confirmed') && this.now() >= row.state.stageDeadline ? 'AUTO_STAGE_EXPIRED' :
-      !this.enabled() || (row.plan.members.some(m => m.originalIp !== m.expectedIp) && !this.fleet.batchIpEnabled)
+      !this.enabled()
         ? 'BATCH_ACTION_DISABLED' : null
     if (!current || unresolved.includes(current.status) || current.counts.unknown || current.cancelledAt || deadline) {
       this.store.transaction(() => {
@@ -581,7 +571,7 @@ export class BatchAutoDeploy {
       this.store.transaction(() => {
         row = this.read(row.id)
         if (row.phase !== 'running' || batchDigest(row.state) !== checkpoint) return
-        if (!this.enabled() || (ipMembers.length && !this.fleet.batchIpEnabled))
+        if (!this.enabled())
           return this.finish(row, 'stopped', 'BATCH_ACTION_DISABLED')
         const { digest, ...fields } = row.plan
         if (batchDigest(fields) !== digest || fields.templateHash !== batchDigest(row.request.template))

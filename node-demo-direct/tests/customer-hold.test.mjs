@@ -1,3 +1,4 @@
+import { legacyHoldPlan } from './helpers/legacy-hold-plan.mjs'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
@@ -68,15 +69,14 @@ function fixture(t) {
   const ctl=new Controller({store,profile,bridge,hardwareEnabled:true,machine:{id:profile.nodeUuid,name:profile.nodeName,disks:[],gpus:[]},
     assets:[],evidence:[],burninImage:{name:'Synthetic burn-in',version:'1'},reportEndpoint:'http://synthetic.invalid',
     reportStore:{issue:()=>({token:'a'.repeat(64)}),read:()=>null,revokeRun:()=>{}}})
-  ctl.customerHoldEnabled=true
   store.set('enrolled',true)
-  const fleet=new Fleet({legacy:ctl,folder,hardwareEnabled:true,batchDeploy:true,batchPrepare:true,batchInspect:true,batchReady:true})
+  const fleet=new Fleet({legacy:ctl,folder,hardwareEnabled:true,batchEnabled:true})
   fleet.pilotNode=false
   fleet.controllers.clear()
   fleet.controllers.set(profile.nodeUuid,ctl)
   t.after(()=>{ctl.shutdown();fleet.shutdown();store.close();rmSync(folder,{recursive:true,force:true})})
   // Exercise the legacy journal path for holds already persisted before W-18b.
-  const prepare=action=>action.startsWith('hold_')?ctl.prepareCustomerHold(action):ctl.prepare(action)
+  const prepare=action=>action.startsWith('hold_')?legacyHoldPlan(ctl,action):ctl.prepare(action)
   const submit=value=>store.getPlan(value.planId)?.action?.startsWith('hold_')?ctl.executeCustomerHold(value):ctl.execute(value)
   async function execute(plan,fields) {
     const {jobId}=await submit(confirmation(plan,fields))
@@ -322,9 +322,8 @@ test('HTTP hold routes hide when disabled and the persisted fence still blocks w
   assert.equal((await post('plans',{action:'hold_restore'})).status,404)
   await r.execute(await r.prepare('hold_start'))
   const p=await r.prepare('hold_release')
-  r.ctl.customerHoldEnabled=false
   assert.equal((await state()).customerHold,undefined)
-  assert.equal((await state()).capabilities.burninFromActive,false)
+  assert.equal((await state()).capabilities.burninFromActive,true)
   assert.equal((await post('plans',{action:'hold_start'})).status,404)
   assert.equal((await post('execute',confirmation(p))).status,409)
   assert.equal((await post('plans',{action:'prepare'})).status,409)

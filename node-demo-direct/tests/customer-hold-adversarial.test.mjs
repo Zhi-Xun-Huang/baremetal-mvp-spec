@@ -1,3 +1,4 @@
+import { legacyHoldPlan } from './helpers/legacy-hold-plan.mjs'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
@@ -70,15 +71,14 @@ function fixture(t) {
   const ctl=new Controller({store,profile,bridge,hardwareEnabled:true,machine:{id:profile.nodeUuid,name:profile.nodeName,disks:[],gpus:[]},
     assets:[],evidence:[],burninImage:{name:'Synthetic burn-in',version:'1'},reportEndpoint:'http://synthetic.invalid',
     reportStore:{issue:()=>({token:'a'.repeat(64)}),read:()=>null,revokeRun:()=>{}}})
-  ctl.customerHoldEnabled=true
   store.set('enrolled',true)
-  const fleet=new Fleet({legacy:ctl,folder,hardwareEnabled:true,batchDeploy:true,batchPrepare:true,batchInspect:true,batchReady:true})
+  const fleet=new Fleet({legacy:ctl,folder,hardwareEnabled:true,batchEnabled:true})
   fleet.pilotNode=false
   fleet.controllers.clear()
   fleet.controllers.set(profile.nodeUuid,ctl)
   t.after(()=>{ctl.shutdown();fleet.shutdown();store.close();rmSync(folder,{recursive:true,force:true})})
   // Exercise the legacy journal path for holds already persisted before W-18b.
-  const prepare=action=>action.startsWith('hold_')?ctl.prepareCustomerHold(action):ctl.prepare(action)
+  const prepare=action=>action.startsWith('hold_')?legacyHoldPlan(ctl,action):ctl.prepare(action)
   const submit=value=>store.getPlan(value.planId)?.action?.startsWith('hold_')?ctl.executeCustomerHold(value):ctl.execute(value)
   async function execute(plan,fields) {
     const {jobId}=await submit(confirmation(plan,fields))
@@ -113,7 +113,6 @@ test('prior authorizations, retry plans and administrative writes are all fenced
   const remove={id:randomUUID(),nodeUuid:id,selectedRemoval:true}
   r.store.set('oldRemovalPlan:'+remove.id,remove)
   await start(r)
-  r.ctl.customerHoldEnabled=false
   const before=actionCalls(r)
   for (const plan of plans) await assert.rejects(r.fleet.forNode(id).execute(confirmation(plan)),holdError)
   for (const action of customerHoldFenced) await assert.rejects(r.ctl.prepare(action),holdError)
@@ -148,33 +147,30 @@ test('same enrolled identity is refused before reaching the enrollment transport
   assert.deepEqual(actionCalls(r),before)
 })
 
-for (const flag of [true,false]) {
-  test('T69-F1 missing marker must retain the durable fence, feature=' + flag,async t=>{
-    const r=fixture(t),started=await start(r)
-    r.ctl.customerHoldEnabled=flag
-    r.store.db.prepare("DELETE FROM kv WHERE key='customerHold'").run()
-    assert.equal(r.store.getJob(started.id).status,'completed')
-    assert.deepEqual(savedBackup(r,started.id),r.sealed)
-    assert.equal(r.store.jobs().some(job=>['hold_restore','hold_release'].includes(job.action)),false)
-    const stage=r.ctl.state().stages.find(s=>s.id==='prepare')
-    assert.equal(stage.reason,CUSTOMER_HOLD_INCONSISTENT)
-    const row=r.fleet.batchPreflight({nodeUuids:[r.profile.nodeUuid]},'prepare').nodes[0]
-    const invoke=r.ctl.bridge.invoke.bind(r.ctl.bridge)
-    r.ctl.bridge.invoke=async(action,input)=>{
-      if (action!=='prepare') return invoke(action,input)
-      r.calls.push({action,input})
-      r.node.provision_state='manageable'
-      return {ok:true,result:{snapshot:r.snapshot()}}
-    }
-    if (stage.enabled) {
-      const plan=await r.prepare('prepare')
-      await r.execute(plan,{overwriteDisks:true})
-      await r.ctl.refreshPromise
-    }
-    const submitted=actionCalls(r).filter(c=>c.action==='prepare').length
-    assert.deepEqual({single:stage.enabled,batch:row.eligible,submitted},{single:false,batch:false,submitted:0})
-  })
-}
+test('T69-F1 missing marker must retain the durable fence',async t=>{
+  const r=fixture(t),started=await start(r)
+  r.store.db.prepare("DELETE FROM kv WHERE key='customerHold'").run()
+  assert.equal(r.store.getJob(started.id).status,'completed')
+  assert.deepEqual(savedBackup(r,started.id),r.sealed)
+  assert.equal(r.store.jobs().some(job=>['hold_restore','hold_release'].includes(job.action)),false)
+  const stage=r.ctl.state().stages.find(s=>s.id==='prepare')
+  assert.equal(stage.reason,CUSTOMER_HOLD_INCONSISTENT)
+  const row=r.fleet.batchPreflight({nodeUuids:[r.profile.nodeUuid]},'prepare').nodes[0]
+  const invoke=r.ctl.bridge.invoke.bind(r.ctl.bridge)
+  r.ctl.bridge.invoke=async(action,input)=>{
+    if (action!=='prepare') return invoke(action,input)
+    r.calls.push({action,input})
+    r.node.provision_state='manageable'
+    return {ok:true,result:{snapshot:r.snapshot()}}
+  }
+  if (stage.enabled) {
+    const plan=await r.prepare('prepare')
+    await r.execute(plan,{overwriteDisks:true})
+    await r.ctl.refreshPromise
+  }
+  const submitted=actionCalls(r).filter(c=>c.action==='prepare').length
+  assert.deepEqual({single:stage.enabled,batch:row.eligible,submitted},{single:false,batch:false,submitted:0})
+})
 
 test('T69-F3 malformed marker must fail closed while still serving a readable status',async t=>{
   const r=fixture(t)
@@ -426,17 +422,15 @@ test('replaying release cannot unlock the next hold generation',async t=>{
   assert.equal(r.ctl.customerHoldView().active,true)
 })
 
-test('HTTP feature off, preexisting hold, and SSH mode cannot reach hold writes',async t=>{
+test('HTTP legacy hold routes, preexisting hold, and SSH mode cannot reach hold writes',async t=>{
   const r=fixture(t),server=createApi(r.fleet,{port:0,kvm:{},auth:{getSessionFromRequest:()=>({username:'synthetic',csrf:'test'})}})
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve))
   t.after(()=>new Promise(resolve=>server.close(resolve)))
   const base='http://127.0.0.1:'+server.address().port+'/demo-api/'
   const post=(route,body)=>fetch(base+route,{method:'POST',headers:{'Content-Type':'application/json','X-Demo-CSRF':'test'},body:JSON.stringify(body)})
   const get=async()=> (await fetch(base+'state')).json()
-  r.ctl.customerHoldEnabled=false
   assert.equal((await get()).customerHold,undefined)
   assert.equal((await post('plans',{action:'hold_start'})).status,404)
-  r.ctl.customerHoldEnabled=true
   const bridge=r.ctl.bridge
   r.ctl.bridge=new SshBridge({profile:r.profile,transport:bridge.invoke.bind(bridge)})
   assert.equal((await post('plans',{action:'hold_start'})).status,404)
@@ -446,8 +440,7 @@ test('HTTP feature off, preexisting hold, and SSH mode cannot reach hold writes'
   const restore=await r.prepare('hold_restore')
   r.ctl.bridge=new SshBridge({profile:r.profile,transport:bridge.invoke.bind(bridge)})
   assert.equal((await post('execute',confirmation(restore))).status,404)
-  r.ctl.customerHoldEnabled=false
-  assert.equal((await get()).capabilities.burninFromActive,false)
+  assert.equal((await get()).capabilities.burninFromActive,true)
   assert.equal((await post('execute',confirmation(restore))).status,404)
   const refused=await post('plans',{action:'prepare'})
   assert.equal(refused.status,409)

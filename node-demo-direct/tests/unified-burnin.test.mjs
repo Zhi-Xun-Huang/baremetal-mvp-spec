@@ -52,8 +52,6 @@ function rig(t, origin='active') {
   const ctl=new Controller({store,profile,hardwareEnabled:true,requireBurninInventory:true,bridge:{invoke},assets:[],evidence:[],
     machine:{id:profile.nodeUuid,name:profile.nodeName,disks:[],gpus:[]},burninImage:{name:'synthetic',version:'1'},
     reportEndpoint:'http://synthetic.invalid',reportStore:{issue:()=>({token:'f'.repeat(64)}),revokeRun(){},read(){}}})
-  ctl.customerHoldEnabled=true
-  ctl.burninFromManageable=true
   store.set('enrolled',true)
   store.set('inventory',{report:{captured_at:'2025-01-01T00:00:00Z',cpu:{},memory:{},system:{},gpus:{devices:[]}}})
   t.after(()=>{ctl.shutdown();store.close();rmSync(folder,{recursive:true,force:true})})
@@ -142,30 +140,24 @@ for(const release of [false,true])test('failed adopt exposes recovery with the s
   }
 })
 
-test('active boot failure keeps the fence and explicit finish may restore even with the start flag off',async t=>{
+test('active boot failure keeps the fence and explicit finish may restore',async t=>{
   const {ctl,control,execute,store}=rig(t)
   control.startFails=true
   assert.equal((await execute(await ctl.prepare('burnin'),{customerDowntime:true})).status,'failed')
-  ctl.customerHoldEnabled=false
   assert.equal(ctl.state().burnin.finishEnabled,true)
   assert.equal(store.customerHoldState().blocked,true)
   assert.equal((await execute(await ctl.prepare('burnin_finish'))).status,'completed')
   assert.equal(store.customerHoldState().blocked,false)
 })
 
-test('flags, absent inventory and unusable node states produce explicit reasons',async t=>{
+test('absent inventory and unusable node states produce explicit reasons',async t=>{
   const {ctl,node,store}=rig(t)
   await ctl.refresh()
-  ctl.customerHoldEnabled=false
-  assert.equal(ctl.state().burnin.reason,'已部署的機器暫不開放跑測')
-  ctl.customerHoldEnabled=true
   store.set('inventory',null)
   assert.equal(ctl.state().burnin.reason,'請先完成硬體盤點')
   Object.assign(node,{provision_state:'manageable',power_state:'power off',instanceInfoHash:hash('{}')})
   await ctl.refresh()
   assert.equal(ctl.state().burnin.reason,'請先完成硬體盤點')
-  ctl.burninFromManageable=false
-  assert.match(ctl.state().burnin.reason,/manageable 狀態的機器暫不開放跑測/)
   node.provision_state='available'
   await ctl.refresh()
   assert.equal(ctl.state().burnin.reason,'請先完成硬體盤點')
@@ -182,7 +174,7 @@ test('flags, absent inventory and unusable node states produce explicit reasons'
 
 for(const origin of ['available','active','manageable'])test('all batch adapters and single writes are fenced during '+origin+' burn-in',async t=>{
   const {ctl,execute,profile,folder}=rig(t,origin)
-  const fleet=new Fleet({legacy:ctl,folder,hardwareEnabled:true,batchDeploy:true,batchPrepare:true,batchInspect:true,batchReady:true})
+  const fleet=new Fleet({legacy:ctl,folder,hardwareEnabled:true,batchEnabled:true})
   fleet.pilotNode=false
   fleet.controllers.clear()
   fleet.controllers.set(profile.nodeUuid,ctl)

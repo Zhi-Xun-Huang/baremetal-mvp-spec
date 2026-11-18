@@ -128,8 +128,7 @@ function syntheticRig(t, { count = 3, concurrency = 2, enabled = true } = {}) {
     return controller
   })
   store.set('registeredNodes', rows)
-  fleet.batchDeployEnabled = enabled
-  fleet.batchDispatchEnabled = enabled
+  fleet.batchEnabled = enabled
   fleet.dispatcher = new BatchDispatcher(fleet, { pollMs: 5, now: () => clock.now })
   const input = {
     imageId: image.id,
@@ -575,24 +574,6 @@ test('ConfigDrive versions are created strictly just-in-time: queued nodes recei
 // 7. Feature flag combinations & governance
 // ------------------------------------------------------------------------------------------------
 
-test('batchDeploy=true, batchDispatch=false confirms batch but does not start dispatcher; cancel drains reservations', async t => {
-  const r = syntheticRig(t, { count: 2, concurrency: 1 })
-  r.fleet.batchDeployEnabled = true
-  r.fleet.batchDispatchEnabled = false
-
-  const { batchId } = r.start()
-  const batch = r.get(batchId)
-  assert.equal(batch.status, 'confirmed')
-  assert.equal(r.deployments().length, 0)
-  assert.equal(r.fleet.dispatcher.batchId, undefined)
-
-  // Cancel can still be called to release reservations
-  const cancelled = r.fleet.batchCancel(batchId)
-  assert.equal(cancelled.status, 'cancelled')
-  assert.equal(cancelled.counts.cancelled, 2)
-  const rows = r.fleet.batchDatabase().db.prepare('SELECT reserved FROM batch_members WHERE batch_id=?').all(batchId)
-  assert.ok(rows.every(row => row.reserved === 0))
-})
 
 test('hardwareEnabled=false confirms batch but refuses dispatch; admit throws BATCH_HARDWARE_DISABLED', async t => {
   const r = syntheticRig(t, { count: 2, concurrency: 1 })

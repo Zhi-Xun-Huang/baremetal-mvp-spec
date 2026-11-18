@@ -649,13 +649,6 @@ onBeforeUnmount(() => {
   margin: 0;
   padding-left: 18px;
 }
-.batch-field-label {
-  display: block;
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--navy-900);
-  margin-bottom: 4px;
-}
 .batch-plan-header {
   display: flex;
   align-items: center;

@@ -11,8 +11,8 @@ export class BatchDispatcher {
     this.stopped = false
   }
 
-  start(id, features = { deploy: this.fleet.batchDeployEnabled, dispatch: this.fleet.batchDispatchEnabled }) {
-    if (this.stopped || !features.deploy || !features.dispatch || !this.fleet.hardwareEnabled || this.fleet.administrativePending()
+  start(id) {
+    if (this.stopped || !this.fleet.batchEnabled || !this.fleet.hardwareEnabled || this.fleet.administrativePending()
         || this.fleet.executingNodes.size || [...this.fleet.controllers.values()].some(controller =>
           controller.store.unresolved() || controller.refreshPromise || controller.catalogPromise)) return false
     const stored=this.db.plan(this.db.get(id)?.planId)

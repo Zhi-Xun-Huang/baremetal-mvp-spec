@@ -45,6 +45,8 @@ function readyRig(t, count = 2) {
   const input = { imageId: image.id, members: nodes.map(node => ({ nodeUuid: node.profile.nodeUuid,
     storageTarget: { kind: 'disk', memberWwns: [node.profile.disks[0].wwn] } })), template: defaultBatchTemplate(),
     namingRule: { prefix: 'node-', startIndex: 1, padWidth: 2 } }
+  fleet.batchEnabled = true
+  fleet.batchDispatcher = () => ({ start() {} }) // Exercise confirmation synchronously in this fixture.
   return { ...setup, nodes, input, image, counts: () => [changes(fleet.store), ...nodes.map(node => changes(node.store))] }
 }
 
@@ -300,11 +302,11 @@ test('batch HTTP routes enforce feature flag, session ownership, body limits, CS
   const csrf = 'synthetic-csrf'
   const auth = { getSessionFromRequest: req => req.headers.cookie ? { username: req.headers.cookie, csrf } : null }
   fleet.batchRefresh = async () => {}; fleet.batchBeforeConfirm = async () => {}
-  const api = createApi(fleet, { port: 0, auth, batchDeploy: true })
-  const originalFlag = process.env.AIDC_BATCH_DEPLOY
-  delete process.env.AIDC_BATCH_DEPLOY
-  const disabled = createApi(fleet, { port: 0, auth })
-  if (originalFlag !== undefined) process.env.AIDC_BATCH_DEPLOY = originalFlag
+  const api = createApi(fleet, { port: 0, auth, batchEnabled: true })
+  const originalFlag = process.env.AIDC_BATCH
+  delete process.env.AIDC_BATCH
+  const disabled = createApi(fleet, { port: 0, auth, batchEnabled:false })
+  if (originalFlag !== undefined) process.env.AIDC_BATCH = originalFlag
   for (const server of [api, disabled]) {
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
     t.after(() => new Promise(resolve => server.close(resolve)))
@@ -338,10 +340,10 @@ test('batch HTTP routes enforce feature flag, session ownership, body limits, CS
   assert.equal(invalid.status, 400)
   assert.doesNotMatch(JSON.stringify(invalid), /SYN-PRIVATE-TEXT/)
   for (const path of ['plans', 'execute']) assert.equal((await call(path, input, {}, disabled)).status, 404)
-  assert.equal((await call('preflight', { nodeUuids: input.members.map(m => m.nodeUuid), imageId: input.imageId }, {}, disabled)).status, 200)
+  assert.equal((await call('preflight', { nodeUuids: input.members.map(m => m.nodeUuid), imageId: input.imageId }, {}, disabled)).status, 404)
   const executed = await call('execute', confirmation)
   assert.equal(executed.status, 202)
-  const read = await call('batches/' + executed.body.batchId, undefined, {}, disabled, 'GET')
+  const read = await call('batches/' + executed.body.batchId, undefined, {}, api, 'GET')
   assert.equal(read.status, 200)
   assert.equal(read.body.status, 'confirmed')
   assert.equal((await call('batches/' + randomUUID(), undefined, {}, api, 'GET')).status, 404)
