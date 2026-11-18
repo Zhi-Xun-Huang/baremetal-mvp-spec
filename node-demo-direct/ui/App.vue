@@ -173,22 +173,20 @@ function onBurninUpdated(next:DemoState) {
   schedulePoll()
 }
 /* ---------- KVM power control ---------- */
-const POWER_CONFIRM:Record<PowerTarget,{title:string;body:string;typed:boolean}>={
-  on:{title:'開機',body:'對 {name} 送出開機指令。開機後會依目前 Ironic 狀態從網路或硬碟啟動。',typed:false},
-  'soft-off':{title:'正常關機（ACPI）',body:'要求 {name} 的作業系統正常關機；最多等待 5 分鐘，OS 沒有回應時結果會標為未確認，不會改送強制關機。',typed:false},
-  'soft-reboot':{title:'正常重新開機（ACPI）',body:'要求 {name} 的作業系統正常重新開機；未存檔的工作可能遺失。',typed:false},
-  off:{title:'強制關機',body:'立即切斷 {name} 的電源（等同按住電源鍵），未寫入磁碟的資料會遺失。',typed:true},
-  reboot:{title:'強制重新開機',body:'立即重置 {name}（等同按 Reset），未寫入磁碟的資料會遺失。',typed:true},
-  check:{title:'核對電源狀態',body:'讀取 {name} 目前的電源狀態並結束上次未確認的電源工作；不送出任何電源指令。',typed:false},
+const POWER_CONFIRM:Record<PowerTarget,{title:string;body:string}>={
+  on:{title:'開機',body:'對 {name} 送出開機指令。開機後會依目前 Ironic 狀態從網路或硬碟啟動。'},
+  'soft-off':{title:'正常關機（ACPI）',body:'要求 {name} 的作業系統正常關機；最多等待 5 分鐘，OS 沒有回應時結果會標為未確認，不會改送強制關機。'},
+  'soft-reboot':{title:'正常重新開機（ACPI）',body:'要求 {name} 的作業系統正常重新開機；未存檔的工作可能遺失。'},
+  off:{title:'強制關機',body:'立即切斷 {name} 的電源（等同按住電源鍵），未寫入磁碟的資料會遺失。'},
+  reboot:{title:'強制重新開機',body:'立即重置 {name}（等同按 Reset），未寫入磁碟的資料會遺失。'},
+  check:{title:'核對電源狀態',body:'讀取 {name} 目前的電源狀態並結束上次未確認的電源工作；不送出任何電源指令。'},
 }
 async function onPower(target:PowerTarget) {
   const s=state.value
   if(!s?.power || !operationalView.value || anyBusy.value || !s.power.targets.includes(target)) return
   const name=s.machine.name,c=POWER_CONFIRM[target]
   try {
-    if(c.typed) await ElMessageBox.prompt(tr(c.body,{name})+tr('請輸入機器名稱 {name} 確認。',{name}),tr(c.title),
-      {confirmButtonText:tr('送出'),cancelButtonText:tr('取消'),type:'warning',inputValidator:(v:string)=>v===name||tr('請輸入 {name}',{name})})
-    else await ElMessageBox.confirm(tr(c.body,{name}),tr(c.title),{confirmButtonText:tr('送出'),cancelButtonText:tr('取消'),type:'warning'})
+    await ElMessageBox.confirm(tr(c.body,{name}),tr(c.title),{confirmButtonText:tr('送出'),cancelButtonText:tr('取消'),type:'warning'})
   } catch { return }
   if(!operationalView.value || anyBusy.value || state.value?.machine.id!==s.machine.id) return
   busy.value=true;actionError.value=''

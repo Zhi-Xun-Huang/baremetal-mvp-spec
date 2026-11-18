@@ -865,7 +865,7 @@ test('ConfigDrive and Images tabs show the version state, approved images and IP
   await expect(page.getByTestId('image-table')).toBeVisible()
 })
 
-test('KVM power menu offers only the server targets; forced actions need the machine name typed',async({page})=>{
+test('KVM power menu offers only the server targets; forced actions only need a confirmation',async({page})=>{
   const state=fixture()
   state.machine.powerState='power on'
   state.power={enabled:true,reason:'',powerState:'power on',targets:['soft-reboot','reboot','soft-off','off'],retryOf:null,disablePowerOff:false}
@@ -879,11 +879,11 @@ test('KVM power menu offers only the server targets; forced actions need the mac
   await page.getByTestId('kvm-power-off').click()
   const box=page.locator('.el-message-box')
   await expect(box).toContainText('立即切斷')
-  await box.locator('input').fill('wrong')
-  await box.getByRole('button',{name:'送出'}).click()
-  await expect(box).toContainText('請輸入 SYN-NODE')
+  await expect(box.locator('input')).toBeHidden()
+  await box.getByRole('button',{name:'取消'}).click()
   expect(requests.filter(r=>r.path==='power')).toHaveLength(0)
-  await box.locator('input').fill('SYN-NODE')
+  await page.getByTestId('kvm-power-menu').click()
+  await page.getByTestId('kvm-power-off').click()
   await box.getByRole('button',{name:'送出'}).click()
   await expect.poll(()=>requests.filter(r=>r.path==='power').length).toBe(1)
   const sent=requests.find(r=>r.path==='power')!.body

@@ -252,8 +252,6 @@ const messages: Record<string, string> = {
   "核對電源狀態": "Check power state",
   "正常關機（ACPI）": "Graceful shutdown (ACPI)",
   "正常重新開機（ACPI）": "Graceful reboot (ACPI)",
-  "請輸入機器名稱 {name} 確認。": " Type the machine name {name} to confirm.",
-  "請輸入 {name}": "Type {name}",
   "送出": "Send",
   '部署作業系統前必須先建立 ConfigDrive 版本。':'Create a ConfigDrive version before deploying the OS.',
   '所選 ConfigDrive 版本已不存在，請重新選擇。':'The selected ConfigDrive version no longer exists. Select another version.',
