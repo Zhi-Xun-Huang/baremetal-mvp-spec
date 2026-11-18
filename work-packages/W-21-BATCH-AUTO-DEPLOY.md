@@ -230,3 +230,24 @@ Node 1,362 項（1,360 通過、0 失敗、2 既有 TODO）、Python 357、`vue-
 ### 驗證與部署
 - Node 1,367 項（1,365 通過、0 失敗、2 既有 TODO）、`vue-tsc`、Playwright 完整 UI 477 項（還原前跑的那輪 475 通過，2 項 KVM 失敗即為還原相關；還原後重跑兩份 KVM 規格 25／25）。
 - 使用者指示「測試通過後直接部署」。更新 `server/kvm-proxy.mjs`、`server/server.mjs` 與 `dist`。部署前確認主機檔案等於 `c6bdd13`、無執行中工作與流程。備份 `/root/w21g-backup-202611180103.tgz`。部署後服務 active、檔案核對通過、無錯誤日誌。
+
+## 16. 清理：單一批次開關、移除 W-20 後端、死碼（2026-11-18，已提交、**未部署**）
+
+### 使用者決定
+- 合併為一個批次總開關 `AIDC_BATCH`（`=1` 開啟，預設關閉）；跑測的 `AIDC_CUSTOMER_HOLD`、`AIDC_BURNIN_FROM_MANAGEABLE` 移除、永遠開啟。
+- W-20 後端一併移除。
+
+### 實作（T127 codex 後端；T128 agy 畫面）
+- `server/batch-settings.mjs`：只有字串 `1` 會開啟。舊的 12 個 `AIDC_BATCH_*` 被忽略，啟動時若仍存在只印名稱提示。畫面讀取的 capability 欄位名稱不變、全部跟隨總開關（`batchReadyWithIp` 固定 false）。
+- 跑測兩種來源固定開放，規則與先前兩個開關皆開時相同。
+- 刪除 `batch-chain.mjs` 與 `ready-ip` 路由；`batch_chains` 資料保留。啟動時將未結束紀錄標為 `stopped／W20_RETIRED`（冪等）；只有「已確認且全部成員仍 pending」的 IP 子批次才以取消與結案釋放，已送出的工作交給既有核對圍欄。
+- 死碼：`prepareCustomerHold`、`stagesFor` 與 stage helper 未用參數、W-20 契約；畫面刪除 38 個無引用的語系詞條及無引用的程式。主 agent 另以腳本複核 38 個被刪詞條在 `ui/`、`server/` 均無引用（3 個前綴相似的為不同字串，原詞條仍在）。
+
+### 審查（T129 claude）
+blocker 0、should-fix 1、nit 1。should-fix：`AIDC_BATCH` 關閉時，批次的查詢／取消／核對／結案也回 404，而未結束批次仍保留機器，會讓那些機器的單機寫入被擋。主 agent 先修正並補測試，之後對照發現**改動前的測試就明確要求 deploy 開關關閉時這些路由回 404**，且畫面在批次關閉時本來就不顯示批次分頁——屬既有設計而非本次回歸，因此撤回修正、維持原行為，改記為操作注意事項：**關閉 `AIDC_BATCH` 前先確認沒有未結束的批次；若已關閉，重新開啟即可核對。**
+
+### 驗證（主 agent 於合併後版本執行）
+Node 1,291 項（1,289 通過、0 失敗、2 既有 TODO；較前少是刪除了只為舊開關與 W-20 存在的測試）、Python 357、`vue-tsc`、Playwright 完整 UI 477／477。
+
+### 部署時必須
+主機 `/etc/aidc-demo/demo.env` 加上 `AIDC_BATCH=1`（否則批次全部關閉）；舊變數可移除（不移除也只會在啟動時提示）。
