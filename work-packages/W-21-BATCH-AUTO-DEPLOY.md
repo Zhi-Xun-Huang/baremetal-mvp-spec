@@ -213,3 +213,20 @@ Node 1,362 項（1,360 通過、0 失敗、2 既有 TODO）、Python 357、`vue-
 
 ### 部署（2026-11-18 00:08 UTC）
 使用者指示「部署」。部署前確認主機 6 個 server 檔（去除 CR）等於 `aaa6c83`、新檔不存在、無執行中工作、批次或全自動流程。部署內容取自提交版本：更新 `batch-auto-deploy.mjs`、`batch-configdrive.mjs`、`batch-deploy.mjs`、`batch-store.mjs`、`fleet.mjs`、`server.mjs`，新增 `batch-configdrive-templates.mjs`，更新 `dist`；開關不變（`AIDC_BATCH_READY_WITH_IP` 仍為 1，但畫面已無入口）。備份 `/root/w21f-backup-202611180007.tgz`。部署後服務 active、檔案核對通過、無錯誤日誌、範本資料表已建立。
+
+## 15. 批次歷程紀錄與 KVM 保留 BMC session（2026-11-18 01:04 UTC 部署）
+
+### 批次歷程（使用者選三項全做；T124 agy）
+- 看板出現沒見過的批次 ID 時自動切換；手動選舊批次後，直到下一筆新批次前不會被切走。
+- 選單顯示步驟名稱、時間（UTC+8）、狀態、台數；未結束批次排前並標色；預設最近 20 筆，「顯示更多」展開；可依步驟篩選。嵌在全自動卡片內時不顯示篩選。
+- 主 agent 依 agy 的整合備忘補 `App.vue`：所有批次都結束時，30 秒背景更新也重新讀批次清單，使其他瀏覽器發起的批次也能自動切換。
+
+### KVM 保留 BMC session 15 分鐘（使用者選建議方案；T125 codex；T126 唯讀審查 blocker 0、should-fix 0、nit 1）
+- 登入成功後，Redfish session token 存在伺服器記憶體，鍵為（Demo 登入者、節點、BMC origin），含 TLS pin；閒置 15 分鐘（relay 開啟中不計）登出；最多 8 筆，超過先登出最久未用；shutdown 全部登出。密碼不保存。
+- 端點 `kvm/status`、`kvm/resume`、`kvm/logout`，沿用認證、Host／Origin、CSRF、HTTPS／localhost 規則。節點、BMC origin、CA 或 pin 變更及 BMC 回 401／403 時移除並要求重新登入，不重試。主控台新增「登出 BMC」；「中斷連線」保留 session。
+- **越界改動已還原**：codex 把帳密欄位改為 `autocomplete="off"`／`new-password` 並移除登入成功後請瀏覽器保存帳密，會讓操作者依賴的瀏覽器自動填入失效；任務書未要求。審查只描述影響，主 agent 判定為回歸並還原（`username`／`current-password`、`navigator.credentials.store`），對應測試改回原預期。
+- 實機風險：BMC 韌體的 session 存活時間或配額可能更小，待實機確認。
+
+### 驗證與部署
+- Node 1,367 項（1,365 通過、0 失敗、2 既有 TODO）、`vue-tsc`、Playwright 完整 UI 477 項（還原前跑的那輪 475 通過，2 項 KVM 失敗即為還原相關；還原後重跑兩份 KVM 規格 25／25）。
+- 使用者指示「測試通過後直接部署」。更新 `server/kvm-proxy.mjs`、`server/server.mjs` 與 `dist`。部署前確認主機檔案等於 `c6bdd13`、無執行中工作與流程。備份 `/root/w21g-backup-202611180103.tgz`。部署後服務 active、檔案核對通過、無錯誤日誌。
