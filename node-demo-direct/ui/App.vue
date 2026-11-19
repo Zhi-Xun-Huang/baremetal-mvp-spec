@@ -36,6 +36,7 @@ import ConfigDriveEditor from './components/ConfigDriveEditor.vue'
 import ConfigDrivePanel from './components/ConfigDrivePanel.vue'
 import ConfigDriveSelect from './components/ConfigDriveSelect.vue'
 import ImagePanel from './components/ImagePanel.vue'
+import DeploySubnetPanel from './components/DeploySubnetPanel.vue'
 import NodeOnboarding from './components/NodeOnboarding.vue'
 import RegistrationEditor from './components/RegistrationEditor.vue'
 import LoginPanel from './components/LoginPanel.vue'
@@ -1419,17 +1420,17 @@ async function onSaveAsset(assetId: string, metadata: AssetMetadata) {
 }
 
 /* ---------- tabs ---------- */
-type TabId = 'flow' | 'burnin' | 'batch' | 'kvm' | 'configdrive' | 'images' | 'asset'
+type TabId = 'flow' | 'burnin' | 'batch' | 'kvm' | 'configdrive' | 'images' | 'network' | 'asset'
 const TAB_KEY = 'aidc-demo-tab'
-const tabIds: TabId[] = ['flow', 'burnin', 'batch', 'kvm', 'configdrive', 'images', 'asset']
+const tabIds: TabId[] = ['flow', 'burnin', 'batch', 'kvm', 'configdrive', 'images', 'network', 'asset']
 // The open tab survives a reload within this browser tab; storage may be unavailable.
 function storedTab(): TabId {
   try { const v = sessionStorage.getItem(TAB_KEY) as TabId | null; return v && tabIds.includes(v) ? v : 'flow' } catch { return 'flow' }
 }
 const activeTab = ref<TabId>(storedTab())
 watch(activeTab, tab => { try { sessionStorage.setItem(TAB_KEY, tab) } catch { /* not persisted */ } })
-// Batch, image and asset-record tabs are not about the operated machine.
-const showMachineCard = computed(() => !['batch', 'images', 'asset'].includes(activeTab.value))
+// Batch, image, deploy-network and asset-record tabs are not about the operated machine.
+const showMachineCard = computed(() => !['batch', 'images', 'network', 'asset'].includes(activeTab.value))
 const CARD_KEY = 'aidc-demo-machine-card'
 function storedCardOpen(): boolean { try { return localStorage.getItem(CARD_KEY) !== 'collapsed' } catch { return true } }
 const machineCardOpen = ref(storedCardOpen())
@@ -1441,6 +1442,7 @@ const tabSources: Array<{ id: TabId; label: string }> = [
   { id: 'kvm', label: 'KVM 主控台' },
   { id: 'configdrive', label: 'ConfigDrive' },
   { id: 'images', label: '映像' },
+  { id: 'network', label: '部署網路' },
   { id: 'asset', label: '機器入庫資訊' },
 ]
 // Recomputed when the UI language changes.
@@ -1461,7 +1463,7 @@ watch(sidebarCollapsed, val => {
 }, { immediate: true })
 
 const machineTabIds: TabId[] = ['flow', 'burnin', 'kvm', 'configdrive']
-const assetTabIds: TabId[] = ['images', 'asset']
+const assetTabIds: TabId[] = ['images', 'network', 'asset']
 const machineGroupTabs = computed(() =>
   tabSources.filter(t => machineTabIds.includes(t.id)).map(t => ({ ...t, label: tr(t.label) }))
 )
@@ -1628,6 +1630,12 @@ function fmtDiskSize(bytes: number): string {
               <svg v-if="tab.id === 'images'" viewBox="0 0 24 24" class="tab-icon" aria-hidden="true">
                 <ellipse cx="12" cy="6" rx="8" ry="3" stroke="currentColor" stroke-width="2"/>
                 <path d="M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6" stroke="currentColor" stroke-width="2"/>
+              </svg>
+              <svg v-else-if="tab.id === 'network'" viewBox="0 0 24 24" class="tab-icon" aria-hidden="true">
+                <circle cx="12" cy="5" r="2.5" stroke="currentColor" stroke-width="2"/>
+                <circle cx="5.5" cy="18" r="2.5" stroke="currentColor" stroke-width="2"/>
+                <circle cx="18.5" cy="18" r="2.5" stroke="currentColor" stroke-width="2"/>
+                <path d="M12 7.5V12M12 12H5.5v3.5M12 12h6.5v3.5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
               </svg>
               <svg v-else-if="tab.id === 'asset'" viewBox="0 0 24 24" class="tab-icon" aria-hidden="true">
                 <rect x="4" y="3" width="16" height="18" rx="2" stroke="currentColor" stroke-width="2"/>
@@ -2084,6 +2092,11 @@ function fmtDiskSize(bytes: number): string {
       <!-- IMAGES -->
       <section v-show="activeTab === 'images'" role="tabpanel">
         <ImagePanel :catalog="state.catalog" :ipa="state.noNodes ? undefined : state.ipa" :loading="loadingImages" :busy="anyBusy" :active="activeTab === 'images'" @refresh="loadImages" />
+      </section>
+
+      <!-- DEPLOY NETWORK -->
+      <section v-show="activeTab === 'network'" role="tabpanel">
+        <DeploySubnetPanel :active="activeTab === 'network'" :busy="anyBusy" />
       </section>
 
       <!-- ASSET -->

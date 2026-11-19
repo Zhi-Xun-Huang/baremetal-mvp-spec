@@ -1,4 +1,5 @@
 import { ImageApprovals } from './image-approvals.mjs'
+import { DeploySubnet } from './deploy-subnet.mjs'
 import { batchEnabledFromEnv } from './batch-settings.mjs'
 import { createHash, randomUUID } from 'node:crypto'
 import { isIP } from 'node:net'
@@ -87,6 +88,7 @@ export class Fleet {
         ? createBridge({ profile: p })
         : new SshBridge({ profile: p }))
     this.legacy=legacy;this.store=legacy.store;this.folder=folder;this.hardwareEnabled=hardwareEnabled;this.imageApprovals=new ImageApprovals(this)
+    this.deploySubnet=new DeploySubnet(this)
     this.bridgeFactory=p=>{
       const bridge=defaultFactory(p)
       bridge.imageApprovals=this.imageApprovals

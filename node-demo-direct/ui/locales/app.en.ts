@@ -240,6 +240,7 @@ const messages: Record<string, string> = {
   '必填（至少 3 字）：請記錄觀察到的現象及證據': 'Required (at least 3 characters): record what you observed and the evidence',
   '送出人工驗收': 'Submit manual acceptance',
   '映像': 'Images',
+  '部署網路': 'Deploy Network',
   'ConfigDrive': 'ConfigDrive',
   "電源操作": "Power control",
   "已切換部署使用的 ConfigDrive 版本，部署前請重新準備計畫。": "Switched the ConfigDrive version used for deploy; prepare the deploy plan again.",

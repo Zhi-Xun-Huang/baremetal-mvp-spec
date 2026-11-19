@@ -273,6 +273,22 @@ export interface ImageApprovalRecord {
 }
 export interface ImageCatalog { images: OsImage[]; checkedAt: string | null; error: string | null; notice: string }
 export interface ApprovalDisk { wwn: string; serial: string; model: string; transport: string; sizeBytes: number }
+
+export interface DeploySubnetPool { start:string; end:string }
+export interface DeploySubnetUsage { poolSize:number; used:number; free:number }
+export interface DeploySubnetView {
+  subnet:{id:string; name:string; cidr:string; gatewayIp:string|null; dnsNameservers:string[]; ipVersion:number; allocationPools:DeploySubnetPool[]}
+  poolsDigest:string
+  usage:DeploySubnetUsage
+  ports:{ip:string; portId:string; deviceOwner:string; deviceId:string; name:string; status:string; machine:{nodeUuid:string;nodeName:string}|null; inPool:boolean}[]
+  machines:{nodeUuid:string;nodeName:string;deployIp:string;bmcAddress:string;deployIpInPool:boolean}[]
+}
+export interface DeploySubnetPoolsRequest { pools:DeploySubnetPool[]; expectedPoolsDigest:string; confirmed:boolean }
+export interface DeploySubnetIssue { code:string; message:string; ips?:string[] }
+export interface DeploySubnetPoolsResult {
+  ok:boolean; errors:DeploySubnetIssue[]; warnings:DeploySubnetIssue[]; before:DeploySubnetPool[]; after:DeploySubnetPool[]
+  usage:DeploySubnetUsage; poolsDigest?:string
+}
 // New-node storage approval: the full disk set from this node's own fresh report.
 export interface StorageApprovalView {
   required: boolean; approved: boolean; approvedAt: string | null; inventoryCapturedAt: string | null;

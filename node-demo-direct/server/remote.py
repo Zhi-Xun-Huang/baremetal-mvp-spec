@@ -120,6 +120,13 @@ def wait_state(node_id, expected, *, deadline_s, submit, name, power=False):
 
 def api_call(kind,*args,timeout=90,write=False,missing=False,pass_fds=()):
     global WRITES,SEQ
+    # Fleet records the subnet write intent in SQLite before invoking this worker.
+    # This operation has no node job directory. Keep its target and SDK attributes fixed.
+    if kind=='neutron' and args[:2]==('subnet','set-allocation-pools'):
+        require(write and len(args)==5 and _PROFILE and args[2]==_PROFILE['subnet']
+                and type(args[4]) is int, 'UNSUPPORTED_API_OPERATION')
+        WRITES=True
+        return api_required().update_subnet_pools(args[2], args[3], args[4])
     if write:require(BATCH is not None,'NO_OPERATION_RECEIPT')
     mutation=(kind=='ironic' and len(args)>2 and args[:2]==('baremetal','node') and
               args[2] in ('set','unset','manage','provide','clean','deploy','undeploy','power','maintenance','delete')) or (
@@ -1960,6 +1967,10 @@ def registered_identity(p):
 def main(request):
     global BATCH
     p=request['profile'];action=request['action']
+    if action in ('deploy-subnet-read','deploy-subnet-preview','deploy-subnet-update'):
+        from deploy_subnet import handle
+        return handle(api_required(), p, request, lambda pools,revision:
+                      api_call('neutron','subnet','set-allocation-pools',p['subnet'],pools,revision,write=True))
     if action=='glance-candidates':
         api=api_required()
         image_id=request.get('imageId')

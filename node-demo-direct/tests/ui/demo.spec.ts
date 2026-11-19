@@ -533,7 +533,7 @@ test('LAN opens directly and reloads without login or hardware requests',async({
 test('three tabs, embedded KVM without iframe or standalone BMC links', async ({ page }) => {
   await fakeApi(page)
   await page.goto('/')
-  await expect(page.getByRole('tab')).toHaveCount(6)  // flow, GPU burn-in, KVM, ConfigDrive, images, asset (batch tab only when enabled)
+  await expect(page.getByRole('tab')).toHaveCount(7)  // flow, GPU burn-in, KVM, ConfigDrive, images, deploy network, asset (batch tab only when enabled)
   await expect(page.getByTestId('tab-batch')).toHaveCount(0)
   await expect(page.locator('iframe')).toHaveCount(0)
   await page.getByTestId('tab-kvm').click()
@@ -1093,7 +1093,7 @@ test('machine card sits under the tabs, hides on images/asset tabs and collapses
   const tabsBox = await page.getByTestId('demo-tabs').boundingBox()
   const cardBox = await card.boundingBox()
   expect(cardBox!.y).toBeGreaterThan(tabsBox!.y)
-  for (const tab of ['images', 'asset']) { await page.getByTestId(`tab-${tab}`).click(); await expect(card).toBeHidden() }
+  for (const tab of ['images', 'network', 'asset']) { await page.getByTestId(`tab-${tab}`).click(); await expect(card).toBeHidden() }
   for (const tab of ['burnin', 'kvm', 'configdrive', 'flow']) { await page.getByTestId(`tab-${tab}`).click(); await expect(card).toBeVisible() }
   await expect(page.getByTestId('machine-details')).toBeVisible()
   await expect(page.getByTestId('machine-compact-status')).toHaveCount(0)

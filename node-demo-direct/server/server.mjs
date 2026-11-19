@@ -298,6 +298,13 @@ export function createApi(controller, {
     if (path?.startsWith('/demo-api/batch/') && !isInspect && !isReady && !isPrepare && !isErase && !isIp && !isRecycle && !isBatchLocal && !autoRoute) return send(404, { error: '不存在的批次動作' })
     const imageRevoke=/^\/demo-api\/images\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\/revoke$/.exec(path)
     const imageRoute=path==='/demo-api/images/glance'||path==='/demo-api/images/approve'||Boolean(imageRevoke)
+    const subnetPath='/demo-api/network/deploy-subnet'
+    const subnetRoute=[subnetPath,subnetPath+'/pools',subnetPath+'/pools/preview'].includes(path)
+    if (subnetRoute && !controller.deploySubnet) return send(404,{error:'部署子網服務無法使用'})
+    if (req.method==='GET' && path===subnetPath) {
+      try { return send(200,await controller.deploySubnet.invoke('read')) }
+      catch { return send(502,{error:'無法讀取部署子網'}) }
+    }
     const imageError=error=>send(error instanceof ImageApprovalError?error.status:500,
       {error:error instanceof ImageApprovalError?error.message:'映像核准服務無法完成操作'})
     if (imageRoute && !controller.imageApprovals) return send(404,{error:'映像核准服務無法使用'})
@@ -305,7 +312,7 @@ export function createApi(controller, {
       try { return send(200,await controller.imageApprovals.list(activeCsrf)) } catch(error) { return imageError(error) }
     }
     let target
-    if (!isBatch && !imageRoute) {
+    if (!isBatch && !imageRoute && !subnetRoute) {
       try { target = controller.forNode ? controller.forNode(req.headers['x-demo-node']) : controller }
       catch { return send(409, { error: '找不到指定節點，不會改用其他機器' }) }
     }
@@ -361,6 +368,12 @@ export function createApi(controller, {
       try { value = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}') }
       catch { if (imageRoute || isPlan || isInspect || isReady || isPrepare || isErase || isIp || isRecycle || isBatchLocal || autoRoute || isBatchConfirm || batchCancel || batchRecovery || templateRoute) return send(400, { error: '輸入必須是有效 JSON' }); throw new Error('輸入必須是有效 JSON') }
       if (!value || Array.isArray(value) || typeof value !== 'object') return send(400, { error: '輸入必須是物件' })
+      if (subnetRoute) {
+        if (path===subnetPath) return send(405,{error:'此端點只支援讀取'})
+        const write=path===subnetPath+'/pools'
+        const result=await controller.deploySubnet.check(value,sessionUser??'local',write)
+        return send(write && !result.ok?409:200,result)
+      }
       if (path==='/demo-api/images/approve') return send(200,await controller.imageApprovals.approve(value,sessionUser??'local',activeCsrf))
       if (imageRevoke) {
         if (Object.keys(value).length) return send(400,{error:'撤銷請求須為空物件'})
@@ -515,6 +528,7 @@ export function createApi(controller, {
       return send(404, { error: '不存在的操作' })
     } catch (error) {
       if (imageRoute) return imageError(error)
+      if (subnetRoute) return send(400,{error:'部署子網請求無法完成'})
       if (templateRoute) return sendBatchTemplateError(send, error)
       const publicBatchError = error.status >= 400 && error.status < 500
       if (autoRoute) return send(publicBatchError ? error.status : 500, {

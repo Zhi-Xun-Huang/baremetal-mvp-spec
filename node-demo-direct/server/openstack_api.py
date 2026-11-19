@@ -17,7 +17,7 @@ OPERATIONS = {
     'set_node_power_state': True, 'unset_node_maintenance': True,
     'set_node_raid_config': True, 'attach_vif_to_node': True,
     'detach_vif_from_node': True, 'create_network_port': True,
-    'delete_network_port': True,
+    'delete_network_port': True, 'update_subnet_pools': True,
 }
 # Ironic (ironic/common/neutron.py get_client) talks to Neutron with the requester's
 # token unless that token is system-scoped, then with its own service credentials.
@@ -28,7 +28,7 @@ ONBOARD = frozenset(('create_node', 'delete_node', 'get_driver',
                      'set_node_provision_state', 'attach_vif_to_node', 'detach_vif_from_node'))
 # Neutron port work on the provisioning network needs its owner project's member role
 # (fixed IP, MAC, port security). Uses the optional `network` credential when configured.
-NETWORK = frozenset(('get_port', 'network_ports', 'get_network', 'get_subnet', 'create_network_port', 'delete_network_port'))
+NETWORK = frozenset(('get_port', 'network_ports', 'get_network', 'get_subnet', 'create_network_port', 'delete_network_port', 'update_subnet_pools'))
 PHASES = {
     'get_node':'baremetal.node.show','find_node':'baremetal.node.show','nodes':'baremetal.node.list',
     'ports':'baremetal.port.list','port_groups':'baremetal.port.list','list_node_vifs':'baremetal.node.vif.list',
@@ -39,7 +39,7 @@ PHASES = {
     'unset_node_maintenance':'baremetal.node.maintenance.unset','set_node_raid_config':'baremetal.node.set',
     'attach_vif_to_node':'baremetal.node.vif.attach','detach_vif_from_node':'baremetal.node.vif.detach',
     'get_port':'port.show','network_ports':'port.list','get_network':'network.show','get_subnet':'subnet.show',
-    'create_network_port':'port.create','delete_network_port':'port.delete','get_image':'image.show','list_images':'image.list',
+    'create_network_port':'port.create','delete_network_port':'port.delete','update_subnet_pools':'subnet.set','get_image':'image.show','list_images':'image.list',
 }
 
 
@@ -354,6 +354,10 @@ class OpenStackApi:
 
     def get_subnet(self, subnet):
         return self._invoke('get_subnet', 'network', 'get_subnet', subnet)
+
+    def update_subnet_pools(self, subnet, pools, revision):
+        return self._invoke('update_subnet_pools', 'network', 'update_subnet', subnet,
+                            allocation_pools=pools, if_revision=revision)
 
     def create_network_port(self, **attrs):
         return port_view(self._invoke('create_network_port', 'network', 'create_port', **attrs))

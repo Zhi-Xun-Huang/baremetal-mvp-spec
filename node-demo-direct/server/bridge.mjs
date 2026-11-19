@@ -14,8 +14,11 @@ function workerProfile(bridge, action) {
 }
 
 const MAX_STDOUT_BYTES = 12 * 1024 ** 2
+const subnetActions = ['deploy-subnet-read', 'deploy-subnet-preview', 'deploy-subnet-update']
+for (const action of subnetActions) permitted.add(action)
 
 export function defaultTimeoutMs(action, isLocal = false) {
+  if (subnetActions.includes(action)) return 60_000
   if (onboarding.has(action)) return 120_000
   if (action === 'power') return 15 * 60_000  // soft power off waits up to 300 s plus readback
   if (['snapshot', 'catalog', 'glance-candidates', 'configdrive-read', 'deployment-proof', 'recycle-evidence', 'resume-job', 'hold_capture'].includes(action)) return 60_000

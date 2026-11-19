@@ -38,6 +38,98 @@ export interface ApproveGlanceImageRequest {
   raid1: boolean
 }
 
+export interface DeploySubnetPool {
+  start: string
+  end: string
+}
+
+export interface DeploySubnetInfo {
+  id: string
+  name: string
+  cidr: string
+  gatewayIp: string | null
+  dnsNameservers: string[]
+  ipVersion: number
+  allocationPools: DeploySubnetPool[]
+}
+
+export interface DeploySubnetUsage {
+  poolSize: number
+  used: number
+  free: number
+}
+
+export interface DeploySubnetPortMachine {
+  nodeUuid: string
+  nodeName: string
+}
+
+export interface DeploySubnetPort {
+  ip: string
+  portId: string
+  deviceOwner: string
+  deviceId: string
+  name: string
+  status: string
+  machine: DeploySubnetPortMachine | null
+  inPool: boolean
+}
+
+export interface DeploySubnetMachine {
+  nodeUuid: string
+  nodeName: string
+  deployIp: string | null
+  bmcAddress: string | null
+  deployIpInPool: boolean
+}
+
+export interface DeploySubnetResponse {
+  subnet: DeploySubnetInfo
+  poolsDigest: string
+  usage: DeploySubnetUsage
+  ports: DeploySubnetPort[]
+  machines: DeploySubnetMachine[]
+}
+
+export interface DeploySubnetPoolsRequest {
+  pools: DeploySubnetPool[]
+  expectedPoolsDigest: string
+  confirmed: true
+}
+
+export interface DeploySubnetPoolIssue {
+  code: string
+  message: string
+  ips?: string[]
+}
+
+export interface DeploySubnetPoolsPreviewResponse {
+  ok: boolean
+  errors: DeploySubnetPoolIssue[]
+  warnings: DeploySubnetPoolIssue[]
+  before: DeploySubnetPool[]
+  after: DeploySubnetPool[]
+  usage: DeploySubnetUsage
+}
+
+export interface DeploySubnetPoolsApplyResponse extends DeploySubnetPoolsPreviewResponse {
+  poolsDigest?: string
+}
+
+export class DeploySubnetApiError extends Error {
+  status: number
+  code?: string
+  issues?: DeploySubnetPoolIssue[]
+
+  constructor(message: string, status: number, code?: string, issues?: DeploySubnetPoolIssue[]) {
+    super(message)
+    this.name = 'DeploySubnetApiError'
+    this.status = status
+    this.code = code
+    this.issues = issues
+  }
+}
+
 const templatePath = '/batch-deploy/templates'
 let csrf = ''
 let selectedNode = ''
@@ -93,6 +185,35 @@ async function request<T>(path: string, method = 'GET', body?: unknown, ignoreNo
   return value as T
 }
 export const demoRequest=request
+async function networkRequest<T>(
+  path: string,
+  method: 'GET' | 'POST',
+  body?: unknown,
+  fallbackError = '無法讀取部署網路狀態，請稍後重試。',
+  allowStructuredFailure = false,
+): Promise<T> {
+  const response = await fetch('/demo-api' + path, {
+    method,
+    headers: demoHeaders(),
+    body: body === undefined ? undefined : JSON.stringify(body),
+  })
+  const value = await response.json().catch(() => null)
+  if (!response.ok) {
+    const obj = value && typeof value === 'object' ? (value as Record<string, unknown>) : null
+    if (allowStructuredFailure && obj && obj.ok === false && Array.isArray(obj.errors) && ('before' in obj || 'after' in obj || 'usage' in obj)) {
+      return obj as T
+    }
+    const code = typeof obj?.code === 'string' ? obj.code : undefined
+    const issues = Array.isArray(obj?.errors) ? (obj.errors as DeploySubnetPoolIssue[]) : undefined
+    const msg = typeof obj?.error === 'string' && obj.error.trim()
+      ? obj.error
+      : typeof obj?.message === 'string' && obj.message.trim()
+        ? obj.message
+        : fallbackError
+    throw new DeploySubnetApiError(msg, response.status, code, issues)
+  }
+  return value as T
+}
 export const demoApi = {
   async bootstrap() { selectedNode='';++selectionRevision;const value = await request<{ csrf: string; state: DemoState }>('/bootstrap'); csrf = value.csrf;selectedNode=value.state.machine.id; return value.state },
   async selectNode(id:string) {
@@ -119,6 +240,11 @@ export const demoApi = {
   glanceImages: () => request<GlanceImageListResponse>('/images/glance'),
   approveGlanceImage: (input: ApproveGlanceImageRequest) => request<GlanceImageItem>('/images/approve', 'POST', input),
   revokeGlanceImage: (id: string) => request<unknown>('/images/' + encodeURIComponent(id) + '/revoke', 'POST', {}),
+  deploySubnet: () => networkRequest<DeploySubnetResponse>('/network/deploy-subnet', 'GET', undefined, '無法讀取部署網路狀態，請稍後重試。'),
+  previewDeploySubnetPools: (input: DeploySubnetPoolsRequest) =>
+    networkRequest<DeploySubnetPoolsPreviewResponse>('/network/deploy-subnet/pools/preview', 'POST', input, '無法預覽分配範圍變更，請稍後重試。', true),
+  applyDeploySubnetPools: (input: DeploySubnetPoolsRequest) =>
+    networkRequest<DeploySubnetPoolsApplyResponse>('/network/deploy-subnet/pools', 'POST', input, '無法更新分配範圍，請查看目前狀態後再試。', true),
   prepare: (action: ActionId, imageId?: string, storageMode?: StorageMode,storageTarget?:StorageTarget) => request<ActionPlan>('/plans', 'POST', { action, ...(imageId ? { imageId } : {}), ...(storageMode ? { storageMode } : {}),...(storageTarget?{storageTarget}:{}) }),
   // forceOffFallback: operator opt-in to a hard power off when the OS ignores the ACPI request.
   execute: (plan: ActionPlan, confirmation: string, exclusiveWindow: boolean, overwriteDisks: boolean, forceOffFallback = false) =>
