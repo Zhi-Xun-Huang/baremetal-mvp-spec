@@ -1961,10 +1961,11 @@ function fmtDiskSize(bytes: number): string {
             @updated="onBurninUpdated"
             @error="msg => { actionError = msg }"
           />
-          <div v-if="operationalView && burninJob" class="burnin-job-log" data-testid="burnin-job-log">
-            <JobLogPanel :job="burninJob" :os-accepted="osAccepted" compact />
-          </div>
         </section>
+        <!-- The job log is its own card below the burn-in card, not nested inside it. -->
+        <div v-if="machine && !state.noNodes && operationalView && burninJob" class="burnin-job-log" data-testid="burnin-job-log">
+          <JobLogPanel :job="burninJob" :os-accepted="osAccepted" compact />
+        </div>
       </section>
 
       <!-- Batch operations: entries and the board live only in this tab -->

@@ -807,10 +807,11 @@ function historyFullDetail(item: Pick<BurninResult, 'jobId' | 'verdict' | 'level
   flex-wrap: wrap;
 }
 .burnin-title {
+  /* Same as the other card titles (.panel-head h3). */
   margin: 0;
-  font-size: 14px;
-  font-weight: 700;
-  color: var(--navy-900);
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text);
 }
 .burnin-actions {
   display: flex;
