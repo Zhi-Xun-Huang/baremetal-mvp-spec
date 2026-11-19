@@ -334,12 +334,13 @@ export function createApi(controller, {
     }
     if (req.method === 'GET' && path === '/demo-api/bootstrap') return send(200, { csrf: activeCsrf, ...(sessionUser ? { username: sessionUser } : {}), state: target.state() })
     if (req.method === 'GET' && path === '/demo-api/state') return send(200, target.state())
-    if(req.method==='GET' && /^\/api\/burnin\/[0-9a-f-]{36}\/report$/.test(path??'')){
+    // The public gateway forwards only /demo-api/*; /api/ is kept for older links.
+    if(req.method==='GET' && /^\/(?:demo-)?api\/burnin\/[0-9a-f-]{36}\/report$/.test(path??'')){
       // Fleet's public action facade deliberately has no raw report method.
       // A plain download link carries no X-Demo-Node header, so the report may belong to
       // another node than the default one. Job IDs are UUIDs: look in the named node
       // first, then in every node, and serve the first match.
-      const jobId=path.split('/')[3]
+      const jobId=path.split('/').at(-2)
       const named=controller.controllers?.get(req.headers['x-demo-node']??controller.defaultNode?.())??target
       const owners=[named,...(controller.controllers?.values?.()??[]),controller.legacy].filter((c,i,a)=>c&&a.indexOf(c)===i)
       let r=null

@@ -398,7 +398,7 @@ for (const verdict of ['pass', 'warn', 'fail', 'incomplete'] as const) {
     // Inventory baseline & report download link
     await expect(page.getByTestId('burnin-latest-inventory')).not.toHaveText('—')
     const downloadLink = page.getByTestId('burnin-report-download')
-    await expect(downloadLink).toHaveAttribute('href', `/api/burnin/${jobId}/report`)
+    await expect(downloadLink).toHaveAttribute('href', `/demo-api/burnin/${jobId}/report`)
 
     // History expansion
     const history = page.getByTestId('burnin-history')

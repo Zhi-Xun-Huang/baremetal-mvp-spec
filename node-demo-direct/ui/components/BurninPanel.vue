@@ -488,7 +488,7 @@ function historyFullDetail(item: Pick<BurninResult, 'jobId' | 'verdict' | 'level
           v-if="burnin.latest.reportAvailable"
           class="burnin-download"
           data-testid="burnin-report-download"
-          :href="`/api/burnin/${burnin.latest.jobId}/report`"
+          :href="`/demo-api/burnin/${burnin.latest.jobId}/report`"
           download="burnin-report.json"
         >
           {{ tr('下載報告 JSON') }}
@@ -618,7 +618,7 @@ function historyFullDetail(item: Pick<BurninResult, 'jobId' | 'verdict' | 'level
               <a
                 v-if="historyFullDetail(item)!.reportAvailable"
                 class="burnin-download"
-                :href="`/api/burnin/${item.jobId}/report`"
+                :href="`/demo-api/burnin/${item.jobId}/report`"
                 download="burnin-report.json"
               >
                 {{ tr('下載報告 JSON') }}
