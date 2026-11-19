@@ -292,10 +292,11 @@ Node 1,298 項（1,296 通過、0 失敗、2 既有 TODO）、Python 全過、`v
 ## 20. 跑測報告下載（gateway 路徑）修正（2026-11-19 02:59 UTC 部署）
 第 19 節部署後報告仍 404。根因：公開 gateway（`server/lan.mjs`）只轉送 `/demo-api/*`，報告連結為 `/api/burnin/{id}/report`，請求從未到達 API；此下載在正式環境從未成功過（開發測試不經 gateway）。修正：連結改為 `/demo-api/burnin/{id}/report`，伺服器兩種路徑皆接受（commit `1a28dcc`）。驗證：Node 1,300（1,298 通過、0 失敗）、跑測畫面測試 43／43；部署後經 gateway 測試新路徑回 401（已到達 API、需登入），舊路徑在 gateway 為 404。只更新 `server/server.mjs` 與 `dist`，備份 `/root/w21k-backup-202611190259.tgz`。
 
-## 21. 部署網路：顯示與修改分配範圍（2026-11-19，已提交、**未部署**）
+## 21. 部署網路：顯示與修改分配範圍（2026-11-19 提交；05:59 UTC 部署）
 - 使用者決定：在 Demo 顯示部署 IP 所在的 Neutron 子網，並可修改其分配範圍（allocation_pools）；IPA 用的 DHCP 範圍（Kolla 設定）不在 Demo 修改。
 - T135（codex 後端）：`GET /demo-api/network/deploy-subnet`；`POST .../pools/preview`（不寫入）與 `POST .../pools`。只能修改設定中那一個子網的 allocation_pools；檢查 CIDR、起訖、重疊、網段頭尾、gateway、BMC、主機位址、不得排除範圍內已使用的 IP（部署 IP 落在範圍外只警告）；批次、全自動、行政工作、任何節點工作未結束時拒絕；digest＋Neutron `if_revision` 條件寫入、讀回一次、不重試；`deploy_subnet_audit` 稽核（送出前持久化）。
 - T136（agy 畫面）：側邊欄「部署網路」分頁（摘要、機器表、已用 IP 表、預覽／確認修改對話框）。
 - T137 審查（claude）：blocker 0、should-fix 1、nit 2。should-fix（送出修改遇 409 業務拒絕時畫面只顯示籠統訊息）由主 agent 修正並補測試（修正前失敗、修正後通過）。nit：BMC 若為主機名稱不會被擋（目前皆為 IP）；`if_revision` 依賴 Neutron 支援，不支援時安全停止不送出。
 - 驗證（主 agent 於合併後版本）：Node 1,303（1,301 通過、0 失敗、2 既有 TODO）、Python 365、`vue-tsc`、語系無重複鍵、Playwright 完整 UI 501／501（修正前）、修正後部署網路規格 6／6。
 - 待實機確認：Neutron 權限是否允許修改子網、port 可見度、`if_revision` 支援。部署後第一次使用建議先預覽。
+- 部署（2026-11-19 05:59 UTC，使用者指示「可以部屬了」）：更新 `bridge.mjs`、`fleet.mjs`、`openstack_api.py`、`remote.py`、`server.mjs`，新增 `deploy-subnet.mjs`、`deploy_subnet.py`，更新 `dist`。部署前確認主機檔案等於 `1a28dcc`、無執行中工作與流程。備份 `/root/w21l-backup-202611190559.tgz`。部署後服務 active、檔案核對通過、無錯誤日誌、`deploy_subnet_audit` 資料表已建立。主機為 `AIDC_BRIDGE_MODE=local`，`worker.py` 會把 `server/` 加入 `sys.path`，`remote.py` 可載入 `deploy_subnet.py`（SSH 模式則不行，若改回 SSH 模式需另行處理）。實機讀取與修改尚待操作者首次使用確認。
