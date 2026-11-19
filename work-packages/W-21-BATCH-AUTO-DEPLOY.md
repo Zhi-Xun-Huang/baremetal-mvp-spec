@@ -288,3 +288,6 @@ Node 1,298 項（1,296 通過、0 失敗、2 既有 TODO）、Python 全過、`v
 - 跑測頁版面（主 agent，使用者回報）：工作日誌卡片原本被包在 GPU 跑測卡片內，改為其下方的獨立卡片；GPU 跑測標題改為與其他卡片相同（16px／600）。
 - 驗證：Node 1,299 項（1,297 通過、0 失敗、2 既有 TODO）；Playwright 完整 UI 496／496（版面修正前）；版面修正後跑測相關與 demo 規格 104／104；`vue-tsc` 通過。
 - 部署：使用者指示「部屬」。更新 8 個 server 檔、新增 `image-approvals.mjs`、更新 `dist`；部署前確認主機檔案等於 `22b50e4`、無執行中工作與流程。備份 `/root/w21j-backup-202611190231.tgz`。部署後服務 active、檔案核對通過、無錯誤日誌、`approved_images` 資料表已建立。
+
+## 20. 跑測報告下載（gateway 路徑）修正（2026-11-19 02:59 UTC 部署）
+第 19 節部署後報告仍 404。根因：公開 gateway（`server/lan.mjs`）只轉送 `/demo-api/*`，報告連結為 `/api/burnin/{id}/report`，請求從未到達 API；此下載在正式環境從未成功過（開發測試不經 gateway）。修正：連結改為 `/demo-api/burnin/{id}/report`，伺服器兩種路徑皆接受（commit `1a28dcc`）。驗證：Node 1,300（1,298 通過、0 失敗）、跑測畫面測試 43／43；部署後經 gateway 測試新路徑回 401（已到達 API、需登入），舊路徑在 gateway 為 404。只更新 `server/server.mjs` 與 `dist`，備份 `/root/w21k-backup-202611190259.tgz`。
