@@ -396,9 +396,12 @@ onBeforeUnmount(() => { clearTimeout(keepTimer); clearTimeout(retentionTimer); u
       <p v-if="phase === 'disconnected'" class="kvm-note is-error" data-testid="kvm-disconnect-reason">{{ reason ? tr(reason) : tr('連線已關閉') }}</p>
 
       <p v-if="!operational" class="kvm-note">{{ tr('目前預覽的機器不是操作節點；請先切換到此機器，再開啟內嵌主控台。') }}</p>
-      <div v-else-if="!live && retained" class="kvm-login">
-        <span data-testid="kvm-retained">{{ tr('已登入（{minutes} 分鐘內未使用會自動登出）', { minutes: idleMinutes }) }}</span>
-        <el-button type="primary" :disabled="!canConnect" :loading="phase === 'requesting'" data-testid="kvm-resume" @click="connect">{{ tr('連線') }}</el-button>
+      <div v-else-if="!live && retained" class="kvm-login kvm-retained-row" data-testid="kvm-retained-row">
+        <span class="kvm-retained-text" data-testid="kvm-retained">{{ tr('BMC 已登入（保留中，{minutes} 分鐘未使用會自動登出）', { minutes: idleMinutes }) }}</span>
+        <div class="kvm-retained-actions">
+          <el-button type="primary" :disabled="!canConnect" :loading="phase === 'requesting'" data-testid="kvm-resume" @click="connect">{{ tr('連線') }}</el-button>
+          <el-button type="danger" plain :disabled="!canUseKvm || checkingRetention || pending || loggingOut" data-testid="kvm-logout" @click="logout">{{ tr('登出') }}</el-button>
+        </div>
       </div>
       <form v-else-if="!live" class="kvm-login" data-testid="kvm-login" @submit.prevent="connect">
         <el-input v-model="username" class="kvm-field" name="username" :placeholder="tr('BMC 帳號')" :aria-label="tr('BMC 帳號')" autocomplete="username" :disabled="phase === 'requesting'" data-testid="kvm-username" />
@@ -408,9 +411,6 @@ onBeforeUnmount(() => { clearTimeout(keepTimer); clearTimeout(retentionTimer); u
         </el-button>
       </form>
       <p v-if="loginError" class="kvm-note is-error" data-testid="kvm-error">{{ loginError }}</p>
-      <div v-if="operational && retained && !live" class="kvm-login">
-        <el-button size="small" type="danger" plain :disabled="!canUseKvm || checkingRetention || pending || loggingOut" data-testid="kvm-logout" @click="logout">{{ tr('登出 BMC') }}</el-button>
-      </div>
 
       <div v-if="live" class="kvm-toolbar">
         <select v-model="scaleMode" data-testid="kvm-scale" :aria-label="tr('主控台縮放')" class="kvm-scale">
@@ -429,7 +429,7 @@ onBeforeUnmount(() => { clearTimeout(keepTimer); clearTimeout(retentionTimer); u
         </el-dropdown>
         <el-button size="small" :disabled="phase !== 'connected'" data-testid="kvm-fullscreen" @click="fullscreen">{{ tr('全螢幕') }}</el-button>
         <el-button size="small" type="danger" plain data-testid="kvm-disconnect" @click="disconnect">{{ tr('中斷連線') }}</el-button>
-        <el-button size="small" type="danger" plain :disabled="!canUseKvm || loggingOut" data-testid="kvm-logout" @click="logout">{{ tr('登出 BMC') }}</el-button>
+        <el-button size="small" type="danger" plain :disabled="!canUseKvm || loggingOut" data-testid="kvm-logout" @click="logout">{{ tr('登出') }}</el-button>
       </div>
       <div v-if="live" class="kvm-text-row" data-testid="kvm-text-row">
         <el-input v-model="textDraft" class="kvm-text-input" size="small" maxlength="512" show-word-limit clearable :disabled="!inputReady || typing"
@@ -477,6 +477,8 @@ onBeforeUnmount(() => { clearTimeout(keepTimer); clearTimeout(retentionTimer); u
 :global(.kvm-power-danger) { color: var(--el-color-danger) !important; }
 .kvm-scale { max-width: 100%; padding: 4px 8px; border: 1px solid var(--el-border-color); border-radius: 4px; color: var(--el-text-color-primary); background: var(--el-bg-color); }
 .kvm-login { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 0 0 10px; }
+.kvm-retained-text { font-size: 13px; color: var(--text); }
+.kvm-retained-actions { display: inline-flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .kvm-field { width: 200px; max-width: 100%; }
 .kvm-toolbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 0 0 10px; }
 .kvm-toolbar .el-button, .kvm-login .el-button { margin-left: 0; }

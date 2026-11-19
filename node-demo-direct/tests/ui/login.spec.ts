@@ -112,3 +112,59 @@ test('unauthenticated bootstrap renders LoginPanel, displays login errors, and t
   await expect(page.locator('.machine-name')).toContainText('SYN-NODE-01')
   expect(loginBodies).toHaveLength(2)
 })
+
+async function mockUnauth(page: import('@playwright/test').Page) {
+  await page.route('**/demo-api/**', route =>
+    route.fulfill({
+      status: 401,
+      contentType: 'application/json',
+      body: JSON.stringify({ error: '請先登入平台', authenticated: false }),
+    }),
+  )
+}
+
+test('LoginPanel displays platform intro side-by-side on wide screens and stacks cleanly at 390px', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await mockUnauth(page)
+  await page.goto('/')
+
+  const intro = page.getByTestId('login-intro')
+  const panel = page.getByTestId('login-panel')
+  await expect(intro).toBeVisible()
+  await expect(panel).toBeVisible()
+  await expect(intro).toContainText('AIDC BMaaS')
+  await expect(intro).toContainText('裸機即服務平台')
+  await expect(intro).toContainText('全自動部署')
+  await expect(intro).toContainText('GPU 跑測')
+  await expect(intro).toContainText('KVM 遠端主控台')
+
+  const [wideIntro, widePanel] = await Promise.all([intro.boundingBox(), panel.boundingBox()])
+  expect(wideIntro!.x + wideIntro!.width).toBeLessThanOrEqual(widePanel!.x)
+  expect(Math.abs(wideIntro!.y - widePanel!.y)).toBeLessThan(4)
+
+  await page.setViewportSize({ width: 390, height: 844 })
+  const [narrowIntro, narrowPanel] = await Promise.all([intro.boundingBox(), panel.boundingBox()])
+  expect(narrowIntro!.y + narrowIntro!.height).toBeLessThanOrEqual(narrowPanel!.y)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+})
+
+test('LoginPanel supports English and dark mode without untranslated Chinese', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.addInitScript(() => {
+    localStorage.setItem('aidc-ui-locale', 'en')
+    localStorage.setItem('aidc-ui-theme', 'dark')
+  })
+  await mockUnauth(page)
+  await page.goto('/')
+
+  const shell = page.getByTestId('login-shell')
+  await expect(shell).toBeVisible()
+  await expect(page.locator('html')).toHaveAttribute('lang', 'en')
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+  await expect(shell).toContainText('Bare Metal as a Service Platform')
+  await expect(shell).toContainText('KVM Remote Console')
+  await expect(shell).not.toContainText(/\p{Script=Han}/u)
+
+  const bg = await shell.evaluate(el => getComputedStyle(el).backgroundColor)
+  expect(bg).not.toBe('rgb(255, 255, 255)')
+})

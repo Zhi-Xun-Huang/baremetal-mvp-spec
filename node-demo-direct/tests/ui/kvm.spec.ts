@@ -401,79 +401,60 @@ function longKvmLog(): DemoState['jobs'] {
   }]
 }
 
-test('the KVM job log sits above the console, scrolls internally and keeps its collapse state', async ({ page }) => {
+test('the KVM job log sits side-by-side with the console on wide screens, matches its height and scrolls internally without a collapse toggle', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await fakeKvm(page, { jobs: longKvmLog() })
   await openKvm(page)
   await connect(page)
   await expect(page.getByTestId('kvm-status')).toHaveText('已連線')
-  const machine = page.getByTestId('machine-card')
   const log = page.getByTestId('kvm-job-log')
   const content = page.getByTestId('kvm-log-content')
-  const toggle = page.getByTestId('kvm-log-toggle')
   const main = page.locator('.kvm-main')
   const screen = page.getByTestId('kvm-screen')
-  await expect(toggle).toHaveAttribute('aria-expanded', 'true')
-  await expect(toggle).toHaveAttribute('title', '收合工作日誌，讓主控台往上移')
+
+  await expect(page.getByTestId('kvm-log-toggle')).toHaveCount(0)
+  await expect(content).toBeVisible()
   await expect(content).toContainText('合成盤點事件 32')
+  expect(await page.evaluate(() => localStorage.getItem('aidc-demo-kvm-log'))).toBeNull()
+
   await page.evaluate(() => window.scrollTo(0, 0))
-  const [machineBox, logBox, expanded, screenBox] = await Promise.all([
-    machine.boundingBox(), log.boundingBox(), main.boundingBox(), screen.boundingBox(),
+  const [logBox, mainBox, screenBox] = await Promise.all([
+    log.boundingBox(), main.boundingBox(), screen.boundingBox(),
   ])
-  expect(machineBox!.y + machineBox!.height).toBeLessThanOrEqual(logBox!.y)
-  expect(logBox!.y + logBox!.height).toBeLessThanOrEqual(expanded!.y)
-  expect(Math.abs(logBox!.width - expanded!.width)).toBeLessThan(4)
+  expect(Math.abs(mainBox!.y - logBox!.y)).toBeLessThan(4)
+  expect(mainBox!.x + mainBox!.width).toBeLessThanOrEqual(logBox!.x)
+  expect(mainBox!.width).toBeGreaterThan(logBox!.width)
+  expect(Math.abs(logBox!.height - mainBox!.height)).toBeLessThanOrEqual(4)
   expect(screenBox!.y).toBeGreaterThanOrEqual(0)
   expect(screenBox!.y).toBeLessThan(900)
 
   const logSize = await content.evaluate(el => ({ visible: el.clientHeight, total: el.scrollHeight }))
-  expect(logSize.visible).toBeLessThanOrEqual(240)
   expect(logSize.total).toBeGreaterThan(logSize.visible)
   await content.press('End')
   await expect.poll(() => content.evaluate(el => el.scrollTop)).toBeGreaterThan(0)
   await content.press('Home')
   await expect.poll(() => content.evaluate(el => el.scrollTop)).toBe(0)
-  await page.evaluate(() => window.scrollTo(0, 0))
-  const screenshotDir = process.env.AIDC_T73_SCREENSHOTS
-  if (screenshotDir) await page.screenshot({ path: join(screenshotDir, 'kvm-log-expanded.png'), animations: 'disabled' })
-
-  await toggle.click()
-  await expect(toggle).toHaveAttribute('aria-expanded', 'false')
-  await expect(log.getByRole('heading', { name: '工作日誌' })).toBeVisible()
-  await expect(toggle).toHaveText('工作日誌')
-  await expect(content).toHaveCount(0)
-  await page.evaluate(() => window.scrollTo(0, 0))
-  const collapsed = (await main.boundingBox())!
-  expect(collapsed.y).toBeLessThan(expanded!.y)
-  expect((await screen.boundingBox())!.y).toBeLessThan(screenBox!.y)
-  if (screenshotDir) await page.screenshot({ path: join(screenshotDir, 'kvm-log-collapsed.png'), animations: 'disabled' })
-
-  await page.reload()
-  await expect(toggle).toHaveAttribute('aria-expanded', 'false')
-  await expect(content).toHaveCount(0)
-  await toggle.click()
-  await expect(toggle).toHaveAttribute('aria-expanded', 'true')
-  await expect(content).toContainText('合成盤點事件 32')
-  await page.evaluate(() => window.scrollTo(0, 0))
-  expect(Math.abs((await main.boundingBox())!.y - expanded!.y)).toBeLessThan(4)
-  await page.getByTestId('language-toggle').click()
-  await expect(toggle).toHaveAttribute('title', 'Collapse the job log to move the console up')
 })
 
-test('the KVM job log and console fit a 390px viewport in both log states', async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 844 })
+test('the KVM job log stacks below the console on narrow viewports and fits 390px without horizontal overflow', async ({ page }) => {
+  await page.setViewportSize({ width: 850, height: 900 })
   await fakeKvm(page, { jobs: longKvmLog() })
   await openKvm(page)
   await connect(page)
   await expect(page.getByTestId('kvm-status')).toHaveText('已連線')
-  const toggle = page.getByTestId('kvm-log-toggle')
+
+  const main = page.locator('.kvm-main')
+  const log = page.getByTestId('kvm-job-log')
   const content = page.getByTestId('kvm-log-content')
-  const pageWidth = () => page.evaluate(() => document.documentElement.scrollWidth)
-  await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+  await expect(page.getByTestId('kvm-log-toggle')).toHaveCount(0)
   await expect(content).toBeVisible()
-  expect(await pageWidth()).toBeLessThanOrEqual(390)
+
+  const [main850, log850] = await Promise.all([main.boundingBox(), log.boundingBox()])
+  expect(main850!.y + main850!.height).toBeLessThanOrEqual(log850!.y)
+
+  await page.setViewportSize({ width: 390, height: 844 })
+  const [main390, log390] = await Promise.all([main.boundingBox(), log.boundingBox()])
+  expect(main390!.y + main390!.height).toBeLessThanOrEqual(log390!.y)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
   expect(await content.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0)
-  await toggle.click()
-  await expect(toggle).toHaveAttribute('aria-expanded', 'false')
-  expect(await pageWidth()).toBeLessThanOrEqual(390)
 })

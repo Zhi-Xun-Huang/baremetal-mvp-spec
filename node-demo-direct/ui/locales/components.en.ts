@@ -1,8 +1,8 @@
 const componentsEn: Record<string, string> = {
-  '已登入（{minutes} 分鐘內未使用會自動登出）': 'Signed in (signs out after {minutes} minutes of inactivity)',
+  'BMC 已登入（保留中，{minutes} 分鐘未使用會自動登出）': 'BMC signed in (retained, auto sign-out after {minutes} minutes of inactivity)',
   'BMC 工作階段已失效，請重新登入。': 'The BMC session has expired. Sign in again.',
   '無法處理 BMC 保留工作階段。': 'Could not access the retained BMC session.',
-  '登出 BMC': 'Sign out of BMC',
+  '登出': 'Sign out',
   '按「連線」開啟主控台。': 'Select Connect to open the console.',
   '此節點正在登入 BMC，請稍候': 'A BMC sign-in for this node is in progress.',
   '選擇 ConfigDrive 範本': 'Select a ConfigDrive template',
@@ -1095,6 +1095,10 @@ const componentsEn: Record<string, string> = {
   "已撤銷映像核准。": "Image approval revoked.",
   "請填寫發行版（distro）與顯示名稱（variant）。": "Please enter both distro and display name (variant).",
   '取自 Glance 映像的 os_distro 屬性': 'Taken from the Glance image os_distro property',
+  // T133 LoginPanel
+  '裸機即服務平台': 'Bare Metal as a Service Platform',
+  '透過網頁管理 GPU 伺服器的完整生命週期——入庫、盤點、擦除、部署作業系統、驗收與回收，支援批次與全自動部署、GPU 跑測與遠端主控台。': 'Manage the full GPU server lifecycle through the web—enrollment, inventory, disk erase, OS deployment, acceptance, and recycling, with batch and full-auto deploy, GPU burn-in, and remote console.',
+  'KVM 遠端主控台': 'KVM Remote Console',
 }
 
 export default componentsEn

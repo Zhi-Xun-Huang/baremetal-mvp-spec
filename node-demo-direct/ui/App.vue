@@ -1313,11 +1313,6 @@ const activeTab = ref<TabId>(storedTab())
 watch(activeTab, tab => { try { sessionStorage.setItem(TAB_KEY, tab) } catch { /* not persisted */ } })
 // Batch, image and asset-record tabs are not about the operated machine.
 const showMachineCard = computed(() => !['batch', 'images', 'asset'].includes(activeTab.value))
-const KVM_LOG_KEY = 'aidc-demo-kvm-log'
-// Per-viewer preference: collapsing the job log brings the console higher on the page.
-function storedKvmLogOpen(): boolean { try { return localStorage.getItem(KVM_LOG_KEY) !== 'collapsed' } catch { return true } }
-const kvmLogOpen = ref(storedKvmLogOpen())
-watch(kvmLogOpen, open => { try { localStorage.setItem(KVM_LOG_KEY, open ? 'open' : 'collapsed') } catch { /* not persisted */ } })
 const CARD_KEY = 'aidc-demo-machine-card'
 function storedCardOpen(): boolean { try { return localStorage.getItem(CARD_KEY) !== 'collapsed' } catch { return true } }
 const machineCardOpen = ref(storedCardOpen())
@@ -1937,13 +1932,16 @@ function fmtDiskSize(bytes: number): string {
       <!-- KVM -->
       <section v-show="activeTab === 'kvm'" role="tabpanel">
         <div class="kvm-layout" data-testid="kvm-layout">
+          <div class="kvm-main">
+            <KvmPanel :key="activeAssetId" :bmc-url="machine?.bmcUrl ?? ''" :busy="anyBusy" :active="activeTab === 'kvm'" :operational="operationalView" :node-id="machine?.id ?? ''" :power-state="machine?.powerState ?? ''"
+              :power="operationalView && !state.noNodes ? state.power : undefined" :power-busy="anyBusy || !!runningJob(state)" @power="onPower" />
+          </div>
           <!-- Same latest job as the flow tab; mounted only on this tab to avoid duplicate test ids. -->
           <section class="panel-card kvm-log-card" aria-labelledby="kvm-log-title" data-testid="kvm-job-log">
             <div class="panel-head kvm-log-head">
               <h3 id="kvm-log-title">{{ tr('工作日誌') }}</h3>
-              <el-button size="small" data-testid="kvm-log-toggle" :aria-expanded="kvmLogOpen" :title="tr(kvmLogOpen ? '收合工作日誌，讓主控台往上移' : '展開工作日誌')" @click="kvmLogOpen = !kvmLogOpen">{{ tr(kvmLogOpen ? '收合日誌' : '工作日誌') }}</el-button>
             </div>
-            <div v-if="activeTab === 'kvm' && kvmLogOpen" class="kvm-log-content" role="region" aria-labelledby="kvm-log-title" tabindex="0" data-testid="kvm-log-content">
+            <div v-if="activeTab === 'kvm'" class="kvm-log-content" role="region" aria-labelledby="kvm-log-title" tabindex="0" data-testid="kvm-log-content">
               <JobLogPanel
                 :job="operationalView ? latestJob : null"
                 :os-accepted="osAccepted"
@@ -1953,10 +1951,6 @@ function fmtDiskSize(bytes: number): string {
               />
             </div>
           </section>
-          <div class="kvm-main">
-            <KvmPanel :key="activeAssetId" :bmc-url="machine?.bmcUrl ?? ''" :busy="anyBusy" :active="activeTab === 'kvm'" :operational="operationalView" :node-id="machine?.id ?? ''" :power-state="machine?.powerState ?? ''"
-              :power="operationalView && !state.noNodes ? state.power : undefined" :power-busy="anyBusy || !!runningJob(state)" @power="onPower" />
-          </div>
         </div>
       </section>
 
@@ -2385,20 +2379,47 @@ function fmtDiskSize(bytes: number): string {
 }
 .kvm-layout {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
+  grid-template-columns: minmax(0, 2fr) minmax(280px, 1fr);
   gap: 14px;
+  align-items: stretch;
+}
+.kvm-main {
+  min-width: 0;
+}
+.kvm-main :deep(.panel-card) {
+  margin-bottom: 0;
 }
 .kvm-log-card {
   margin-bottom: 0;
   padding-block: 12px;
+  display: flex;
+  flex-direction: column;
+  height: 0;
+  min-height: 100%;
+  overflow: hidden;
 }
 .kvm-log-head {
   margin-bottom: 0;
+  flex: 0 0 auto;
 }
 .kvm-log-content {
   margin-top: 8px;
-  max-height: min(240px, 18vh);
+  flex: 1 1 0;
+  min-height: 0;
   overflow: auto;
   overflow-wrap: anywhere;
+}
+@media (max-width: 900px) {
+  .kvm-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .kvm-log-card {
+    height: auto;
+    min-height: 0;
+  }
+  .kvm-log-content {
+    flex: 0 1 auto;
+    max-height: min(260px, 32vh);
+  }
 }
 </style>

@@ -64,20 +64,36 @@ async function open(page: Page, baseURL: string, options: { retained: boolean; i
   return { calls, streams }
 }
 
-test('retained KVM connects directly, keeps sign-in on disconnect, and can sign out', async ({ page, baseURL }) => {
+test('retained KVM connects directly, places status, connect and sign-out on one row, keeps sign-in on disconnect, and can sign out', async ({ page, baseURL }) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
   const { calls, streams } = await open(page, baseURL!, { retained: true })
-  await expect(page.getByTestId('kvm-retained')).toContainText('15 分鐘')
+  const retainedText = page.getByTestId('kvm-retained')
+  const resumeBtn = page.getByTestId('kvm-resume')
+  const logoutBtn = page.getByTestId('kvm-logout')
+  await expect(retainedText).toHaveText('BMC 已登入（保留中，15 分鐘未使用會自動登出）')
+  await expect(logoutBtn).toHaveText('登出')
   await expect(page.getByTestId('kvm-password')).toHaveCount(0)
+
+  // Status text, Connect button, and Sign-out button sit on the same row
+  const [textBox, resumeBox, logoutBox] = await Promise.all([
+    retainedText.boundingBox(), resumeBtn.boundingBox(), logoutBtn.boundingBox(),
+  ])
+  expect(Math.abs(textBox!.y - resumeBox!.y)).toBeLessThan(12)
+  expect(Math.abs(resumeBox!.y - logoutBox!.y)).toBeLessThan(4)
+  expect(resumeBox!.x + resumeBox!.width).toBeLessThanOrEqual(logoutBox!.x)
+
   expect(streams).toHaveLength(0)
-  await page.getByTestId('kvm-resume').click()
+  await resumeBtn.click()
   await expect.poll(() => streams).toEqual([ticket])
   expect(calls.find(call => call.action === 'resume')).toEqual({ action: 'resume', body: {}, node, csrf })
   expect(calls.some(call => call.action === 'session')).toBe(false)
+  await expect(logoutBtn).toBeVisible()
   await page.getByTestId('kvm-disconnect').click()
-  await expect(page.getByTestId('kvm-retained')).toBeVisible()
-  await page.getByTestId('kvm-logout').click()
+  await expect(retainedText).toBeVisible()
+  await logoutBtn.click()
   await expect(page.getByTestId('kvm-password')).toHaveValue('')
-  await expect(page.getByTestId('kvm-resume')).toHaveCount(0)
+  await expect(resumeBtn).toHaveCount(0)
+  await expect(logoutBtn).toHaveCount(0)
   expect(calls.find(call => call.action === 'logout')).toEqual({ action: 'logout', body: {}, node, csrf })
 })
 
@@ -107,6 +123,6 @@ test('retained KVM controls fit a 390px English dark page', async ({ page, baseU
   await expect(page.locator('html')).toHaveAttribute('lang', 'en')
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
   await expect(page.getByTestId('kvm-retained')).toContainText('15 minutes of inactivity')
-  await expect(page.getByRole('button', { name: 'Sign out of BMC' })).toBeVisible()
+  await expect(page.getByTestId('kvm-logout')).toHaveText('Sign out')
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
 })
