@@ -22,10 +22,11 @@ import { isBmcVideo } from './hardware'
 // then walks the normal prepare -> confirm path, which yields a new plan and a
 // new job. The original job record and any partial effects stay as they are.
 import { computed, h, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage, ElMessageBox, ElNotification, type NotificationHandle } from 'element-plus'
 import { tr, locale, setLocale } from './i18n'
 import { theme, toggleTheme } from './theme'
 import { demoApi, operationId } from './client'
+import { BurninAlertTracker, fallbackBurninAlert, resolveBurninAlert, type BurninAlertPayload } from './burnin-alerts'
 import type { ActionId, ActionPlan, Acceptance, AssetMetadata, BatchAutoDeployStatus, BatchDeployBatch, DemoState, GpuDetail, Job, Stage, StorageMode,StorageTarget,PowerTarget } from '../contracts/demo-api'
 import FlowPanel from './components/FlowPanel.vue'
 import KvmPanel from './components/KvmPanel.vue'
@@ -61,6 +62,7 @@ type RetryJob = Job & { retryOf?: string | null; retriedBy?: string | null }
 const state = ref<DemoState | null>(null)
 const otherFleetBlockers=computed(()=>{const s=state.value;return s?.fleetBlockers?.filter(b=>b.nodeUuid!==s.machine.id)??[]})
 const fleetRunning=computed(()=>state.value?.fleetBlockers?.some(b=>['queued','running'].includes(b.status))??false)
+const burninRunning=computed(()=>Boolean(state.value?.burnin?.running))
 const fleetActionLabels:Record<string,string>={power:'電源操作',burnin:'GPU 跑測',burnin_finish:'結束 GPU 跑測',prepare:'準備機器',inspect:'硬體盤點',erase:'磁碟擦除與儲存配置',ready:'網路與部署準備',deploy:'部署作業系統',recycle:'退役回收',decommission:'退出並刪除機器',enroll:'入庫建檔'}
 const fleetActionLabel=(action:string)=>fleetActionLabels[action]?tr(fleetActionLabels[action]!):action
 const hasCurrentDeployment=computed(()=>{const s=state.value;return !!s?.jobs.some(j=>j.action==='deploy'&&j.status==='completed'&&(j.cycleNumber??s.cycle?.number)===s.cycle?.number)})
@@ -172,6 +174,113 @@ function onBurninUpdated(next:DemoState) {
   actionError.value=''
   schedulePoll()
 }
+
+/* ---------- burn-in finish notifications (read-only observation) ---------- */
+const burninAlertTracker = new BurninAlertTracker()
+const openBurninNotifications = new Set<NotificationHandle>()
+const baseDocumentTitle = typeof document !== 'undefined' && document.title ? document.title : 'AIDC BMaaS'
+const hasBackgroundBurninAlert = ref(false)
+
+function syncDocumentTitle() {
+  if (typeof document === 'undefined') return
+  document.title = hasBackgroundBurninAlert.value ? `${tr('（跑測完成）')}${baseDocumentTitle}` : baseDocumentTitle
+}
+
+watch(locale, () => {
+  if (hasBackgroundBurninAlert.value) syncDocumentTitle()
+})
+
+async function viewBurninResult(nodeUuid: string, close?: () => void) {
+  const current = state.value
+  if (!current) return
+  if (nodeUuid && nodeUuid !== current.machine.id) {
+    if (current.fleetEnabled && switchBusy.value) return
+    await onSelectMachine(nodeUuid)
+    if (current.fleetEnabled && state.value?.machine.id !== nodeUuid) return
+  } else if (!current.fleetEnabled) {
+    selectedAssetId.value = current.machine.id
+  }
+  activeTab.value = 'burnin'
+  close?.()
+}
+
+function showBurninAlert(payload: BurninAlertPayload) {
+  if (unmounted) return
+  if (typeof document !== 'undefined' && document.hidden) {
+    hasBackgroundBurninAlert.value = true
+    syncDocumentTitle()
+  }
+  let handle: NotificationHandle | null = null
+  const close = () => { handle?.close() }
+  const contentRows = [
+    h('div', { class: 'burnin-alert-row' }, [
+      h('strong', { class: 'burnin-alert-machine', 'data-testid': 'burnin-alert-machine' }, payload.nodeName),
+      h('span', { class: `burnin-alert-badge burnin-alert-badge--${payload.tone}`, 'data-testid': 'burnin-alert-result' }, tr(payload.resultKey)),
+    ]),
+    ...(payload.fallbackMessageKey
+      ? [h('div', { class: 'burnin-alert-fallback', 'data-testid': 'burnin-alert-fallback' }, tr(payload.fallbackMessageKey, { name: payload.nodeName }))]
+      : []),
+  ]
+  handle = ElNotification({
+    title: tr(payload.titleKey),
+    type: payload.type,
+    duration: 0,
+    position: 'top-right',
+    customClass: `burnin-alert-notification burnin-alert--${payload.tone}`,
+    onClose: () => {
+      if (handle) openBurninNotifications.delete(handle)
+    },
+    message: h(
+      'div',
+      {
+        class: 'burnin-alert-body',
+        'data-testid': `burnin-alert-${payload.jobId}`,
+        'data-burnin-tone': payload.tone,
+      },
+      [
+        ...contentRows,
+        h('div', { class: 'burnin-alert-time', 'data-testid': 'burnin-alert-time' }, tr('結束時間：{time}', { time: fmtTime(payload.finishedAt) })),
+        h('div', { class: 'burnin-alert-actions' }, [
+          h(
+            'button',
+            {
+              type: 'button',
+              class: 'el-button el-button--primary el-button--small burnin-alert-view-btn',
+              'data-testid': 'burnin-alert-view',
+              onClick: () => { void viewBurninResult(payload.nodeUuid, close) },
+            },
+            tr('查看結果'),
+          ),
+        ]),
+      ],
+    ),
+  })
+  openBurninNotifications.add(handle)
+}
+
+watch(state, next => {
+  if (!next || unmounted) return
+  const { currentNodeFinished, otherNodeFinished } = burninAlertTracker.observe(next)
+  for (const payload of currentNodeFinished) {
+    showBurninAlert(payload)
+  }
+  for (const tracked of otherNodeFinished) {
+    void demoApi.nodeState(tracked.nodeUuid).then(
+      remoteState => {
+        if (unmounted) return
+        if (remoteState.machine?.id !== tracked.nodeUuid) {
+          showBurninAlert(fallbackBurninAlert(tracked))
+          return
+        }
+        showBurninAlert(resolveBurninAlert(tracked, remoteState))
+      },
+      () => {
+        if (unmounted) return
+        showBurninAlert(fallbackBurninAlert(tracked))
+      },
+    )
+  }
+})
 /* ---------- KVM power control ---------- */
 const POWER_CONFIRM:Record<PowerTarget,{title:string;body:string}>={
   on:{title:'開機',body:'對 {name} 送出開機指令。開機後會依目前 Ironic 狀態從網路或硬碟啟動。'},
@@ -765,7 +874,7 @@ function runningJob(s: DemoState | null): Job | null {
 // GET /state only, never a resend of any action.
 async function pollState() {
   const current = state.value
-  if (!current || (!runningJob(current) && !fleetRunning.value && !awaitingState.value)) { stopPolling(); return }
+  if (!current || (!runningJob(current) && !fleetRunning.value && !burninRunning.value && !awaitingState.value)) { stopPolling(); return }
   const epoch = reconcileEpoch
   try {
     const next = await demoApi.state()
@@ -790,7 +899,7 @@ async function pollState() {
 function schedulePoll() {
   stopPolling()
   if (unmounted) return
-  if (runningJob(state.value) || fleetRunning.value || awaitingState.value) pollTimer = window.setTimeout(pollState, POLL_MS)
+  if (runningJob(state.value) || fleetRunning.value || burninRunning.value || awaitingState.value) pollTimer = window.setTimeout(pollState, POLL_MS)
 }
 
 async function loadInitialBootstrap() {
@@ -839,6 +948,10 @@ onBeforeUnmount(() => {
   stopBatchPolling()
   stopAutoRefresh()
   document.removeEventListener('visibilitychange', onVisibilityChange)
+  hasBackgroundBurninAlert.value = false
+  syncDocumentTitle()
+  for (const handle of [...openBurninNotifications]) handle.close()
+  openBurninNotifications.clear()
   if (typeof document !== 'undefined') {
     document.body.classList.remove('collapsed')
   }
@@ -907,6 +1020,10 @@ async function autoRefresh() {
 
 function onVisibilityChange() {
   if (document.hidden) { stopAutoRefresh(); stopBatchPolling(); return }
+  if (hasBackgroundBurninAlert.value) {
+    hasBackgroundBurninAlert.value = false
+    syncDocumentTitle()
+  }
   if (batchAnyEnabled.value && hasUnfinishedBatch.value) void loadBatches()
   // Back to visible: update now unless a background read just ran.
   const since = Date.now() - lastAutoAt

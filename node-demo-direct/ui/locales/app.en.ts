@@ -313,6 +313,19 @@ const messages: Record<string, string> = {
   '批次操作模式': 'Batch Operation Mode',
   '全自動': 'Full Auto',
   '手動': 'Manual',
+
+  // burn-in finish notifications
+  '（跑測完成）': '(Burn-in Done) ',
+  'GPU 跑測已結束': 'GPU Burn-in Finished',
+  'GPU 跑測：手動模式已就緒': 'GPU Burn-in: Manual Mode Ready',
+  '不完整': 'Incomplete',
+  '結果未確認': 'Result unconfirmed',
+  '手動模式已就緒': 'Manual mode ready',
+  '已收尾': 'Finished',
+  '結束時間：{time}': 'Finished: {time}',
+  '{name} 的跑測已結束，請查看結果': 'Burn-in on {name} has finished; please check the result',
+  '查看結果': 'View result',
+  '無法讀取節點狀態': 'Unable to read node status',
 }
 
 export default messages

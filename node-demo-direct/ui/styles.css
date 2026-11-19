@@ -1191,3 +1191,95 @@ body.collapsed .main-area {
 .sidebar-toggle:focus-visible { outline: 2px solid var(--el-color-primary); outline-offset: 2px; }
 body.collapsed .sidebar .sidebar-toggle { margin-top: auto; }
 .head-bar .head-right { margin-left: auto; }
+
+/* Burn-in finish notifications (mounted on document.body by Element Plus). */
+.el-notification.burnin-alert-notification {
+  width: 370px;
+  max-width: calc(100vw - 32px);
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--burnin-alert-accent, var(--el-color-primary));
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 12px 28px rgba(16, 24, 40, 0.14);
+}
+html.dark .el-notification.burnin-alert-notification {
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.45);
+}
+.el-notification.burnin-alert-notification .el-notification__title {
+  color: var(--text);
+  font-weight: 600;
+}
+.el-notification.burnin-alert-notification .el-notification__content {
+  color: var(--text);
+  margin-top: 6px;
+}
+.el-notification.burnin-alert-notification .el-notification__icon {
+  color: var(--burnin-alert-accent, var(--el-color-primary));
+}
+.el-notification.burnin-alert-notification .el-notification__closeBtn {
+  color: var(--muted);
+}
+.el-notification.burnin-alert-notification .el-notification__closeBtn:hover {
+  color: var(--text);
+}
+.el-notification.burnin-alert--success { --burnin-alert-accent: var(--ok-fg); }
+.el-notification.burnin-alert--error { --burnin-alert-accent: var(--err-fg); }
+.el-notification.burnin-alert--warning { --burnin-alert-accent: var(--warn-fg); }
+.el-notification.burnin-alert--manual { --burnin-alert-accent: var(--el-color-primary); }
+.burnin-alert-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.burnin-alert-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.burnin-alert-machine {
+  font-weight: 700;
+  color: var(--text);
+  word-break: break-word;
+}
+.burnin-alert-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: 9999px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+.burnin-alert-badge--success {
+  background: var(--ok-bg);
+  color: var(--ok-fg);
+}
+.burnin-alert-badge--error {
+  background: var(--err-bg);
+  color: var(--err-fg);
+}
+.burnin-alert-badge--warning {
+  background: var(--warn-bg);
+  color: var(--warn-fg);
+}
+.burnin-alert-badge--manual {
+  background: var(--active-bg);
+  color: var(--active-fg);
+}
+.burnin-alert-fallback {
+  color: var(--text);
+  word-break: break-word;
+}
+.burnin-alert-time {
+  font-size: 12px;
+  color: var(--muted);
+}
+.burnin-alert-actions {
+  margin-top: 4px;
+  display: flex;
+  justify-content: flex-end;
+}

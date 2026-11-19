@@ -336,8 +336,14 @@ export function createApi(controller, {
     if (req.method === 'GET' && path === '/demo-api/state') return send(200, target.state())
     if(req.method==='GET' && /^\/api\/burnin\/[0-9a-f-]{36}\/report$/.test(path??'')){
       // Fleet's public action facade deliberately has no raw report method.
-      const owner=controller.controllers?.get(req.headers['x-demo-node']??controller.defaultNode?.())??target
-      const r=owner.burninReport?.(path.split('/')[3])
+      // A plain download link carries no X-Demo-Node header, so the report may belong to
+      // another node than the default one. Job IDs are UUIDs: look in the named node
+      // first, then in every node, and serve the first match.
+      const jobId=path.split('/')[3]
+      const named=controller.controllers?.get(req.headers['x-demo-node']??controller.defaultNode?.())??target
+      const owners=[named,...(controller.controllers?.values?.()??[]),controller.legacy].filter((c,i,a)=>c&&a.indexOf(c)===i)
+      let r=null
+      for(const owner of owners){ try{ r=owner.burninReport?.(jobId)??null }catch{ r=null } if(r)break }
       return r?send(200,r,{'Content-Disposition':'attachment; filename=burnin-report.json'}):send(404,{error:'not_found'})
     }
     if (req.method !== 'POST') return send(404, { error: '不存在的唯讀端點' })

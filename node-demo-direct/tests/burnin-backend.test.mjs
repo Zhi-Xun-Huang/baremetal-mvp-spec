@@ -192,6 +192,20 @@ test('authenticated report download and shared-listener squashfs wiring',async t
   assert.equal((await fetch(base+'/api/burnin/'+randomUUID()+'/report',{headers:{Cookie:'synthetic'}})).status,404)
 })
 
+test('report download finds the report on a node other than the default one',async t=>{
+  // A browser download link sends no X-Demo-Node header (seen 2026-11-19).
+  const id=randomUUID(),other=randomUUID()
+  const nodeA={burninReport:()=>null},nodeB={burninReport:jobId=>jobId===id?{checkpoint:'completed',node:'B'}:null}
+  const fleet={controllers:new Map([['A',nodeA],['B',nodeB]]),defaultNode:()=>'A',forNode:()=>nodeA,state:()=>({})}
+  const api=createApi(fleet,{auth:{getSessionFromRequest:req=>req.headers.cookie?{username:'synthetic',csrf:'test'}:null},kvm:{},port:0})
+  await new Promise(r=>api.listen(0,'127.0.0.1',r));t.after(()=>new Promise(r=>api.close(r)))
+  const base='http://127.0.0.1:'+api.address().port
+  const r=await fetch(base+'/api/burnin/'+id+'/report',{headers:{Cookie:'synthetic'}})
+  assert.equal(r.status,200);assert.deepEqual(await r.json(),{checkpoint:'completed',node:'B'})
+  assert.equal((await fetch(base+'/api/burnin/'+other+'/report',{headers:{Cookie:'synthetic'}})).status,404)
+  assert.equal((await fetch(base+'/api/burnin/'+id+'/report')).status,401)
+})
+
 test('image JSON loading validates only named fields and inherits into Fleet children',t=>{
   const {dir,store,ctl}=fixture(t),path=join(dir,'config.json');writeFileSync(path,JSON.stringify({...image,ignored:'not forwarded'}))
   const configured=loadBurninImage(path);assert.equal(configured.ignored,undefined);assert.ok(Object.isFrozen(configured))

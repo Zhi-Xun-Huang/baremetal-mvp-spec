@@ -102,6 +102,18 @@ export const demoApi = {
     catch(error){if(selectionRevision===revision){selectedNode=old;++selectionRevision}throw error}
   },
   state: () => request<DemoState>('/state'),
+  // Read-only state lookup for a specific node without changing the active selection.
+  async nodeState(nodeId: string): Promise<DemoState> {
+    const response = await fetch('/demo-api/state', {
+      method: 'GET',
+      headers: { ...demoHeaders(), 'X-Demo-Node': nodeId },
+    })
+    const value = await response.json().catch(() => null)
+    if (!response.ok || !value || typeof value !== 'object') {
+      throw new Error('無法讀取節點狀態')
+    }
+    return value as DemoState
+  },
   refresh: () => request<DemoState>('/refresh', 'POST', {}),
   images: () => request<DemoState>('/images', 'POST', {}),
   glanceImages: () => request<GlanceImageListResponse>('/images/glance'),
