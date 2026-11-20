@@ -75,6 +75,15 @@ class DeploySubnetTests(unittest.TestCase):
         self.assertTrue(res['ok'])
         self.assertNotEqual(res['poolsDigest'],self.view['poolsDigest'])
 
+    def test_neutron_rejection_reports_the_http_status(self):
+        # Seen 2026-11-19/20: Neutron rejected the update and the code alone did not say why.
+        from openstack_api import ApiFailure
+        self.api.update_subnet_pools.side_effect=ApiFailure('http','update_subnet_pools',write=True,outcome='rejected',status=403)
+        res=self.call('update')['result']
+        self.assertEqual(res['errors'][0]['code'],'SUBNET_UPDATE_REJECTED')
+        self.assertIn('HTTP 403',res['errors'][0]['message'])
+        self.assertEqual(self.api.update_subnet_pools.call_count,1)
+
     def test_mismatched_readback_no_retry(self):
         res=self.call('update')['result']
         self.assertFalse(res['ok'])

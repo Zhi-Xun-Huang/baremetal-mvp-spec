@@ -144,7 +144,8 @@ def handle(api, profile, request, update_pools):
             return dict(ok=True, result={**result, 'poolsDigest':latest['poolsDigest'], 'usage':latest['usage']})
     except ApiFailure as error:
         if error.write and error.outcome == 'rejected':
-            return failed('SUBNET_UPDATE_REJECTED','Neutron 拒絕更新，請重新核對')
+            status=getattr(error,'status',None)
+            return failed('SUBNET_UPDATE_REJECTED','Neutron 拒絕更新'+(f'（HTTP {status}）' if isinstance(status,int) else '')+'，請重新核對')
     except Exception:
         pass
     return failed('SUBNET_RESULT_UNCERTAIN','修改結果需核對，請重新讀取子網')

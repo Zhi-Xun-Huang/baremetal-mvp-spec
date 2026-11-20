@@ -67,7 +67,8 @@ export class DeploySubnet {
       if (claimed) this.fleet.claimed=false
       if (audit) this.db.prepare('UPDATE deploy_subnet_audit SET before_pools=?,after_pools=?,result=? WHERE id=?')
         .run(JSON.stringify(result.before),JSON.stringify(result.after),
-          result.ok?'verified':result.errors.map(e=>e.code).join(','),audit)
+          // Keep the HTTP status Neutron returned (e.g. SUBNET_UPDATE_REJECTED:403); it holds no secret.
+          result.ok?'verified':result.errors.map(e=>e.code+(/HTTP (\d{3})/.exec(e.message??'')?.[1]?':'+/HTTP (\d{3})/.exec(e.message)[1]:'')).join(','),audit)
     }
     return result
   }

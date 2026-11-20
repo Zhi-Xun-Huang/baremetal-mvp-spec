@@ -25,10 +25,13 @@ OPERATIONS = {
 # network owner's project, invisible to the Demo project; so every request that makes
 # Ironic touch Neutron goes out system-scoped (C4 amendment, verified 2026-10-30).
 ONBOARD = frozenset(('create_node', 'delete_node', 'get_driver',
-                     'set_node_provision_state', 'attach_vif_to_node', 'detach_vif_from_node'))
+                     'set_node_provision_state', 'attach_vif_to_node', 'detach_vif_from_node',
+                     # Operator decision 2026-11-19: the `network` credential's access rules
+                     # only allow port work, so Neutron rejected subnet updates with it.
+                     'update_subnet_pools'))
 # Neutron port work on the provisioning network needs its owner project's member role
 # (fixed IP, MAC, port security). Uses the optional `network` credential when configured.
-NETWORK = frozenset(('get_port', 'network_ports', 'get_network', 'get_subnet', 'create_network_port', 'delete_network_port', 'update_subnet_pools'))
+NETWORK = frozenset(('get_port', 'network_ports', 'get_network', 'get_subnet', 'create_network_port', 'delete_network_port'))
 PHASES = {
     'get_node':'baremetal.node.show','find_node':'baremetal.node.show','nodes':'baremetal.node.list',
     'ports':'baremetal.port.list','port_groups':'baremetal.port.list','list_node_vifs':'baremetal.node.vif.list',
@@ -44,15 +47,17 @@ PHASES = {
 
 
 class ApiFailure(RuntimeError):
-    def __init__(self, kind, op, *, write=False, outcome=None):
+    def __init__(self, kind, op, *, write=False, outcome=None, status=None):
         # Provider exceptions/URLs/bodies may contain credentials: never stringify them.
         super().__init__('OPENSTACK_WRITE_REJECTED' if outcome == 'rejected'
                          else 'CLI_WRITE_RESULT_UNCERTAIN' if write else 'CLI_READ_FAILED')
         self.kind, self.op, self.write = kind, op, write
+        # The HTTP status code alone carries no credential and tells 403 from 409/412.
+        self.status = status if isinstance(status, int) else None
         self.outcome = outcome or ('unknown' if write else 'failed')
         service='neutron' if op in NETWORK else 'glance' if op=='get_image' else 'ironic'
         self.context = {'phase': service+'.'+PHASES.get(op,'operation'), 'writeRequested': write,
-                        'timeout': kind == 'timeout', 'outcome': self.outcome}
+                        'timeout': kind == 'timeout', 'outcome': self.outcome, 'httpStatus': self.status}
 
 
 def classify(error, op):
@@ -64,7 +69,8 @@ def classify(error, op):
     rejected = status in (400, 401, 403, 405, 406, 409, 412, 413, 415, 422, 429)
     kind = 'timeout' if isinstance(error, TimeoutError) or 'timeout' in type(error).__name__.lower() else 'http' if status else 'transport'
     return ApiFailure(kind, op, write=OPERATIONS[op],
-                      outcome='rejected' if rejected else 'unknown' if OPERATIONS[op] else 'failed')
+                      outcome='rejected' if rejected else 'unknown' if OPERATIONS[op] else 'failed',
+                      status=status if isinstance(status, int) else None)
 
 
 def plain(value):
