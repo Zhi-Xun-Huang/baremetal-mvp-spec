@@ -301,10 +301,11 @@ Node 1,298 項（1,296 通過、0 失敗、2 既有 TODO）、Python 全過、`v
 - 待實機確認：Neutron 權限是否允許修改子網、port 可見度、`if_revision` 支援。部署後第一次使用建議先預覽。
 - 部署（2026-11-19 05:59 UTC，使用者指示「可以部屬了」）：更新 `bridge.mjs`、`fleet.mjs`、`openstack_api.py`、`remote.py`、`server.mjs`，新增 `deploy-subnet.mjs`、`deploy_subnet.py`，更新 `dist`。部署前確認主機檔案等於 `1a28dcc`、無執行中工作與流程。備份 `/root/w21l-backup-202611190559.tgz`。部署後服務 active、檔案核對通過、無錯誤日誌、`deploy_subnet_audit` 資料表已建立。主機為 `AIDC_BRIDGE_MODE=local`，`worker.py` 會把 `server/` 加入 `sys.path`，`remote.py` 可載入 `deploy_subnet.py`（SSH 模式則不行，若改回 SSH 模式需另行處理）。實機讀取與修改尚待操作者首次使用確認。
 
-## 22. 部署子網：onboard 憑證、DNS／gateway（同步 ConfigDrive）、刪除殘留 port（2026-11-20，已提交、**未部署**）
+## 22. 部署子網：onboard 憑證、DNS／gateway（同步 ConfigDrive）、刪除殘留 port（2026-11-20 提交；04:58 UTC 部署）
 - 實機：兩次修改分配範圍都被 Neutron 拒絕（`SUBNET_UPDATE_REJECTED`）。原因判斷：修改使用 `network` application credential（member、存取規則只開 port）。使用者決定改用 onboard（系統範圍）憑證；錯誤訊息與稽核加入 HTTP 狀態碼（commit `a59bb83`）。若 Neutron 不接受系統範圍憑證，狀態碼會顯示 401／403，需改為新建專用憑證。
 - 已用 IP 解讀（使用者詢問）：.25 OVN metadata、.26 DHCP、.31 aidchulk03 改 IP 前的殘留 port、.33／.34 兩台部署 IP；.209／.211／.218 為 Nova 虛擬機、.210／.232 路由器對外介面、.217 浮動 IP——同一 OpenStack 共用此網路的其他資源，不是 Ironic 服務，位於分配範圍外屬正常。另提醒 Kolla `ironic_dnsmasq_dhcp_ranges` 不可與這些位址重疊，以及正式環境宜獨立部署網路。
 - T138（codex）／T139（agy）：DNS 與 gateway 可修改並同步 ConfigDrive（Neutron 寫入且讀回成功後存入 fleet SQLite，單機／批次／全自動都改用此值，環境變數為後備）；刪除殘留 port（條件見 commit 訊息）。
 - T140 審查（claude）：blocker 0、should-fix 1、nit 2。should-fix（讀回的 gateway 未檢查格式就存成 ConfigDrive 預設值）由主 agent 修正並補測試（修正前失敗、修正後通過）。nit：刪除條件未檢查 `binding_vnic_type`（已由 owner／device／host 皆空＋DOWN 保護）；子網寫入期間另一操作者仍可確認新批次（凍結雜湊吸收）。
 - 驗證：Node 1,307（1,305 通過、0 失敗、2 既有 TODO）、Python 372、`vue-tsc`；Playwright 完整 UI 505 項中 502 通過、3 項失敗（`batch-prepare` #24、`batch-ready` #01、`burnin-alert` 查看結果），單獨及所在檔案重跑 146／146 全過，判為整套長時間執行下的不穩定測試，未修改。
 - 部署後待確認：onboard 憑證能否列舉所有 Ironic 節點與 VIF、Neutron 是否接受 onboard 修改子網。
+- 部署（2026-11-20 04:58 UTC，使用者指示「deploy」）：更新 12 個 server 檔與 `dist`；部署前確認主機檔案等於 `d41efad`、無執行中工作與流程。備份 `/root/w21m-backup-202611200458.tgz`。部署後服務 active、檔案核對通過、無錯誤日誌；`deploy_subnet_audit` 已原地升級（新增 before_settings、after_settings、port_id、expected_ip）。
