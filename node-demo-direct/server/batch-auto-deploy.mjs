@@ -69,8 +69,9 @@ function approvedInventory(controller, binding, member) {
     binding.hash === batchDigest(controller.store.get('inventory'))
 }
 
-function configDrive(template, member, ip = member.expectedIp) {
-  const rendered = renderBatchConfigDrives({ templateUserData: template,
+function configDrive(template, member, defaults) {
+  const ip=member.expectedIp
+  const rendered = renderBatchConfigDrives({ templateUserData: template, defaults,
     nodes: [{ nodeUuid: member.nodeUuid, nodeName: member.nodeName, ip, mac: member.mac }],
     hostnames: [member.hostname] })
   return rendered.ok ? rendered.items[0].sha256 : null
@@ -107,7 +108,7 @@ function controllerWithKv(controller, get) {
   return view
 }
 
-function autoStageGuard(member, stage, c, plan, binding, ipJobId) {
+function autoStageGuard(member, stage, c, plan, binding, ipJobId, networkDefaults) {
   const ip = stage === 'ready' || stage === 'deploy' ? member.expectedIp : member.originalIp
   if (!c || c.profile.nodeUuid !== member.nodeUuid || c.store.cycleNumber() !== member.cycleNumber
       || identity(c.profile) !== member.identityHash || c.profile.ip !== ip
@@ -118,7 +119,7 @@ function autoStageGuard(member, stage, c, plan, binding, ipJobId) {
   if (stage === 'inspect' && member.initialProvisionState && !idleOff(node, 'manageable')) return drift()
   if (batchDigest(imageFor(c, plan.imageId)) !== member.imageHash ||
       batchDigest(currentIpa) !== plan.ipaHash ||
-      configDrive(plan.template, member) !== member.configDriveSha256) return drift()
+      configDrive(plan.template, member, networkDefaults) !== member.configDriveSha256) return drift()
   if (stage === 'erase' && !approvedInventory(c, binding, member)) return diskMismatch()
   if (['ready','deploy'].includes(stage) && inventoryFresh(c.store.get('inventory')) && !matchingDisks(c,member))
     return diskMismatch()
@@ -256,7 +257,7 @@ export class BatchAutoDeploy {
         ...(initialNetwork?.oldVif ? { initialIpVif: initialNetwork.oldVif } : {}),
         ipNetworkHash: ipNetwork ? batchDigest(ipNetwork) : null,
         releaseNetwork: ipNetwork?.releaseNetwork === true }
-      const hash = configDrive(request.template, member)
+      const hash = configDrive(request.template, member, this.fleet.deploySubnet?.defaults())
       if (!hash) add('BATCH_CONFIGDRIVE_INVALID', '無法產生部署 ConfigDrive')
       frozen.push({ ...member, configDriveSha256: hash })
       return { ...row, eligible: !reasons.length, reasons, provisionState: member.initialProvisionState,
@@ -441,7 +442,7 @@ export class BatchAutoDeploy {
   checkMember(row, stage, nodeUuid, fleet = this.fleet) {
     const member = row.plan.members.find(m => m.nodeUuid === nodeUuid)
     return autoStageGuard(member, stage, fleet.controllers.get(nodeUuid), { ...row.plan, template: row.request.template },
-      row.state.inventory[nodeUuid], row.state.ipJobs[nodeUuid])
+      row.state.inventory[nodeUuid], row.state.ipJobs[nodeUuid], fleet.deploySubnet?.defaults())
   }
 
   exclude(row, stage, nodeUuid, reason) {

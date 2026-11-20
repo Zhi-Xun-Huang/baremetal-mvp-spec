@@ -277,16 +277,22 @@ export interface ApprovalDisk { wwn: string; serial: string; model: string; tran
 export interface DeploySubnetPool { start:string; end:string }
 export interface DeploySubnetUsage { poolSize:number; used:number; free:number }
 export interface DeploySubnetView {
+  configDrive:{gateway:string|null;dns:string[];netmask:string;source:'database'|'environment'}
+  warnings:DeploySubnetIssue[]
   subnet:{id:string; name:string; cidr:string; gatewayIp:string|null; dnsNameservers:string[]; ipVersion:number; allocationPools:DeploySubnetPool[]}
   poolsDigest:string
   usage:DeploySubnetUsage
-  ports:{ip:string; portId:string; deviceOwner:string; deviceId:string; name:string; status:string; machine:{nodeUuid:string;nodeName:string}|null; inPool:boolean}[]
+  ports:{ip:string; portId:string; deviceOwner:string; deviceId:string; name:string; status:string; machine:{nodeUuid:string;nodeName:string}|null; inPool:boolean; deletable:boolean; deleteBlockReason:string|null}[]
   machines:{nodeUuid:string;nodeName:string;deployIp:string;bmcAddress:string;deployIpInPool:boolean}[]
 }
-export interface DeploySubnetPoolsRequest { pools:DeploySubnetPool[]; expectedPoolsDigest:string; confirmed:boolean }
+export interface DeploySubnetPoolsRequest { pools?:DeploySubnetPool[]; gatewayIp?:string; dnsNameservers?:string[]; expectedPoolsDigest:string; confirmed:boolean }
+export interface DeploySubnetPortDeleteRequest { expectedIp:string; confirmed:true }
+export interface DeploySubnetPortDeleteResult { ok:boolean; errors:DeploySubnetIssue[]; warnings:DeploySubnetIssue[] }
 export interface DeploySubnetIssue { code:string; message:string; ips?:string[] }
+export interface DeploySubnetSettings { pools:DeploySubnetPool[]; gatewayIp:string|null; dnsNameservers:string[] }
 export interface DeploySubnetPoolsResult {
-  ok:boolean; errors:DeploySubnetIssue[]; warnings:DeploySubnetIssue[]; before:DeploySubnetPool[]; after:DeploySubnetPool[]
+  beforeSettings?:{gatewayIp:string|null;dnsNameservers:string[]}; afterSettings?:{gatewayIp:string|null;dnsNameservers:string[]}
+  ok:boolean; errors:DeploySubnetIssue[]; warnings:DeploySubnetIssue[]; before:DeploySubnetPool[]|DeploySubnetSettings; after:DeploySubnetPool[]|DeploySubnetSettings; unchanged?:boolean
   usage:DeploySubnetUsage; poolsDigest?:string
 }
 // New-node storage approval: the full disk set from this node's own fresh report.

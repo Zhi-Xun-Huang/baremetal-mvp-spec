@@ -99,6 +99,109 @@ export function validatePoolDrafts(pools: DeploySubnetPool[], ipVersion = 4): Po
   return { valid, globalError: '', rowErrors }
 }
 
+export function isValidSingleIp(raw: string, ipVersion = 4): boolean {
+  const value = raw.trim()
+  if (!value) return false
+  return ipVersion === 6 ? parseIpv6BigInt(value) !== null : parseIpv4(value) !== null
+}
+
+export function validateGatewayDraft(raw: string, originalGateway: string | null, ipVersion = 4): string {
+  const value = raw.trim()
+  if (!value) {
+    return originalGateway && originalGateway.trim() ? '請填寫閘道 IP' : ''
+  }
+  return isValidSingleIp(value, ipVersion) ? '' : '閘道 IP 格式不正確'
+}
+
+export interface DnsDraftValidation {
+  valid: boolean
+  globalError: string
+  rowErrors: string[]
+}
+
+export function validateDnsDrafts(entries: string[], ipVersion = 4, maxCount = 3): DnsDraftValidation {
+  const globalError = entries.length > maxCount ? '最多只能設定 3 個 DNS 伺服器' : ''
+  const seen = new Set<string>()
+  const rowErrors: string[] = []
+  let valid = !globalError
+  for (const raw of entries) {
+    const value = raw.trim()
+    let err = ''
+    if (!value) {
+      err = '請填寫 DNS IP'
+    } else if (!isValidSingleIp(value, ipVersion)) {
+      err = 'DNS IP 格式不正確'
+    } else {
+      const norm = value.toLowerCase()
+      if (seen.has(norm)) {
+        err = 'DNS IP 重複'
+      } else {
+        seen.add(norm)
+      }
+    }
+    if (err) valid = false
+    rowErrors.push(err)
+  }
+  return { valid, globalError, rowErrors }
+}
+
+export function arraysEqual(a: string[], b: string[]): boolean {
+  return a.length === b.length && a.every((v, i) => v === b[i])
+}
+
+export interface NormalizedPreviewSide {
+  pools: DeploySubnetPool[]
+  hasGateway: boolean
+  gatewayIp: string | null
+  hasDns: boolean
+  dnsNameservers: string[]
+}
+
+export function normalizePreviewSnapshot(value: unknown, settings?: unknown): NormalizedPreviewSide {
+  const extra = settings && typeof settings === 'object' ? (settings as Record<string, unknown>) : null
+  const extraHasGateway = Boolean(extra && 'gatewayIp' in extra)
+  const extraHasDns = Boolean(extra && 'dnsNameservers' in extra)
+  const extraGateway = extra && typeof extra.gatewayIp === 'string' && extra.gatewayIp.trim() ? extra.gatewayIp : null
+  const extraDns = extra && Array.isArray(extra.dnsNameservers)
+    ? extra.dnsNameservers.filter((item): item is string => typeof item === 'string')
+    : []
+
+  if (Array.isArray(value)) {
+    return {
+      pools: normalizePoolList(value),
+      hasGateway: extraHasGateway,
+      gatewayIp: extraHasGateway ? extraGateway : null,
+      hasDns: extraHasDns,
+      dnsNameservers: extraHasDns ? extraDns : [],
+    }
+  }
+  if (value && typeof value === 'object') {
+    const obj = value as Record<string, unknown>
+    const hasGateway = 'gatewayIp' in obj || extraHasGateway
+    const hasDns = 'dnsNameservers' in obj || extraHasDns
+    const gatewayIp = 'gatewayIp' in obj
+      ? (typeof obj.gatewayIp === 'string' && obj.gatewayIp.trim() ? obj.gatewayIp : null)
+      : extraGateway
+    const dnsNameservers = 'dnsNameservers' in obj && Array.isArray(obj.dnsNameservers)
+      ? obj.dnsNameservers.filter((item): item is string => typeof item === 'string')
+      : extraDns
+    return {
+      pools: normalizePoolList(obj),
+      hasGateway,
+      gatewayIp,
+      hasDns,
+      dnsNameservers,
+    }
+  }
+  return {
+    pools: [],
+    hasGateway: extraHasGateway,
+    gatewayIp: extraHasGateway ? extraGateway : null,
+    hasDns: extraHasDns,
+    dnsNameservers: extraHasDns ? extraDns : [],
+  }
+}
+
 export function normalizePoolList(value: unknown): DeploySubnetPool[] {
   if (Array.isArray(value)) {
     return value

@@ -73,6 +73,8 @@ export interface DeploySubnetPort {
   status: string
   machine: DeploySubnetPortMachine | null
   inPool: boolean
+  deletable?: boolean
+  deleteBlockReason?: string | null
 }
 
 export interface DeploySubnetMachine {
@@ -83,16 +85,29 @@ export interface DeploySubnetMachine {
   deployIpInPool: boolean
 }
 
+export type DeploySubnetConfigDriveSource = 'database' | 'environment'
+
+export interface DeploySubnetConfigDrive {
+  gateway: string | null
+  dns: string[]
+  netmask: string | null
+  source: DeploySubnetConfigDriveSource
+}
+
 export interface DeploySubnetResponse {
   subnet: DeploySubnetInfo
   poolsDigest: string
   usage: DeploySubnetUsage
   ports: DeploySubnetPort[]
   machines: DeploySubnetMachine[]
+  configDrive?: DeploySubnetConfigDrive | null
+  warnings?: DeploySubnetPoolIssue[]
 }
 
 export interface DeploySubnetPoolsRequest {
   pools: DeploySubnetPool[]
+  gatewayIp?: string | null
+  dnsNameservers?: string[]
   expectedPoolsDigest: string
   confirmed: true
 }
@@ -103,17 +118,43 @@ export interface DeploySubnetPoolIssue {
   ips?: string[]
 }
 
+export interface DeploySubnetPreviewSnapshot {
+  pools: DeploySubnetPool[]
+  gatewayIp?: string | null
+  dnsNameservers?: string[]
+}
+
+export type DeploySubnetBeforeAfter = DeploySubnetPool[] | DeploySubnetPreviewSnapshot
+
+export interface DeploySubnetPreviewSettings {
+  gatewayIp: string | null
+  dnsNameservers: string[]
+}
+
 export interface DeploySubnetPoolsPreviewResponse {
   ok: boolean
   errors: DeploySubnetPoolIssue[]
   warnings: DeploySubnetPoolIssue[]
-  before: DeploySubnetPool[]
-  after: DeploySubnetPool[]
+  before: DeploySubnetBeforeAfter
+  after: DeploySubnetBeforeAfter
+  beforeSettings?: DeploySubnetPreviewSettings
+  afterSettings?: DeploySubnetPreviewSettings
   usage: DeploySubnetUsage
 }
 
 export interface DeploySubnetPoolsApplyResponse extends DeploySubnetPoolsPreviewResponse {
   poolsDigest?: string
+}
+
+export interface DeploySubnetPortDeleteRequest {
+  expectedIp: string
+  confirmed: true
+}
+
+export interface DeploySubnetPortDeleteResponse {
+  ok: boolean
+  errors: DeploySubnetPoolIssue[]
+  warnings: DeploySubnetPoolIssue[]
 }
 
 export class DeploySubnetApiError extends Error {
@@ -200,7 +241,7 @@ async function networkRequest<T>(
   const value = await response.json().catch(() => null)
   if (!response.ok) {
     const obj = value && typeof value === 'object' ? (value as Record<string, unknown>) : null
-    if (allowStructuredFailure && obj && obj.ok === false && Array.isArray(obj.errors) && ('before' in obj || 'after' in obj || 'usage' in obj)) {
+    if (allowStructuredFailure && obj && obj.ok === false && Array.isArray(obj.errors)) {
       return obj as T
     }
     const code = typeof obj?.code === 'string' ? obj.code : undefined
@@ -242,9 +283,17 @@ export const demoApi = {
   revokeGlanceImage: (id: string) => request<unknown>('/images/' + encodeURIComponent(id) + '/revoke', 'POST', {}),
   deploySubnet: () => networkRequest<DeploySubnetResponse>('/network/deploy-subnet', 'GET', undefined, '無法讀取部署網路狀態，請稍後重試。'),
   previewDeploySubnetPools: (input: DeploySubnetPoolsRequest) =>
-    networkRequest<DeploySubnetPoolsPreviewResponse>('/network/deploy-subnet/pools/preview', 'POST', input, '無法預覽分配範圍變更，請稍後重試。', true),
+    networkRequest<DeploySubnetPoolsPreviewResponse>('/network/deploy-subnet/pools/preview', 'POST', input, '無法預覽部署網路變更，請稍後重試。', true),
   applyDeploySubnetPools: (input: DeploySubnetPoolsRequest) =>
-    networkRequest<DeploySubnetPoolsApplyResponse>('/network/deploy-subnet/pools', 'POST', input, '無法更新分配範圍，請查看目前狀態後再試。', true),
+    networkRequest<DeploySubnetPoolsApplyResponse>('/network/deploy-subnet/pools', 'POST', input, '無法更新部署網路設定，請查看目前狀態後再試。', true),
+  deleteDeploySubnetPort: (portId: string, input: DeploySubnetPortDeleteRequest) =>
+    networkRequest<DeploySubnetPortDeleteResponse>(
+      '/network/deploy-subnet/ports/' + encodeURIComponent(portId) + '/delete',
+      'POST',
+      input,
+      '無法刪除殘留 Port，請查看目前狀態後再試。',
+      true,
+    ),
   prepare: (action: ActionId, imageId?: string, storageMode?: StorageMode,storageTarget?:StorageTarget) => request<ActionPlan>('/plans', 'POST', { action, ...(imageId ? { imageId } : {}), ...(storageMode ? { storageMode } : {}),...(storageTarget?{storageTarget}:{}) }),
   // forceOffFallback: operator opt-in to a hard power off when the OS ignores the ACPI request.
   execute: (plan: ActionPlan, confirmation: string, exclusiveWindow: boolean, overwriteDisks: boolean, forceOffFallback = false) =>

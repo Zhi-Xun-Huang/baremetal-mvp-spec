@@ -1170,7 +1170,7 @@ export class Controller {
     }
     if(version.id==='unconfigured') {
       // Generated draft only; nothing is deployable until the operator fills the login and saves.
-      const text=defaultConfigDrive(this.profile)
+      const text=defaultConfigDrive(this.profile,this.configDriveNetwork?.())
       validateConfigDrive(text,this.profile.nodeUuid)
       return {version,text}
     }

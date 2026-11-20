@@ -73,7 +73,7 @@ class Proxy:
         return SimpleNamespace(status_code=self.status,json=lambda:{'driver_info':{'secret':'SYN-SECRET'}})
 
 WRITES={
-    'update_subnet_pools':lambda a:a.update_subnet_pools('SYN',[],1),
+    'update_subnet_settings':lambda a:a.update_subnet_settings('SYN',{'allocation_pools':[]},1),
     'create_node':lambda a:a.create_node(id='SYN',owner='a'*32),
     'delete_node':lambda a:a.delete_node('SYN'),
     'create_port':lambda a:a.create_port(address='02:00:00:00:00:01',node_id='SYN'),
@@ -90,6 +90,23 @@ WRITES={
 }
 
 class ApiContract(unittest.TestCase):
+    def test_deploy_subnet_sdk_scope_and_fields(self):
+        api,proxy,_,connections=self.api(network=True)
+        proxy.nodes=lambda:[{'uuid':'n1'},{'id':'n2'}]
+        proxy.list_node_vifs=lambda n:[{'id':n+'-vif'}]
+        self.assertEqual(api.fleet_vif_ids(),{'n1-vif','n2-vif'})
+        self.assertTrue(all(c['session'].kind=='onboard' for c in connections))
+        proxy.update_subnet=lambda *a,**kw:proxy.record('update_subnet',*a,**kw)
+        api.update_subnet_settings('s',{'gateway_ip':'192.0.2.9','dns_nameservers':[]},2)
+        self.assertEqual(connections[-1]['session'].kind,'onboard')
+        self.assertEqual(proxy.calls[-1],('update_subnet',('s',),dict(if_revision=2,gateway_ip='192.0.2.9',dns_nameservers=[])))
+        with self.assertRaises(ValueError):
+            api.update_subnet_settings('s',{'cidr':'192.0.2.0/24'},2)
+        proxy.delete_port=lambda *a,**kw:proxy.record('delete_port',*a,**kw)
+        api.delete_network_port('p',revision=9)
+        self.assertEqual(connections[-1]['session'].kind,'network')
+        self.assertEqual(proxy.calls[-1],('delete_port',('p',),dict(ignore_missing=False,if_revision=9)))
+
     def api(self,network=False):
         proxy=Proxy();sessions=[];connections=[]
         def connection(**kw):

@@ -299,7 +299,8 @@ export function createApi(controller, {
     const imageRevoke=/^\/demo-api\/images\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\/revoke$/.exec(path)
     const imageRoute=path==='/demo-api/images/glance'||path==='/demo-api/images/approve'||Boolean(imageRevoke)
     const subnetPath='/demo-api/network/deploy-subnet'
-    const subnetRoute=[subnetPath,subnetPath+'/pools',subnetPath+'/pools/preview'].includes(path)
+    const deletePort=/^\/demo-api\/network\/deploy-subnet\/ports\/([\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12})\/delete$/i.exec(path)
+    const subnetRoute=!!deletePort || [subnetPath,subnetPath+'/pools',subnetPath+'/pools/preview'].includes(path)
     if (subnetRoute && !controller.deploySubnet) return send(404,{error:'部署子網服務無法使用'})
     if (req.method==='GET' && path===subnetPath) {
       try { return send(200,await controller.deploySubnet.invoke('read')) }
@@ -369,6 +370,10 @@ export function createApi(controller, {
       catch { if (imageRoute || isPlan || isInspect || isReady || isPrepare || isErase || isIp || isRecycle || isBatchLocal || autoRoute || isBatchConfirm || batchCancel || batchRecovery || templateRoute) return send(400, { error: '輸入必須是有效 JSON' }); throw new Error('輸入必須是有效 JSON') }
       if (!value || Array.isArray(value) || typeof value !== 'object') return send(400, { error: '輸入必須是物件' })
       if (subnetRoute) {
+        if (deletePort) {
+          const result=await controller.deploySubnet.deletePort(deletePort[1],value,sessionUser??'local')
+          return send(result.ok?200:409,result)
+        }
         if (path===subnetPath) return send(405,{error:'此端點只支援讀取'})
         const write=path===subnetPath+'/pools'
         const result=await controller.deploySubnet.check(value,sessionUser??'local',write)

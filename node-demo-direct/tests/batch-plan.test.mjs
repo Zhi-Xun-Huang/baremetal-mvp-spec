@@ -50,6 +50,18 @@ function readyRig(t, count = 2) {
   return { ...setup, nodes, input, image, counts: () => [changes(fleet.store), ...nodes.map(node => changes(node.store))] }
 }
 
+test('new batch ConfigDrives use persisted deployment subnet settings', t => {
+  const {fleet,input}=readyRig(t)
+  fleet.store.set(fleet.deploySubnet.networkKey,{gateway:'10.0.0.254',dns:['10.0.0.4'],netmask:'255.255.254.0'})
+  const {plan}=fleet.batchPlan(input,'operator')
+  for (const drive of fleet.batchDatabase().plan(plan.id).plan.configDrives) {
+    const network=JSON.parse(drive.text).network_data
+    assert.equal(network.networks[0].netmask,'255.255.254.0')
+    assert.equal(network.networks[0].routes[0].gateway,'10.0.0.254')
+    assert.deepEqual(network.services,[{type:'dns',address:'10.0.0.4'}])
+  }
+})
+
 test('plans freeze explicit node parameters and confirm pending members with zero node Store writes or jobs', t => {
   const { fleet, nodes, input, counts, calls } = readyRig(t)
   nodes[1].profile.disks.push({ ...nodes[1].profile.disks[0], wwn: 'eui.synthetic-raid-second', serial: 'SYN-RAID-SECOND' })

@@ -243,6 +243,23 @@ test('native chain deploys with an existing ConfigDrive that matches its frozen 
   assert.deepEqual(controller.configDriveVersions().map(version=>version.id),[saved.id])
 })
 
+test('single draft and automatic deployment use the same verified fleet network',async t=>{
+  const f=fixture(t,{count:1})
+  const c=f.node(0)
+  const network={gateway:'10.0.0.248',dns:['10.0.0.45'],netmask:'255.255.252.0'}
+  f.fleet.store.set(f.fleet.deploySubnet.networkKey,network)
+  const single=JSON.parse((await c.readConfigDrive()).text).network_data
+  assert.equal(single.networks[0].routes[0].gateway,network.gateway)
+  assert.equal(single.networks[0].netmask,network.netmask)
+  assert.deepEqual(single.services,[{type:'dns',address:network.dns[0]}])
+  const plan=await f.make()
+  const {nodeUuid,nodeName,hostname,expectedIp,mac,configDriveSha256}=plan.members[0]
+  const expected=renderBatchConfigDrives({templateUserData:f.input.template,defaults:network,
+    nodes:[{nodeUuid,nodeName,ip:expectedIp,mac}],hostnames:[hostname]})
+  assert.equal(expected.items[0].sha256,configDriveSha256)
+  assert.equal((await f.run(await f.begin(plan))).phase,'completed')
+})
+
 for (const [name,change] of Object.entries({
   extra:r=>r.disks.devices.push({...r.disks.devices[0],wwn:'extra',serial:'extra'}),
   missing:r=>r.disks.devices.pop(),

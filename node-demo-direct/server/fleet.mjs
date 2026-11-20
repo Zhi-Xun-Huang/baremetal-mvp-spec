@@ -89,6 +89,7 @@ export class Fleet {
         : new SshBridge({ profile: p }))
     this.legacy=legacy;this.store=legacy.store;this.folder=folder;this.hardwareEnabled=hardwareEnabled;this.imageApprovals=new ImageApprovals(this)
     this.deploySubnet=new DeploySubnet(this)
+    legacy.configDriveNetwork=()=>this.deploySubnet.defaults()
     this.bridgeFactory=p=>{
       const bridge=defaultFactory(p)
       bridge.imageApprovals=this.imageApprovals
@@ -134,6 +135,7 @@ export class Fleet {
     controller.customerHoldBatchReserved=()=>this.batchNodeReserved(row.profile.nodeUuid)
     controller.imageApprovals=this.imageApprovals
     this.controllers.set(row.profile.nodeUuid,controller)
+    controller.configDriveNetwork=()=>this.deploySubnet.defaults()
   }
   // Default selection: the pilot when it is a node, otherwise the first enrolled machine.
   defaultNode() { return this.pilotNode ? pilot.nodeUuid : this.controllers.keys().next().value }

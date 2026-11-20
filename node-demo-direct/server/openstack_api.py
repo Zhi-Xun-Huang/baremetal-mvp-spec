@@ -17,7 +17,8 @@ OPERATIONS = {
     'set_node_power_state': True, 'unset_node_maintenance': True,
     'set_node_raid_config': True, 'attach_vif_to_node': True,
     'detach_vif_from_node': True, 'create_network_port': True,
-    'delete_network_port': True, 'update_subnet_pools': True,
+    'delete_network_port': True, 'update_subnet_settings': True,
+    'fleet_vif_nodes': False, 'fleet_vifs': False,
 }
 # Ironic (ironic/common/neutron.py get_client) talks to Neutron with the requester's
 # token unless that token is system-scoped, then with its own service credentials.
@@ -28,7 +29,7 @@ ONBOARD = frozenset(('create_node', 'delete_node', 'get_driver',
                      'set_node_provision_state', 'attach_vif_to_node', 'detach_vif_from_node',
                      # Operator decision 2026-11-19: the `network` credential's access rules
                      # only allow port work, so Neutron rejected subnet updates with it.
-                     'update_subnet_pools'))
+                     'update_subnet_settings','fleet_vif_nodes','fleet_vifs'))
 # Neutron port work on the provisioning network needs its owner project's member role
 # (fixed IP, MAC, port security). Uses the optional `network` credential when configured.
 NETWORK = frozenset(('get_port', 'network_ports', 'get_network', 'get_subnet', 'create_network_port', 'delete_network_port'))
@@ -42,7 +43,8 @@ PHASES = {
     'unset_node_maintenance':'baremetal.node.maintenance.unset','set_node_raid_config':'baremetal.node.set',
     'attach_vif_to_node':'baremetal.node.vif.attach','detach_vif_from_node':'baremetal.node.vif.detach',
     'get_port':'port.show','network_ports':'port.list','get_network':'network.show','get_subnet':'subnet.show',
-    'create_network_port':'port.create','delete_network_port':'port.delete','update_subnet_pools':'subnet.set','get_image':'image.show','list_images':'image.list',
+    'create_network_port':'port.create','delete_network_port':'port.delete','update_subnet_settings':'subnet.set','get_image':'image.show','list_images':'image.list',
+    'fleet_vif_nodes':'baremetal.node.list','fleet_vifs':'baremetal.node.vif.list',
 }
 
 
@@ -55,7 +57,7 @@ class ApiFailure(RuntimeError):
         # The HTTP status code alone carries no credential and tells 403 from 409/412.
         self.status = status if isinstance(status, int) else None
         self.outcome = outcome or ('unknown' if write else 'failed')
-        service='neutron' if op in NETWORK else 'glance' if op=='get_image' else 'ironic'
+        service='neutron' if op in NETWORK or op=='update_subnet_settings' else 'glance' if op=='get_image' else 'ironic'
         self.context = {'phase': service+'.'+PHASES.get(op,'operation'), 'writeRequested': write,
                         'timeout': kind == 'timeout', 'outcome': self.outcome, 'httpStatus': self.status}
 
@@ -361,16 +363,30 @@ class OpenStackApi:
     def get_subnet(self, subnet):
         return self._invoke('get_subnet', 'network', 'get_subnet', subnet)
 
-    def update_subnet_pools(self, subnet, pools, revision):
-        return self._invoke('update_subnet_pools', 'network', 'update_subnet', subnet,
-                            allocation_pools=pools, if_revision=revision)
+    def update_subnet_settings(self, subnet, changes, revision):
+        if not changes or set(changes) - {'allocation_pools','dns_nameservers','gateway_ip'}:
+            raise ValueError('Unsupported subnet fields')
+        return self._invoke('update_subnet_settings', 'network', 'update_subnet', subnet,
+                            if_revision=revision, **changes)
+
+    def fleet_vif_ids(self):
+        nodes = self._invoke('fleet_vif_nodes','baremetal','nodes',many=True)
+        ids = set()
+        for node in nodes:
+            for vif in self._invoke('fleet_vifs','baremetal','list_node_vifs',node.get('id') or node['uuid'],many=True):
+                value = vif if isinstance(vif,str) else vif['id']
+                if not value:
+                    raise ValueError('Missing VIF identity')
+                ids.add(value)
+        return ids
 
     def create_network_port(self, **attrs):
         return port_view(self._invoke('create_network_port', 'network', 'create_port', **attrs))
 
-    def delete_network_port(self, port):
+    def delete_network_port(self, port, *, revision=None):
         # ignore_missing=False: a 404 is not proof of our delete; the caller reads back.
-        return self._invoke('delete_network_port', 'network', 'delete_port', port, ignore_missing=False)
+        return self._invoke('delete_network_port', 'network', 'delete_port', port, ignore_missing=False,
+                            **({'if_revision':revision} if revision is not None else {}))
 
     def list_images(self):
         def wire_pages(images):

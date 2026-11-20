@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {Store} from '../server/store.mjs'
 import {DeploySubnet} from '../server/deploy-subnet.mjs'
 import {createApi} from '../server/server.mjs'
+import {configDriveDefaults} from '../server/configdrive.mjs'
 
 const pools=[{start:'192.0.2.10',end:'192.0.2.20'}]
 const input={pools,expectedPoolsDigest:'v1',confirmed:true}
@@ -15,7 +16,10 @@ function fixture(t) {
   const bridge={async invoke(action,payload){
     calls.push(action)
     assert.equal(payload.machines[0].deployIp,profile.ip)
-    return {ok:true,view:{poolsDigest:'v1'},result:{...result,...(action.endsWith('update')?{poolsDigest:'v2'}:{})}}
+    const network={gateway:'192.0.2.1',dns:['192.0.2.3'],netmask:'255.255.255.128'}
+    return {ok:true,view:{poolsDigest:'v1',netmask:network.netmask,subnet:{gatewayIp:network.gateway,dnsNameservers:network.dns},ports:[]},
+      result:{...result,beforeSettings:{gatewayIp:'192.0.2.2',dnsNameservers:[]},
+        afterSettings:{gatewayIp:network.gateway,dnsNameservers:network.dns},...(action.endsWith('update')?{poolsDigest:'v2',verifiedNetwork:network}:{})}}
   }}
   const legacy={store,profile,bridge}
   const fleet={store,legacy,hardwareEnabled:true,controllers:new Map([['id',legacy]]),executingNodes:new Set(),
@@ -35,6 +39,11 @@ test('subnet routes reuse session, Origin and CSRF, independent of batch flag',a
   assert.equal((await fetch(url,{headers:{Cookie:'ok'}})).status,200)
   assert.equal((await post('/pools',{'x-demo-csrf':'wrong'})).status,403)
   assert.equal((await post('/pools',{Origin:'https://elsewhere.invalid'})).status,403)
+  const portId='aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee'
+  const deletion=url+'/ports/'+portId+'/delete'
+  const del=headers=>fetch(deletion,{method:'POST',headers:{'content-type':'application/json',...headers},body:JSON.stringify({expectedIp:'192.0.2.22',confirmed:true})})
+  assert.equal((await del({})).status,401)
+  assert.equal((await del({Cookie:'ok'})).status,403)
   assert.equal((await post('/pools/preview')).status,200)
   assert.deepEqual(calls,['deploy-subnet-read','deploy-subnet-preview'])
   assert.equal((await (await post('/pools')).json()).poolsDigest,'v2')
@@ -45,6 +54,11 @@ test('subnet routes reuse session, Origin and CSRF, independent of batch flag',a
   assert.deepEqual(JSON.parse(audit[0].before_pools),pools)
   assert.deepEqual(JSON.parse(audit[0].after_pools),pools)
   assert.equal(audit[0].result,'verified')
+  assert.equal((await del({Cookie:'ok','x-demo-csrf':'token'})).status,200)
+  const deletionAudit=db.prepare('SELECT * FROM deploy_subnet_audit WHERE port_id=?').get(portId)
+  assert.equal(deletionAudit.expected_ip,'192.0.2.22')
+  assert.equal(deletionAudit.who,'tester')
+  assert.equal(deletionAudit.result,'verified')
 })
 
 test('unfinished batch, auto chain and unverified node each block the SDK write',async t=>{
@@ -57,7 +71,31 @@ test('unfinished batch, auto chain and unverified node each block the SDK write'
   }
   fleet.legacy.store.unresolved=()=>({status:'unknown'})
   assert.equal((await service.check(input,'tester',true)).ok,false)
+  assert.equal((await service.deletePort('port',{expectedIp:'192.0.2.22',confirmed:true},'tester')).errors[0].code,'NETWORK_WORK_IN_PROGRESS')
   assert.ok(calls.every(action=>action==='deploy-subnet-preview'))
+})
+
+test('ConfigDrive follows verified readback only and reports environment drift',async t=>{
+  const {service,fleet}=fixture(t)
+  const {mtu,...fallback}=configDriveDefaults()
+  const before=await service.invoke('read')
+  assert.deepEqual(before.configDrive,{...fallback,source:'environment'})
+  assert.ok(before.warnings.length)
+  const changed=await service.check({...input,gatewayIp:'192.0.2.1'},'tester',true)
+  assert.equal(changed.ok,true)
+  assert.equal(changed.before.gatewayIp,'192.0.2.2')
+  assert.deepEqual(changed.after.dnsNameservers,['192.0.2.3'])
+  const audit=fleet.store.db.prepare('SELECT before_settings,after_settings FROM deploy_subnet_audit').get()
+  assert.equal(JSON.parse(audit.before_settings).gatewayIp,'192.0.2.2')
+  assert.deepEqual(JSON.parse(audit.after_settings).dnsNameservers,['192.0.2.3'])
+  const after=await service.invoke('read')
+  assert.deepEqual(after.configDrive,{gateway:'192.0.2.1',netmask:'255.255.255.128',dns:['192.0.2.3'],source:'database'})
+  assert.deepEqual(after.warnings,[])
+  const invoke=fleet.legacy.bridge.invoke
+  fleet.legacy.bridge.invoke=(action,payload)=>action.endsWith('update')?
+    {ok:true,result:{ok:false,before:pools,after:pools,errors:[{code:'SUBNET_RESULT_UNCERTAIN',message:'需核對'}]}}:invoke(action,payload)
+  assert.equal((await service.check({...input,gatewayIp:'192.0.2.6'},'tester',true)).ok,false)
+  assert.deepEqual((await service.invoke('read')).configDrive,after.configDrive)
 })
 
 test('confirmation is required, transport uncertainty is audited and never replayed',async t=>{
@@ -78,4 +116,24 @@ test('confirmation is required, transport uncertainty is audited and never repla
   assert.equal(writes,1)
   assert.equal(fleet.claimed,false)
   assert.equal(db.prepare('SELECT result FROM deploy_subnet_audit ORDER BY id DESC').get().result,'SUBNET_RESULT_UNCERTAIN')
+})
+
+test('a malformed read-back gateway or DNS is never stored as the ConfigDrive default',async t=>{
+  // Review T140: the stored gateway/DNS feed every later ConfigDrive, so check their shape too.
+  for(const bad of [{gateway:'not-an-ip'},{gateway:'192.0.2.300'},{dns:['bad']},{dns:['192.0.2.3','192.0.2.4','192.0.2.5','192.0.2.6']}]){
+    const {service,fleet}=fixture(t)
+    const original=fleet.legacy.bridge.invoke
+    fleet.legacy.bridge.invoke=async(action,payload)=>{
+      const reply=await original(action,payload)
+      if(action.endsWith('update'))reply.result.verifiedNetwork={...reply.result.verifiedNetwork,...bad}
+      return reply
+    }
+    const result=await service.check(input,'tester',true)
+    assert.equal(result.ok,false,JSON.stringify(bad))
+    assert.equal(result.errors.at(-1).code,'SUBNET_RESULT_UNCERTAIN')
+    assert.equal(fleet.store.get(service.networkKey),null)
+  }
+  const {service,fleet}=fixture(t)
+  assert.equal((await service.check(input,'tester',true)).ok,true)
+  assert.equal(fleet.store.get(service.networkKey).gateway,'192.0.2.1')
 })

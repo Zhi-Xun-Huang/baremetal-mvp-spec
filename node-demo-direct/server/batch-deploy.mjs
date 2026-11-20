@@ -71,7 +71,7 @@ function captureDeployment(input, fleet, { ipaBaseline = currentIpa } = {}) {
   })
   let rendered
   try {
-    rendered = renderBatchConfigDrives({ templateUserData: input.template, nodes: members, namingRule: input.namingRule })
+    rendered = renderBatchConfigDrives({ templateUserData: input.template, nodes: members, namingRule: input.namingRule, defaults:fleet.deploySubnet?.defaults() })
   } catch {
     throw batchError(400, 'BATCH_CONFIGDRIVE_INVALID', 'ConfigDrive 範本或命名設定無效')
   }

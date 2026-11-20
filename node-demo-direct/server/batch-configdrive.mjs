@@ -413,13 +413,13 @@ export function renderBatchConfigDrives({ templateUserData, nodes, hostnames, na
             link: 'provisioning',
             ip_address: normalizeBatchIPv4(node.ip),
             netmask: netDefaults.netmask,
-            routes: [
+            routes: netDefaults.gateway ? [
               {
                 network: '0.0.0.0',
                 netmask: '0.0.0.0',
                 gateway: netDefaults.gateway
               }
-            ]
+            ] : []
           }
         ],
         services: netDefaults.dns.map(address => ({ type: 'dns', address }))

@@ -45,7 +45,7 @@ export function defaultConfigDrive(profile,defaults=configDriveDefaults()) {
     network_data:{
       links:[{id:'provisioning',type:'phy',ethernet_mac_address:profile.mac,mtu:defaults.mtu}],
       networks:[{id:'provisioning_ipv4',type:'ipv4',link:'provisioning',ip_address:profile.ip,netmask:defaults.netmask,
-        routes:[{network:'0.0.0.0',netmask:'0.0.0.0',gateway:defaults.gateway}]}],
+        routes:defaults.gateway?[{network:'0.0.0.0',netmask:'0.0.0.0',gateway:defaults.gateway}]:[]}],
       services:defaults.dns.map(address=>({type:'dns',address}))},
     user_data:userData},null,2)
 }

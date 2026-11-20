@@ -3,6 +3,7 @@ import type { ActionId, DemoState, Stage } from '../../contracts/demo-api'
 import type {
   DeploySubnetPoolsApplyResponse,
   DeploySubnetPoolsPreviewResponse,
+  DeploySubnetPortDeleteResponse,
   DeploySubnetResponse,
 } from '../../ui/client'
 
@@ -86,6 +87,13 @@ function subnetFixture(): DeploySubnetResponse {
     },
     poolsDigest: 'digest-v1-aaaa',
     usage: { poolSize: 92, used: 23, free: 69 },
+    configDrive: {
+      gateway: '10.20.0.1',
+      dns: ['10.20.0.53', '8.8.8.8'],
+      netmask: '255.255.255.0',
+      source: 'database',
+    },
+    warnings: [],
     machines: [
       {
         nodeUuid: NODE_A_ID,
@@ -112,6 +120,8 @@ function subnetFixture(): DeploySubnetResponse {
         status: 'ACTIVE',
         machine: null,
         inPool: true,
+        deletable: true,
+        deleteBlockReason: null,
       },
       {
         ip: '10.20.0.2',
@@ -122,6 +132,8 @@ function subnetFixture(): DeploySubnetResponse {
         status: 'ACTIVE',
         machine: null,
         inPool: false,
+        deletable: false,
+        deleteBlockReason: '系統保留（DHCP）不可刪除',
       },
       {
         ip: '10.20.0.88',
@@ -132,6 +144,8 @@ function subnetFixture(): DeploySubnetResponse {
         status: 'DOWN',
         machine: { nodeUuid: NODE_B_ID, nodeName: 'SYN-GPU-02' },
         inPool: false,
+        deletable: false,
+        deleteBlockReason: '目前指派給 Demo 機器 SYN-GPU-02',
       },
       {
         ip: '10.20.0.10',
@@ -142,6 +156,8 @@ function subnetFixture(): DeploySubnetResponse {
         status: 'ACTIVE',
         machine: { nodeUuid: NODE_A_ID, nodeName: 'SYN-GPU-01' },
         inPool: true,
+        deletable: false,
+        deleteBlockReason: '目前指派給 Demo 機器 SYN-GPU-01',
       },
     ],
   }
@@ -159,6 +175,7 @@ async function setupApi(page: Page, initialSubnet = subnetFixture()) {
     subnetError: null as null | { status: number; body: Record<string, unknown> },
     previewHandler: null as null | ((body: Record<string, unknown>) => { status: number; json: unknown }),
     applyHandler: null as null | ((body: Record<string, unknown>) => { status: number; json: unknown }),
+    deletePortHandler: null as null | ((portId: string, body: Record<string, unknown>) => { status: number; json: unknown }),
   }
 
   await page.route('**/demo-api/**', async route => {
@@ -188,13 +205,21 @@ async function setupApi(page: Page, initialSubnet = subnetFixture()) {
         await route.fulfill({ status: res.status, json: res.json })
         return
       }
-      const pools = (body as { pools: Array<{ start: string; end: string }> }).pools
+      const reqBody = body as { pools: Array<{ start: string; end: string }>; gatewayIp?: string | null; dnsNameservers?: string[] }
       const res: DeploySubnetPoolsPreviewResponse = {
         ok: true,
         errors: [],
         warnings: [],
-        before: control.subnet.subnet.allocationPools,
-        after: pools,
+        before: {
+          pools: control.subnet.subnet.allocationPools,
+          gatewayIp: control.subnet.subnet.gatewayIp,
+          dnsNameservers: control.subnet.subnet.dnsNameservers,
+        },
+        after: {
+          pools: reqBody.pools,
+          gatewayIp: 'gatewayIp' in reqBody ? (reqBody.gatewayIp ?? null) : control.subnet.subnet.gatewayIp,
+          dnsNameservers: 'dnsNameservers' in reqBody ? (reqBody.dnsNameservers ?? []) : control.subnet.subnet.dnsNameservers,
+        },
         usage: { poolSize: 120, used: 23, free: 97 },
       }
       await route.fulfill({ status: 200, json: res })
@@ -206,11 +231,25 @@ async function setupApi(page: Page, initialSubnet = subnetFixture()) {
         await route.fulfill({ status: res.status, json: res.json })
         return
       }
-      const pools = (body as { pools: Array<{ start: string; end: string }> }).pools
-      const before = control.subnet.subnet.allocationPools
+      const reqBody = body as { pools: Array<{ start: string; end: string }>; gatewayIp?: string | null; dnsNameservers?: string[] }
+      const before = {
+        pools: control.subnet.subnet.allocationPools,
+        gatewayIp: control.subnet.subnet.gatewayIp,
+        dnsNameservers: control.subnet.subnet.dnsNameservers,
+      }
+      const nextGateway = 'gatewayIp' in reqBody ? (reqBody.gatewayIp ?? null) : control.subnet.subnet.gatewayIp
+      const nextDns = 'dnsNameservers' in reqBody ? (reqBody.dnsNameservers ?? []) : control.subnet.subnet.dnsNameservers
       control.subnet = {
         ...control.subnet,
-        subnet: { ...control.subnet.subnet, allocationPools: pools },
+        subnet: {
+          ...control.subnet.subnet,
+          allocationPools: reqBody.pools,
+          gatewayIp: nextGateway,
+          dnsNameservers: nextDns,
+        },
+        configDrive: control.subnet.configDrive
+          ? { ...control.subnet.configDrive, gateway: nextGateway, dns: nextDns, source: 'database' }
+          : null,
         poolsDigest: 'digest-v2-bbbb',
         usage: { poolSize: 120, used: 23, free: 97 },
       }
@@ -219,10 +258,31 @@ async function setupApi(page: Page, initialSubnet = subnetFixture()) {
         errors: [],
         warnings: [],
         before,
-        after: pools,
+        after: { pools: reqBody.pools, gatewayIp: nextGateway, dnsNameservers: nextDns },
         usage: control.subnet.usage,
         poolsDigest: control.subnet.poolsDigest,
       }
+      await route.fulfill({ status: 200, json: res })
+      return
+    }
+    const delMatch = /^network\/deploy-subnet\/ports\/([^/]+)\/delete$/.exec(path)
+    if (delMatch) {
+      const portId = decodeURIComponent(delMatch[1]!)
+      if (control.deletePortHandler) {
+        const res = control.deletePortHandler(portId, body as Record<string, unknown>)
+        await route.fulfill({ status: res.status, json: res.json })
+        return
+      }
+      control.subnet = {
+        ...control.subnet,
+        ports: control.subnet.ports.filter(p => p.portId !== portId),
+        usage: {
+          ...control.subnet.usage,
+          used: Math.max(0, control.subnet.usage.used - 1),
+          free: control.subnet.usage.free + 1,
+        },
+      }
+      const res: DeploySubnetPortDeleteResponse = { ok: true, errors: [], warnings: [] }
       await route.fulfill({ status: 200, json: res })
       return
     }
@@ -232,7 +292,7 @@ async function setupApi(page: Page, initialSubnet = subnetFixture()) {
   return { requests, control }
 }
 
-test('sidebar places Deploy Network after Images, renders summary, both tables, out-of-pool highlight, and numeric IP sort', async ({ page }) => {
+test('sidebar places Deploy Network after Images, renders summary, ConfigDrive source, both tables, out-of-pool highlight, and numeric IP sort', async ({ page }) => {
   await setupApi(page)
   await page.goto('/')
 
@@ -247,12 +307,18 @@ test('sidebar places Deploy Network after Images, renders summary, both tables, 
   await page.getByTestId('tab-network').click()
   await expect(page.getByTestId('machine-card')).toBeHidden()
   await expect(page.getByTestId('deploy-subnet-summary')).toBeVisible()
+  await expect(page.getByTestId('deploy-subnet-edit-open')).toHaveText('修改部署網路')
 
-  // Summary fields.
+  // Summary fields + ConfigDrive source (matched -> no mismatch warnings).
   await expect(page.getByTestId('subnet-name')).toHaveText('deploy-net-v4')
   await expect(page.getByTestId('subnet-cidr')).toHaveText('10.20.0.0/24')
   await expect(page.getByTestId('subnet-gateway')).toHaveText('10.20.0.1')
+  await expect(page.getByTestId('subnet-gateway-configdrive')).toContainText('ConfigDrive 使用：10.20.0.1（來源：資料庫）')
   await expect(page.getByTestId('subnet-dns')).toHaveText('10.20.0.53, 8.8.8.8')
+  await expect(page.getByTestId('subnet-dns-configdrive')).toContainText('ConfigDrive 使用：10.20.0.53, 8.8.8.8（來源：資料庫）')
+  await expect(page.getByTestId('deploy-subnet-warnings')).toHaveCount(0)
+  await expect(page.getByTestId('subnet-gateway-mismatch')).toHaveCount(0)
+  await expect(page.getByTestId('subnet-dns-mismatch')).toHaveCount(0)
   await expect(page.getByTestId('subnet-pool-0')).toHaveText('10.20.0.10 – 10.20.0.50')
   await expect(page.getByTestId('subnet-pool-1')).toHaveText('10.20.0.100 – 10.20.0.150')
   await expect(page.getByTestId('subnet-usage')).toContainText('已用 23 / 92（可用 69）')
@@ -289,6 +355,39 @@ test('sidebar places Deploy Network after Images, renders summary, both tables, 
   expect(ipTextsDesc).toEqual(['10.20.0.100', '10.20.0.88', '10.20.0.10', '10.20.0.2'])
 })
 
+test('summary displays ConfigDrive environment source and yellow mismatch warnings when differing from Neutron', async ({ page }) => {
+  const mismatched = subnetFixture()
+  mismatched.configDrive = {
+    gateway: '10.20.0.254',
+    dns: ['1.1.1.1'],
+    netmask: '255.255.255.0',
+    source: 'environment',
+  }
+  mismatched.warnings = [
+    { code: 'CONFIGDRIVE_GATEWAY_MISMATCH', message: 'ConfigDrive 閘道與 Neutron 子網不一致' },
+    { code: 'CONFIGDRIVE_DNS_MISMATCH', message: 'ConfigDrive DNS 與 Neutron 子網不一致' },
+  ]
+  const { control } = await setupApi(page, mismatched)
+  await page.goto('/')
+  await page.getByTestId('tab-network').click()
+
+  await expect(page.getByTestId('deploy-subnet-warnings')).toBeVisible()
+  await expect(page.getByTestId('deploy-subnet-warnings')).toContainText('ConfigDrive 閘道與 Neutron 子網不一致')
+  await expect(page.getByTestId('deploy-subnet-warnings')).toContainText('ConfigDrive DNS 與 Neutron 子網不一致')
+  await expect(page.getByTestId('subnet-gateway-configdrive')).toContainText('ConfigDrive 使用：10.20.0.254（來源：環境變數）')
+  await expect(page.getByTestId('subnet-gateway-mismatch')).toHaveText('與子網不一致')
+  await expect(page.getByTestId('subnet-dns-configdrive')).toContainText('ConfigDrive 使用：1.1.1.1（來源：環境變數）')
+  await expect(page.getByTestId('subnet-dns-mismatch')).toHaveText('與子網不一致')
+
+  // After aligning with database source and refreshing, warnings clear.
+  control.subnet = subnetFixture()
+  await page.getByTestId('deploy-subnet-refresh').click()
+  await expect(page.getByTestId('deploy-subnet-warnings')).toHaveCount(0)
+  await expect(page.getByTestId('subnet-gateway-configdrive')).toContainText('來源：資料庫')
+  await expect(page.getByTestId('subnet-gateway-mismatch')).toHaveCount(0)
+  await expect(page.getByTestId('subnet-dns-mismatch')).toHaveCount(0)
+})
+
 test('loading state, load error alert, and refresh button recover cleanly', async ({ page }) => {
   const { control } = await setupApi(page)
   let releaseLoad!: () => void
@@ -312,7 +411,7 @@ test('loading state, load error alert, and refresh button recover cleanly', asyn
   await expect(page.getByTestId('deploy-subnet-edit-open')).toBeEnabled()
 })
 
-test('edit dialog supports multi-segment add/delete, live format check, preview errors blocking submit, and confirmed apply + reload', async ({ page }) => {
+test('edit dialog supports multi-segment add/delete, array-shape preview, preview errors blocking submit, omits unchanged gateway/DNS, and applies + reloads', async ({ page }) => {
   const { requests, control } = await setupApi(page)
   await page.goto('/')
   await page.getByTestId('tab-network').click()
@@ -321,6 +420,7 @@ test('edit dialog supports multi-segment add/delete, live format check, preview 
   await page.getByTestId('deploy-subnet-edit-open').click()
   const dialog = page.getByTestId('deploy-subnet-edit-dialog')
   await expect(dialog).toBeVisible()
+  await expect(dialog.locator('.el-dialog__title')).toHaveText('修改部署網路')
 
   // Existing two segments prefilled.
   await expect(dialog.getByTestId('pool-start-0')).toHaveValue('10.20.0.10')
@@ -348,7 +448,7 @@ test('edit dialog supports multi-segment add/delete, live format check, preview 
   await expect(dialog.getByTestId('pool-row-2')).toHaveCount(0)
   await expect(dialog.getByTestId('deploy-subnet-preview')).toBeEnabled()
 
-  // Preview returns errors (red, with IPs) and warnings (yellow) -> Submit MUST remain disabled.
+  // Preview returns legacy array shape before/after + errors (red, with IPs) and warnings (yellow) -> Submit MUST remain disabled.
   control.previewHandler = () => ({
     status: 200,
     json: {
@@ -373,6 +473,7 @@ test('edit dialog supports multi-segment add/delete, live format check, preview 
   await expect(dialog.getByTestId('preview-before')).toContainText('10.20.0.10 – 10.20.0.50')
   await expect(dialog.getByTestId('preview-after')).toContainText('10.20.0.1 – 10.20.0.50')
   await expect(dialog.getByTestId('preview-after')).toContainText('10.20.0.100 – 10.20.0.200')
+  await expect(dialog.getByTestId('preview-before-gateway')).toHaveCount(0)
   await expect(dialog.getByTestId('preview-usage')).toContainText('已用 23 / 151（可用 128）')
   await expect(dialog.getByTestId('preview-errors')).toContainText('分配範圍不可包含閘道 IP')
   await expect(dialog.getByTestId('preview-errors')).toContainText('10.20.0.1')
@@ -404,7 +505,7 @@ test('edit dialog supports multi-segment add/delete, live format check, preview 
   await expect(dialog.getByTestId('preview-errors')).toHaveCount(0)
   await expect(dialog.getByTestId('preview-warnings')).toContainText('10.20.0.88')
   await expect(dialog.getByTestId('deploy-subnet-confirm-checkbox')).toContainText(
-    '我了解這會改變之後部署可分配的 IP，已在使用的 IP 不受影響',
+    '我了解這會改變之後部署使用的網路設定，已部署的機器不會自動更新',
   )
   // Submit disabled until confirmation checkbox is ticked.
   await expect(dialog.getByTestId('deploy-subnet-submit')).toBeDisabled()
@@ -418,6 +519,7 @@ test('edit dialog supports multi-segment add/delete, live format check, preview 
   const applyCall = requests.find(r => r.method === 'POST' && r.path === 'network/deploy-subnet/pools')
   expect(applyCall).toBeDefined()
   expect(applyCall!.csrf).toBe('SYN-CSRF-NET')
+  // Unchanged gatewayIp and dnsNameservers must NOT be included in the request body.
   expect(applyCall!.body).toEqual({
     pools: [
       { start: '10.20.0.10', end: '10.20.0.50' },
@@ -426,10 +528,216 @@ test('edit dialog supports multi-segment add/delete, live format check, preview 
     expectedPoolsDigest: 'digest-v1-aaaa',
     confirmed: true,
   })
+  expect(Object.keys(applyCall!.body as Record<string, unknown>)).not.toContain('gatewayIp')
+  expect(Object.keys(applyCall!.body as Record<string, unknown>)).not.toContain('dnsNameservers')
 
   // Reloaded subnet data reflects the updated pools.
   await expect.poll(() => requests.filter(r => r.path === 'network/deploy-subnet').length).toBeGreaterThan(subnetLoadsBeforeApply)
   await expect(page.getByTestId('subnet-pool-1')).toHaveText('10.20.0.100 – 10.20.0.200')
+})
+
+test('gateway and DNS editing validates formats (max 3 DNS), sends only changed fields, renders object-shape before/after and gateway warnings', async ({ page }) => {
+  const { requests, control } = await setupApi(page)
+  control.previewHandler = body => {
+    const req = body as { pools: Array<{ start: string; end: string }>; gatewayIp?: string | null; dnsNameservers?: string[] }
+    const warnings = 'gatewayIp' in req
+      ? [{ code: 'GATEWAY_CHANGED', message: '修改閘道會影響新部署機器的預設路由，請確認新閘道已就緒' }]
+      : []
+    return {
+      status: 200,
+      json: {
+        ok: true,
+        errors: [],
+        warnings,
+        before: {
+          pools: control.subnet.subnet.allocationPools,
+          gatewayIp: control.subnet.subnet.gatewayIp,
+          dnsNameservers: control.subnet.subnet.dnsNameservers,
+        },
+        after: {
+          pools: req.pools,
+          gatewayIp: 'gatewayIp' in req ? (req.gatewayIp ?? null) : control.subnet.subnet.gatewayIp,
+          dnsNameservers: 'dnsNameservers' in req ? (req.dnsNameservers ?? []) : control.subnet.subnet.dnsNameservers,
+        },
+        usage: control.subnet.usage,
+      } satisfies DeploySubnetPoolsPreviewResponse,
+    }
+  }
+
+  await page.goto('/')
+  await page.getByTestId('tab-network').click()
+  await expect(page.getByTestId('subnet-name')).toBeVisible()
+
+  await page.getByTestId('deploy-subnet-edit-open').click()
+  const dialog = page.getByTestId('deploy-subnet-edit-dialog')
+  await expect(dialog.getByTestId('subnet-gateway-input')).toHaveValue('10.20.0.1')
+  await expect(dialog.getByTestId('dns-input-0')).toHaveValue('10.20.0.53')
+  await expect(dialog.getByTestId('dns-input-1')).toHaveValue('8.8.8.8')
+
+  // Live gateway validation.
+  await dialog.getByTestId('subnet-gateway-input').fill('999.0.0.1')
+  await expect(dialog.getByTestId('subnet-gateway-error')).toContainText('閘道 IP 格式不正確')
+  await expect(dialog.getByTestId('deploy-subnet-preview')).toBeDisabled()
+
+  // Live DNS validation + max 3 limit.
+  await dialog.getByTestId('subnet-gateway-input').fill('10.20.0.254')
+  await dialog.getByTestId('dns-add').click()
+  await expect(dialog.getByTestId('dns-add')).toBeDisabled()
+  await expect(dialog.getByTestId('dns-row-error-2')).toContainText('請填寫 DNS IP')
+  await dialog.getByTestId('dns-input-2').fill('8.8.8.8')
+  await expect(dialog.getByTestId('dns-row-error-2')).toContainText('DNS IP 重複')
+  await expect(dialog.getByTestId('deploy-subnet-preview')).toBeDisabled()
+
+  // Remove the 3rd DNS so DNS returns to unchanged ['10.20.0.53', '8.8.8.8']; only gateway is changed!
+  await dialog.getByTestId('dns-remove-2').click()
+  await expect(dialog.getByTestId('dns-add')).toBeEnabled()
+  await expect(dialog.getByTestId('deploy-subnet-preview')).toBeEnabled()
+
+  await dialog.getByTestId('deploy-subnet-preview').click()
+
+  const firstPreview = requests.filter(r => r.path === 'network/deploy-subnet/pools/preview').at(-1)!
+  expect(firstPreview.body).toEqual({
+    pools: control.subnet.subnet.allocationPools,
+    gatewayIp: '10.20.0.254',
+    expectedPoolsDigest: 'digest-v1-aaaa',
+    confirmed: true,
+  })
+  expect(Object.keys(firstPreview.body as Record<string, unknown>)).not.toContain('dnsNameservers')
+
+  // Object-shape before/after renders pools, gateway, DNS and gateway warning.
+  await expect(dialog.getByTestId('preview-before-gateway')).toContainText('10.20.0.1')
+  await expect(dialog.getByTestId('preview-after-gateway')).toContainText('10.20.0.254')
+  await expect(dialog.getByTestId('preview-before-dns')).toContainText('10.20.0.53, 8.8.8.8')
+  await expect(dialog.getByTestId('preview-after-dns')).toContainText('10.20.0.53, 8.8.8.8')
+  await expect(dialog.getByTestId('preview-warnings')).toContainText('修改閘道會影響新部署機器的預設路由')
+
+  // Now also edit DNS and submit -> sends both gatewayIp and dnsNameservers.
+  await dialog.getByTestId('dns-input-1').fill('1.1.1.1')
+  await expect(dialog.getByTestId('deploy-subnet-preview-result')).toHaveCount(0)
+  await dialog.getByTestId('deploy-subnet-preview').click()
+  await expect(dialog.getByTestId('preview-after-dns')).toContainText('10.20.0.53, 1.1.1.1')
+  await dialog.getByTestId('deploy-subnet-confirm-checkbox').click()
+  await dialog.getByTestId('deploy-subnet-submit').click()
+
+  await expect(dialog).toBeHidden()
+  const applyCall = requests.find(r => r.path === 'network/deploy-subnet/pools')!
+  expect(applyCall.body).toEqual({
+    pools: [
+      { start: '10.20.0.10', end: '10.20.0.50' },
+      { start: '10.20.0.100', end: '10.20.0.150' },
+    ],
+    gatewayIp: '10.20.0.254',
+    dnsNameservers: ['10.20.0.53', '1.1.1.1'],
+    expectedPoolsDigest: 'digest-v1-aaaa',
+    confirmed: true,
+  })
+  await expect(page.getByTestId('subnet-gateway')).toHaveText('10.20.0.254')
+  await expect(page.getByTestId('subnet-dns')).toHaveText('10.20.0.53, 1.1.1.1')
+
+  // Reopen dialog and change ONLY DNS -> gatewayIp must be omitted.
+  // Also test array before/after paired with beforeSettings/afterSettings (backend compat).
+  control.previewHandler = body => {
+    const req = body as { pools: Array<{ start: string; end: string }>; dnsNameservers?: string[] }
+    return {
+      status: 200,
+      json: {
+        ok: true,
+        errors: [],
+        warnings: [],
+        before: control.subnet.subnet.allocationPools,
+        after: req.pools,
+        beforeSettings: {
+          gatewayIp: control.subnet.subnet.gatewayIp,
+          dnsNameservers: control.subnet.subnet.dnsNameservers,
+        },
+        afterSettings: {
+          gatewayIp: control.subnet.subnet.gatewayIp,
+          dnsNameservers: req.dnsNameservers ?? control.subnet.subnet.dnsNameservers,
+        },
+        usage: control.subnet.usage,
+      } satisfies DeploySubnetPoolsPreviewResponse,
+    }
+  }
+  await page.getByTestId('deploy-subnet-edit-open').click()
+  await dialog.getByTestId('dns-remove-1').click()
+  await dialog.getByTestId('deploy-subnet-preview').click()
+  const dnsOnlyPreview = requests.filter(r => r.path === 'network/deploy-subnet/pools/preview').at(-1)!
+  expect(dnsOnlyPreview.body).toEqual({
+    pools: [
+      { start: '10.20.0.10', end: '10.20.0.50' },
+      { start: '10.20.0.100', end: '10.20.0.150' },
+    ],
+    dnsNameservers: ['10.20.0.53'],
+    expectedPoolsDigest: 'digest-v2-bbbb',
+    confirmed: true,
+  })
+  expect(Object.keys(dnsOnlyPreview.body as Record<string, unknown>)).not.toContain('gatewayIp')
+  await expect(dialog.getByTestId('preview-before-dns')).toContainText('10.20.0.53, 1.1.1.1')
+  await expect(dialog.getByTestId('preview-after-dns')).toContainText('10.20.0.53')
+  await expect(dialog.getByTestId('preview-after-dns')).not.toContainText('1.1.1.1')
+})
+
+test('stale port deletion shows delete button only when deletable, displays block reasons, requires secondary confirmation, handles errors, and reloads on success', async ({ page }) => {
+  const { requests, control } = await setupApi(page)
+  await page.goto('/')
+  await page.getByTestId('tab-network').click()
+  await expect(page.getByTestId('deploy-subnet-ports-table')).toBeVisible()
+
+  // Delete button appears ONLY for port-100 (deletable: true).
+  await expect(page.getByTestId('port-delete-port-100')).toBeVisible()
+  await expect(page.getByTestId('port-delete-port-100')).toHaveClass(/el-button--danger/)
+  await expect(page.getByTestId('port-delete-port-2')).toHaveCount(0)
+  await expect(page.getByTestId('port-delete-port-88')).toHaveCount(0)
+  await expect(page.getByTestId('port-delete-port-10')).toHaveCount(0)
+
+  // Non-deletable ports expose deleteBlockReason when expanded.
+  const blockDetails = page.getByTestId('port-block-reason-port-2')
+  await expect(blockDetails).toBeVisible()
+  await blockDetails.locator('summary').click()
+  await expect(blockDetails).toContainText('系統保留（DHCP）不可刪除')
+
+  // Click delete on port-100 -> secondary confirmation dialog displays IP, port ID, and mandatory checkbox.
+  await page.getByTestId('port-delete-port-100').click()
+  const delDialog = page.getByTestId('port-delete-dialog')
+  await expect(delDialog).toBeVisible()
+  await expect(delDialog.getByTestId('port-delete-ip')).toHaveText('10.20.0.100')
+  await expect(delDialog.getByTestId('port-delete-id')).toHaveText('port-100')
+  await expect(delDialog.getByTestId('port-delete-confirm-checkbox')).toContainText('我了解此 port 將從 Neutron 刪除')
+  await expect(delDialog.getByTestId('port-delete-submit')).toBeDisabled()
+
+  // Failure (409 structured error with IP and business reason) stays in dialog and displays reason + IP.
+  control.deletePortHandler = () => ({
+    status: 409,
+    json: {
+      ok: false,
+      errors: [{ code: 'PORT_IN_USE', message: '此 Port 目前已重新指派，不可刪除', ips: ['10.20.0.100'] }],
+      warnings: [],
+    },
+  })
+  await delDialog.getByTestId('port-delete-confirm-checkbox').click()
+  await expect(delDialog.getByTestId('port-delete-submit')).toBeEnabled()
+  await delDialog.getByTestId('port-delete-submit').click()
+
+  await expect(delDialog).toBeVisible()
+  await expect(delDialog.getByTestId('port-delete-error')).toContainText('此 Port 目前已重新指派，不可刪除')
+  await expect(delDialog.getByTestId('port-delete-error')).toContainText('10.20.0.100')
+  // Checkbox resets after failure so operator must re-confirm.
+  await expect(delDialog.getByTestId('port-delete-submit')).toBeDisabled()
+
+  // Success deletes port with exact body { expectedIp, confirmed: true } and reloads subnet.
+  control.deletePortHandler = null
+  const loadsBeforeDelete = requests.filter(r => r.path === 'network/deploy-subnet').length
+  await delDialog.getByTestId('port-delete-confirm-checkbox').click()
+  await delDialog.getByTestId('port-delete-submit').click()
+
+  await expect(delDialog).toBeHidden()
+  const deleteCalls = requests.filter(r => r.method === 'POST' && r.path === 'network/deploy-subnet/ports/port-100/delete')
+  expect(deleteCalls).toHaveLength(2)
+  expect(deleteCalls[1]!.csrf).toBe('SYN-CSRF-NET')
+  expect(deleteCalls[1]!.body).toEqual({ expectedIp: '10.20.0.100', confirmed: true })
+
+  await expect.poll(() => requests.filter(r => r.path === 'network/deploy-subnet').length).toBeGreaterThan(loadsBeforeDelete)
+  await expect(page.getByTestId('port-delete-port-100')).toHaveCount(0)
 })
 
 test('digest mismatch on apply displays stale conflict message and reload button refreshes fresh state', async ({ page }) => {
@@ -493,20 +801,41 @@ test('a business rejection at apply (409 with structured errors) lists the IPs a
   await expect(dialog).toBeVisible()
 })
 
-test('English locale, dark mode, and 390px mobile layout stay clean without horizontal overflow', async ({ page }) => {
+test('English locale, dark mode, and 390px mobile layout stay clean across summary, edit dialog, and port delete dialog', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
-  const { control } = await setupApi(page)
-  control.previewHandler = body => ({
-    status: 200,
-    json: {
-      ok: true,
-      errors: [],
-      warnings: [{ code: 'USED_IP_OUTSIDE_POOL', message: 'Existing IP outside new pool', ips: ['10.20.0.88'] }],
-      before: control.subnet.subnet.allocationPools,
-      after: body.pools as Array<{ start: string; end: string }>,
-      usage: { poolSize: 92, used: 23, free: 69 },
-    } satisfies DeploySubnetPoolsPreviewResponse,
-  })
+  const fixture = subnetFixture()
+  fixture.configDrive = {
+    gateway: '10.20.0.254',
+    dns: ['1.1.1.1'],
+    netmask: '255.255.255.0',
+    source: 'environment',
+  }
+  fixture.warnings = [{ code: 'CONFIGDRIVE_MISMATCH', message: 'ConfigDrive differs from Neutron subnet' }]
+  fixture.ports = fixture.ports.map(p => (p.deletable ? p : { ...p, deleteBlockReason: 'Assigned to active service' }))
+
+  const { control } = await setupApi(page, fixture)
+  control.previewHandler = body => {
+    const req = body as { pools: Array<{ start: string; end: string }>; gatewayIp?: string | null; dnsNameservers?: string[] }
+    return {
+      status: 200,
+      json: {
+        ok: true,
+        errors: [],
+        warnings: [{ code: 'USED_IP_OUTSIDE_POOL', message: 'Existing IP outside new pool', ips: ['10.20.0.88'] }],
+        before: {
+          pools: control.subnet.subnet.allocationPools,
+          gatewayIp: control.subnet.subnet.gatewayIp,
+          dnsNameservers: control.subnet.subnet.dnsNameservers,
+        },
+        after: {
+          pools: req.pools,
+          gatewayIp: 'gatewayIp' in req ? (req.gatewayIp ?? null) : control.subnet.subnet.gatewayIp,
+          dnsNameservers: 'dnsNameservers' in req ? (req.dnsNameservers ?? []) : control.subnet.subnet.dnsNameservers,
+        },
+        usage: { poolSize: 92, used: 23, free: 69 },
+      } satisfies DeploySubnetPoolsPreviewResponse,
+    }
+  }
   control.applyHandler = () => ({
     status: 409,
     json: { code: 'POOLS_DIGEST_MISMATCH', error: 'digest mismatch' },
@@ -523,6 +852,9 @@ test('English locale, dark mode, and 390px mobile layout stay clean without hori
   const panelText = (await page.getByTestId('deploy-subnet-panel').innerText()).trim()
   expect(panelText).not.toMatch(/[\u4e00-\u9fff]/)
   expect(panelText).toContain('Deploy Network')
+  expect(panelText).toContain('Edit Deploy Network')
+  expect(panelText).toContain('Source: Environment')
+  expect(panelText).toContain('Differs from subnet')
   expect(panelText).toContain('Out of pool')
   expect(panelText).toContain('Other (network:dhcp)')
 
@@ -542,5 +874,18 @@ test('English locale, dark mode, and 390px mobile layout stay clean without hori
 
   const dialogText = (await dialog.innerText()).trim()
   expect(dialogText).not.toMatch(/[\u4e00-\u9fff]/)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(391)
+
+  await dialog.getByTestId('deploy-subnet-cancel').click()
+  await expect(dialog).toBeHidden()
+
+  // Open port delete dialog -> verify English & 390px fit.
+  await page.getByTestId('port-delete-port-100').click()
+  const delDialog = page.getByTestId('port-delete-dialog')
+  await expect(delDialog).toBeVisible()
+  const delText = (await delDialog.innerText()).trim()
+  expect(delText).not.toMatch(/[\u4e00-\u9fff]/)
+  expect(delText).toContain('Delete Stale Port')
+  expect(delText).toContain('I understand this port will be deleted from Neutron')
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(391)
 })
