@@ -26,7 +26,13 @@ import { ElMessage, ElMessageBox, ElNotification, type NotificationHandle } from
 import { tr, locale, setLocale } from './i18n'
 import { theme, toggleTheme } from './theme'
 import { demoApi, operationId } from './client'
-import { BurninAlertTracker, fallbackBurninAlert, resolveBurninAlert, type BurninAlertPayload } from './burnin-alerts'
+import {
+  JobAlertTracker,
+  fallbackSingleJobAlert,
+  resolveSingleJobAlert,
+  type JobAlertPayload,
+  type JobAlertSummary,
+} from './job-alerts'
 import type { ActionId, ActionPlan, Acceptance, AssetMetadata, BatchAutoDeployStatus, BatchDeployBatch, DemoState, GpuDetail, Job, Stage, StorageMode,StorageTarget,PowerTarget } from '../contracts/demo-api'
 import FlowPanel from './components/FlowPanel.vue'
 import KvmPanel from './components/KvmPanel.vue'
@@ -54,9 +60,9 @@ import BatchAutoDeployDialog from './components/BatchAutoDeployDialog.vue'
 import BatchAutoDeployProgress from './components/BatchAutoDeployProgress.vue'
 import {machineRemovalApi,onboardingApi,storageApprovalApi} from './onboarding-client'
 
-// Optional retry fields announced by the backend; read-only on this side.
-type RetryStage = Stage & { retryOf?: string }
-type RetryPlan = ActionPlan & { retryOf?: string }
+// Optional retry / early-recycle fields announced by the backend; read-only on this side.
+type RetryStage = Stage & { retryOf?: string; earlyRecycle?: boolean }
+type RetryPlan = ActionPlan & { retryOf?: string; earlyRecycle?: boolean }
 type RetryJob = Job & { retryOf?: string | null; retriedBy?: string | null }
 
 /* ---------- state ---------- */
@@ -176,108 +182,247 @@ function onBurninUpdated(next:DemoState) {
   schedulePoll()
 }
 
-/* ---------- burn-in finish notifications (read-only observation) ---------- */
-const burninAlertTracker = new BurninAlertTracker()
-const openBurninNotifications = new Set<NotificationHandle>()
+/* ---------- job finish notifications (read-only observation) ---------- */
+const jobAlertTracker = new JobAlertTracker()
+const openJobNotifications = new Set<NotificationHandle>()
 const baseDocumentTitle = typeof document !== 'undefined' && document.title ? document.title : 'AIDC BMaaS'
-const hasBackgroundBurninAlert = ref(false)
+type BackgroundAlertLevel = 'none' | 'done' | 'attention'
+const backgroundAlertLevel = ref<BackgroundAlertLevel>('none')
+const focusedBatchId = ref('')
+const focusedBatchSeq = ref(0)
 
 function syncDocumentTitle() {
   if (typeof document === 'undefined') return
-  document.title = hasBackgroundBurninAlert.value ? `${tr('（跑測完成）')}${baseDocumentTitle}` : baseDocumentTitle
+  if (backgroundAlertLevel.value === 'attention') {
+    document.title = `${tr('（需要處理）')}${baseDocumentTitle}`
+  } else if (backgroundAlertLevel.value === 'done') {
+    document.title = `${tr('（工作完成）')}${baseDocumentTitle}`
+  } else {
+    document.title = baseDocumentTitle
+  }
 }
 
 watch(locale, () => {
-  if (hasBackgroundBurninAlert.value) syncDocumentTitle()
+  if (backgroundAlertLevel.value !== 'none') syncDocumentTitle()
 })
 
-async function viewBurninResult(nodeUuid: string, close?: () => void) {
-  const current = state.value
-  if (!current) return
-  if (nodeUuid && nodeUuid !== current.machine.id) {
-    if (current.fleetEnabled && switchBusy.value) return
-    await onSelectMachine(nodeUuid)
-    if (current.fleetEnabled && state.value?.machine.id !== nodeUuid) return
-  } else if (!current.fleetEnabled) {
-    selectedAssetId.value = current.machine.id
+function formatJobAlertSummary(summary: JobAlertSummary): string {
+  if (summary.kind === 'batch_counts') {
+    const parts: string[] = []
+    if (summary.counts.succeeded > 0) parts.push(tr('{n} 台成功', { n: summary.counts.succeeded }))
+    if (summary.counts.failed > 0) parts.push(tr('{n} 台失敗', { n: summary.counts.failed }))
+    if (summary.counts.unknown > 0) parts.push(tr('{n} 台結果不明', { n: summary.counts.unknown }))
+    if (summary.counts.cancelled > 0) parts.push(tr('{n} 台已取消', { n: summary.counts.cancelled }))
+    if (summary.counts.blocked > 0) parts.push(tr('{n} 台受阻', { n: summary.counts.blocked }))
+    if (summary.counts.pending > 0) parts.push(tr('{n} 台待核對', { n: summary.counts.pending }))
+    const actionLabel = tr(summary.actionKey)
+    if (parts.length > 0) {
+      return tr('{action}：{details}', { action: actionLabel, details: parts.join(tr('、')) })
+    }
+    return tr('{action}（共 {n} 台）', { action: actionLabel, n: summary.counts.total })
   }
-  activeTab.value = 'burnin'
-  close?.()
+  if (summary.phase === 'completed') {
+    return summary.total > 0
+      ? tr('共 {n} 台完成部署', { n: summary.total })
+      : tr('全部階段已完成')
+  }
+  return summary.stageKey ? tr('停在：{stage}', { stage: tr(summary.stageKey) }) : ''
 }
 
-function showBurninAlert(payload: BurninAlertPayload) {
+async function viewJobAlert(target: JobAlertPayload['target'], close?: () => void) {
+  if (target.kind === 'machine') {
+    const current = state.value
+    if (!current) return
+    const targetExists = target.nodeUuid === current.machine.id
+      || current.assets.some(a => a.machine.id === target.nodeUuid)
+    if (target.nodeUuid && target.nodeUuid !== current.machine.id && targetExists) {
+      if (current.fleetEnabled && switchBusy.value) return
+      await onSelectMachine(target.nodeUuid)
+      if (current.fleetEnabled && state.value?.machine.id !== target.nodeUuid) return
+    } else if (!current.fleetEnabled) {
+      selectedAssetId.value = current.machine.id
+    }
+    activeTab.value = target.tab
+    close?.()
+    return
+  }
+
+  if (target.kind === 'batch') {
+    if (batchAnyEnabled.value) {
+      if (batchMode.value === 'auto' && !visibleBatches.value.some(b => b.batchId === target.batchId)) {
+        batchMode.value = 'manual'
+      }
+      activeTab.value = 'batch'
+      focusedBatchId.value = target.batchId
+      focusedBatchSeq.value += 1
+    }
+    close?.()
+    return
+  }
+
+  if (target.kind === 'auto_deploy') {
+    if (batchAnyEnabled.value) {
+      if (batchAutoDeployEnabled.value) {
+        batchMode.value = 'auto'
+      }
+      activeTab.value = 'batch'
+    }
+    close?.()
+  }
+}
+
+function showJobAlert(payload: JobAlertPayload) {
   if (unmounted) return
   if (typeof document !== 'undefined' && document.hidden) {
-    hasBackgroundBurninAlert.value = true
+    if (payload.needsAttention) {
+      backgroundAlertLevel.value = 'attention'
+    } else if (backgroundAlertLevel.value === 'none') {
+      backgroundAlertLevel.value = 'done'
+    }
     syncDocumentTitle()
   }
+
   let handle: NotificationHandle | null = null
   const close = () => { handle?.close() }
+  const isBurnin = payload.kind === 'burnin'
+  const subjectText = payload.translateSubject ? tr(payload.subject) : payload.subject
+  const summaryText = payload.summary ? formatJobAlertSummary(payload.summary) : ''
+  const fallbackText = payload.fallbackMessageKey
+    ? tr(payload.fallbackMessageKey, {
+        ...(payload.fallbackMessageParams ?? {}),
+        name: subjectText,
+        step: payload.stepKey ? tr(payload.stepKey) : '',
+      })
+    : ''
+
   const contentRows = [
-    h('div', { class: 'burnin-alert-row' }, [
-      h('strong', { class: 'burnin-alert-machine', 'data-testid': 'burnin-alert-machine' }, payload.nodeName),
-      h('span', { class: `burnin-alert-badge burnin-alert-badge--${payload.tone}`, 'data-testid': 'burnin-alert-result' }, tr(payload.resultKey)),
+    h('div', { class: 'burnin-alert-row job-alert-row' }, [
+      h(
+        'strong',
+        {
+          class: 'burnin-alert-machine job-alert-subject',
+          'data-testid': isBurnin ? 'burnin-alert-machine' : 'job-alert-subject',
+        },
+        subjectText,
+      ),
+      h(
+        'span',
+        {
+          class: `burnin-alert-badge burnin-alert-badge--${payload.tone} job-alert-badge job-alert-badge--${payload.tone}`,
+          'data-testid': isBurnin ? 'burnin-alert-result' : 'job-alert-result',
+        },
+        tr(payload.resultKey),
+      ),
     ]),
-    ...(payload.fallbackMessageKey
-      ? [h('div', { class: 'burnin-alert-fallback', 'data-testid': 'burnin-alert-fallback' }, tr(payload.fallbackMessageKey, { name: payload.nodeName }))]
+    ...(!isBurnin && payload.stepKey
+      ? [h('div', { class: 'job-alert-step', 'data-testid': 'job-alert-step' }, tr(payload.stepKey))]
+      : []),
+    ...(summaryText
+      ? [h('div', { class: 'job-alert-summary', 'data-testid': 'job-alert-summary' }, summaryText)]
+      : []),
+    ...(fallbackText
+      ? [
+          h(
+            'div',
+            {
+              class: 'burnin-alert-fallback job-alert-fallback',
+              'data-testid': isBurnin ? 'burnin-alert-fallback' : 'job-alert-fallback',
+            },
+            fallbackText,
+          ),
+        ]
       : []),
   ]
+
+  const customClass = isBurnin
+    ? `burnin-alert-notification burnin-alert--${payload.tone} job-alert-notification job-alert--${payload.tone}`
+    : `job-alert-notification job-alert--${payload.tone}`
+
   handle = ElNotification({
     title: tr(payload.titleKey),
     type: payload.type,
-    duration: 0,
+    duration: payload.autoDismissMs,
     position: 'top-right',
-    customClass: `burnin-alert-notification burnin-alert--${payload.tone}`,
+    customClass,
     onClose: () => {
-      if (handle) openBurninNotifications.delete(handle)
+      if (handle) openJobNotifications.delete(handle)
     },
     message: h(
       'div',
       {
-        class: 'burnin-alert-body',
-        'data-testid': `burnin-alert-${payload.jobId}`,
-        'data-burnin-tone': payload.tone,
+        class: 'burnin-alert-body job-alert-body',
+        'data-testid': isBurnin ? `burnin-alert-${payload.key}` : `job-alert-${payload.key}`,
+        ...(isBurnin ? { 'data-burnin-tone': payload.tone } : {}),
+        'data-job-alert-kind': payload.kind,
+        'data-job-alert-tone': payload.tone,
       },
       [
         ...contentRows,
-        h('div', { class: 'burnin-alert-time', 'data-testid': 'burnin-alert-time' }, tr('結束時間：{time}', { time: fmtTime(payload.finishedAt) })),
-        h('div', { class: 'burnin-alert-actions' }, [
+        h(
+          'div',
+          {
+            class: 'burnin-alert-time job-alert-time',
+            'data-testid': isBurnin ? 'burnin-alert-time' : 'job-alert-time',
+          },
+          tr('結束時間：{time}', { time: fmtTime(payload.finishedAt) }),
+        ),
+        h('div', { class: 'burnin-alert-actions job-alert-actions' }, [
           h(
             'button',
             {
               type: 'button',
-              class: 'el-button el-button--primary el-button--small burnin-alert-view-btn',
-              'data-testid': 'burnin-alert-view',
-              onClick: () => { void viewBurninResult(payload.nodeUuid, close) },
+              class: 'el-button el-button--primary el-button--small burnin-alert-view-btn job-alert-view-btn',
+              'data-testid': isBurnin ? 'burnin-alert-view' : 'job-alert-view',
+              onClick: () => { void viewJobAlert(payload.target, close) },
             },
-            tr('查看結果'),
+            tr(payload.viewButtonKey),
           ),
         ]),
       ],
     ),
   })
-  openBurninNotifications.add(handle)
+  openJobNotifications.add(handle)
+}
+
+function observeAutoChainAlert() {
+  if (unmounted) return
+  jobAlertTracker.syncSuppression(batches.value, activeAutoChain.value)
+  const finishedChain = jobAlertTracker.observeAutoChain(activeAutoChain.value)
+  if (finishedChain) showJobAlert(finishedChain)
+}
+
+function observeBatchAlerts() {
+  if (unmounted) return
+  jobAlertTracker.syncSuppression(batches.value, activeAutoChain.value)
+  for (const payload of jobAlertTracker.observeBatches(batches.value)) {
+    showJobAlert(payload)
+  }
 }
 
 watch(state, next => {
   if (!next || unmounted) return
-  const { currentNodeFinished, otherNodeFinished } = burninAlertTracker.observe(next)
+  jobAlertTracker.syncSuppression(batches.value, activeAutoChain.value)
+  const { currentNodeFinished, otherNodeFinished } = jobAlertTracker.observeState(next)
   for (const payload of currentNodeFinished) {
-    showBurninAlert(payload)
+    showJobAlert(payload)
   }
   for (const tracked of otherNodeFinished) {
     void demoApi.nodeState(tracked.nodeUuid).then(
       remoteState => {
         if (unmounted) return
+        jobAlertTracker.syncSuppression(batches.value, activeAutoChain.value)
+        if (jobAlertTracker.isSuppressedJobId(tracked.jobId)) return
         if (remoteState.machine?.id !== tracked.nodeUuid) {
-          showBurninAlert(fallbackBurninAlert(tracked))
+          showJobAlert(fallbackSingleJobAlert(tracked))
           return
         }
-        showBurninAlert(resolveBurninAlert(tracked, remoteState))
+        showJobAlert(resolveSingleJobAlert(tracked, remoteState))
       },
       () => {
         if (unmounted) return
-        showBurninAlert(fallbackBurninAlert(tracked))
+        jobAlertTracker.syncSuppression(batches.value, activeAutoChain.value)
+        if (jobAlertTracker.isSuppressedJobId(tracked.jobId)) return
+        showJobAlert(fallbackSingleJobAlert(tracked))
       },
     )
   }
@@ -518,6 +663,7 @@ async function loadAutoChainStatus() {
   try {
     const res = await demoApi.batchAutoDeployGet(activeAutoChainId.value)
     activeAutoChain.value = res
+    observeAutoChainAlert()
     if (prevPhase === 'running' && res.phase !== 'running') {
       try {
         applyState(await demoApi.state())
@@ -546,6 +692,7 @@ async function loadBatches() {
     if (activeAutoChainId.value) {
       await loadAutoChainStatus()
     }
+    observeBatchAlerts()
   } catch {
     // Keep the last snapshot, but never let a failed read look like "no batches".
     if (!unmounted) batchListFailed.value = true
@@ -855,8 +1002,9 @@ async function onBatchUpdated(updated: BatchDeployBatch) {
     batches.value = [updated, ...batches.value]
   }
   if (activeAutoChainId.value) {
-    void loadAutoChainStatus()
+    await loadAutoChainStatus()
   }
+  observeBatchAlerts()
   scheduleBatchPoll()
   try {
     applyState(await demoApi.state())
@@ -885,8 +1033,11 @@ async function pollState() {
   } catch (err) {
     if(epoch!==reconcileEpoch)return
     // Stage 9 deleted this machine and the fleet archived its card: go back to the fleet view.
-    if(current.jobs.some(j=>j.action==='decommission'&&['running','queued'].includes(j.status)) && err instanceof Error && err.message.includes('找不到指定節點')){
+    const runningDecommission = current.jobs.find(j=>j.action==='decommission'&&['running','queued'].includes(j.status))
+    if(runningDecommission && err instanceof Error && err.message.includes('找不到指定節點')){
       ++reconcileEpoch
+      const decommAlert = jobAlertTracker.completeDecommissionDeleted(runningDecommission.id, current.machine.id, current.machine.name)
+      if (decommAlert) showJobAlert(decommAlert)
       try{state.value=await demoApi.bootstrap();selectedAssetId.value=state.value.machine.id;actionError.value='';ElMessage.success(tr('機器已退出並刪除，歷史工作保留。'))}
       catch(error){actionError.value=error instanceof Error?error.message:tr('請重新整理頁面')}
       return
@@ -949,10 +1100,10 @@ onBeforeUnmount(() => {
   stopBatchPolling()
   stopAutoRefresh()
   document.removeEventListener('visibilitychange', onVisibilityChange)
-  hasBackgroundBurninAlert.value = false
+  backgroundAlertLevel.value = 'none'
   syncDocumentTitle()
-  for (const handle of [...openBurninNotifications]) handle.close()
-  openBurninNotifications.clear()
+  for (const handle of [...openJobNotifications]) handle.close()
+  openJobNotifications.clear()
   if (typeof document !== 'undefined') {
     document.body.classList.remove('collapsed')
   }
@@ -1021,11 +1172,11 @@ async function autoRefresh() {
 
 function onVisibilityChange() {
   if (document.hidden) { stopAutoRefresh(); stopBatchPolling(); return }
-  if (hasBackgroundBurninAlert.value) {
-    hasBackgroundBurninAlert.value = false
+  if (backgroundAlertLevel.value !== 'none') {
+    backgroundAlertLevel.value = 'none'
     syncDocumentTitle()
   }
-  if (batchAnyEnabled.value && hasUnfinishedBatch.value) void loadBatches()
+  if (batchAnyEnabled.value && (hasUnfinishedBatch.value || hasUnfinishedAutoChain.value)) void loadBatches()
   // Back to visible: update now unless a background read just ran.
   const since = Date.now() - lastAutoAt
   scheduleAutoRefresh(since >= AUTO_REFRESH_MIN_GAP_MS ? 0 : AUTO_REFRESH_MIN_GAP_MS - since)
@@ -1275,6 +1426,17 @@ const stageRetryOf = computed(() => {
   return (state.value?.stages.find(st => st.id === action) as RetryStage | undefined)?.retryOf ?? ''
 })
 const retryMismatch = computed(() => !!planRetryOf.value && planRetryOf.value !== stageRetryOf.value)
+const confirmEarlyRecycle = computed(() => {
+  const plan = confirmPlan.value as RetryPlan | null
+  if (!plan || plan.action !== 'recycle') return false
+  if (plan.earlyRecycle === true) return true
+  const stage = state.value?.stages.find(st => st.id === 'recycle') as RetryStage | undefined
+  if (stage?.earlyRecycle === true) return true
+  return (plan.effects ?? []).some(effect => effect.includes('本輪尚未交付驗收'))
+})
+const confirmEarlyRecycleActive = computed(() =>
+  confirmEarlyRecycle.value && state.value?.machine.provisionState === 'active',
+)
 
 const confirmReady = computed(() => {
   const plan = confirmPlan.value
@@ -2050,6 +2212,8 @@ function fmtDiskSize(bytes: number): string {
           :batch-dispatch-enabled="batchDispatchEnabled"
           :hardware-enabled="state.capabilities.hardwareEnabled"
           :busy="switchBusy"
+          :focus-batch-id="focusedBatchId"
+          :focus-request="focusedBatchSeq"
           @updated="onBatchUpdated"
           @select-node="onSelectMachine"
         />
@@ -2255,6 +2419,16 @@ function fmtDiskSize(bytes: number): string {
       </div>
 
       <template v-if="confirmPlan">
+        <el-alert
+          v-if="confirmEarlyRecycle"
+          data-testid="early-recycle-notice"
+          class="demo-alert"
+          type="warning"
+          :closable="false"
+          show-icon
+          :title="tr('本輪尚未交付驗收，回收會中止本輪；會擦除全部已核定磁碟')"
+          :description="confirmEarlyRecycleActive ? tr('這台目前是 active，回收會結束現有 OS') : undefined"
+        />
         <el-alert
           v-if="planRetryOf"
           data-testid="retry-plan-notice"

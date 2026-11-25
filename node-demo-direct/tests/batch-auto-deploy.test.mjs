@@ -707,6 +707,20 @@ function recycled(f, indexes) {
   })
 }
 
+test('T141 auto deployment starts a fresh cycle after an early recycle without delivery',async t=>{
+  const f=fixture(t,{count:1,available:[0]}), c=f.node(0)
+  const planId=randomUUID(), jobId=randomUUID()
+  c.store.plan({id:planId,action:'recycle',cycleNumber:1,earlyRecycle:true})
+  c.store.begin({id:jobId,planId,action:'recycle',title:'recycle',idem:randomUUID()})
+  c.store.status(jobId,'completed')
+  const plan=await f.make()
+  assert.equal(plan.members[0].startCycleRequired,true)
+  const {chainId}=await f.chain().confirm(consent(plan),operator)
+  assert.equal(c.store.cycleNumber(),2)
+  assert.equal(c.store.get('cycleArchives')[0].recycleJobId,jobId)
+  assert.equal((await f.run(chainId)).phase,'completed')
+})
+
 function assertNoAdmission(f, plan) {
   assert.equal(f.chain().read(plan.id).phase,null)
   const store=f.fleet.batchDatabase()

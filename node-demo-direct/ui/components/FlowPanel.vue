@@ -49,6 +49,10 @@ function fmtTime(value: string | null): string {
 }
 
 const osAccepted = computed(() => props.stages.some(stage => stage.id === 'accept' && stage.status === 'completed'))
+type ExtendedStage = Stage & { earlyRecycle?: boolean }
+function isEarlyRecycle(stage: Stage): boolean {
+  return stage.id === 'recycle' && (stage as ExtendedStage).earlyRecycle === true
+}
 function stageTag(stage: Stage) {
   if (stage.id === 'deploy' && stage.status === 'completed' && !osAccepted.value)
     return { type: 'warning' as const, label: tr('待開機驗收') }
@@ -60,11 +64,16 @@ function stageTag(stage: Stage) {
 // explicit blocked/failed explanation. No fake progress claims.
 const isRunning = computed(() => props.activeJob?.status === 'running' || props.activeJob?.status === 'queued')
 const approvalNext = computed(() => !isRunning.value && !!props.approval?.required && !!props.approval.eligible)
-// Leaving (stage 9) is the operator's own decision, never the suggested next step,
-// except to retry a removal whose result is still unresolved.
+// Leaving (stage 9) and early cycle-abort recycle (stage 8 with earlyRecycle) are the
+// operator's own decision, never the suggested next step, except when retrying an unresolved job.
 const nextStage = computed(() => {
   if (isRunning.value || approvalNext.value) return null
-  return props.stages.find((s) => s.enabled && (s.id !== 'decommission' || !!s.retryOf) && (s.status === 'ready' || s.status === 'pending' || !!s.retryOf)) ?? null
+  return props.stages.find((s) =>
+    s.enabled
+    && (s.id !== 'decommission' || !!s.retryOf)
+    && !(isEarlyRecycle(s) && !s.retryOf)
+    && (s.status === 'ready' || s.status === 'pending' || !!s.retryOf),
+  ) ?? null
 })
 const nextHint = computed(() => {
   if (isRunning.value) return tr('工作進行中：{title}。完成後會自動更新狀態，請勿重複送出。', { title: props.activeJob?.title ?? '' })
@@ -73,8 +82,14 @@ const nextHint = computed(() => {
   if (approvalNext.value) return tr('本次盤點已完成；請核對磁碟清單並核定，才會開放第 4 步擦除與 OS 儲存配置。')
   return tr('依序完成入庫 → 準備 → 檢測 → 抹除 → 就緒 → 部署 → 驗收；每個步驟都需人工確認後才送出。')
 })
-const nextLabel = computed(() => nextStage.value ? tr(nextStage.value.buttonLabel) : tr('暫無可執行動作'))
-const nextDestructive = computed(() => nextStage.value?.destructive ?? false)
+const nextLabel = computed(() =>
+  nextStage.value
+    ? (isEarlyRecycle(nextStage.value) ? tr('中止本輪並回收') : tr(nextStage.value.buttonLabel))
+    : tr('暫無可執行動作'),
+)
+const nextDestructive = computed(() =>
+  Boolean(nextStage.value && (nextStage.value.destructive || isEarlyRecycle(nextStage.value))),
+)
 </script>
 
 <template>
@@ -126,6 +141,16 @@ const nextDestructive = computed(() => nextStage.value?.destructive ?? false)
         <div class="stage-head">
           <span class="stage-order">{{ index + 1 }}</span>
           <span class="stage-title">{{ tr(stage.title) }}</span>
+          <el-tag
+            v-if="isEarlyRecycle(stage)"
+            type="warning"
+            size="small"
+            effect="light"
+            round
+            data-testid="early-recycle-tag"
+          >
+            {{ tr('中止本輪') }}
+          </el-tag>
           <el-tag :type="stageTag(stage).type" size="small" effect="light" round>
             {{ stageTag(stage).label }}
           </el-tag>
@@ -135,12 +160,12 @@ const nextDestructive = computed(() => nextStage.value?.destructive ?? false)
         <div class="stage-actions">
           <el-button
             size="small"
-            :type="stage.destructive ? 'danger' : 'primary'"
+            :type="(stage.destructive || isEarlyRecycle(stage)) ? 'danger' : 'primary'"
             :disabled="!stage.enabled || busy || stage.status === 'running'"
             :loading="busy && stage.status === 'running'"
             @click="emit('act', stage.id)"
           >
-            {{ tr(stage.buttonLabel) }}
+            {{ isEarlyRecycle(stage) ? tr('中止本輪並回收') : tr(stage.buttonLabel) }}
           </el-button>
         </div>
       </div>

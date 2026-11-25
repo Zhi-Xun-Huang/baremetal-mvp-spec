@@ -1,6 +1,7 @@
 import { effectiveImages } from './image-approvals.mjs'
 import { randomUUID, createHash } from 'node:crypto'
 import { actions, stagesFor, preparePlan, verifyConfirmation, snapshotHash, storageTarget, inventoryFresh, burninEligibility, BURNIN_DEADLINES, retryIdle, registrationRetryIdle, approvalDisks } from './domain.mjs'
+import { acceptanceDigest } from './recycle-acceptance.mjs'
 import { batchDigest } from './batch-core.mjs'
 import { CUSTOMER_HOLD_REASON, CUSTOMER_HOLD_INCONSISTENT, customerHoldFenced, isCustomerHoldAction } from './domain.mjs'
 import { historicalMachine, historicalAssets, pilot } from './pilot-config.mjs'
@@ -212,6 +213,8 @@ export class Controller {
       machine.raidSummary = 'OS software RAID1（2 顆成員）'
     }
     const live = this.connected && this.checkedAt && Date.now() - Date.parse(this.checkedAt) <= 60_000
+    const completion = this.store.cycleCompletion()
+    const closedEarly = completion.canStartNext && this.store.getPlan(this.store.getJob(completion.recycleJobId).plan_id)?.earlyRecycle === true
     const state = { machine, connection: { connected: Boolean(live), checkedAt: this.checkedAt, error: this.error, historical: !live },
       assets: [{ machine, readOnly: false, note: '資產已登錄。' }, ...structuredClone(this.otherAssets)],
       catalog: this.store.get('catalog', { images: [], checkedAt: null, error: null, notice: '尚未讀取 Glance 指定白名單。' }),
@@ -219,7 +222,7 @@ export class Controller {
         raidReason: storageMode === 'raid1' ? 'OS RAID1；同步及重啟結果由 OS 驗收確認。' : '單碟部署；擦除時可選擇建立 OS RAID1。' },
       storage: {mode:storageMode,configured:!!storageReceipt,configuredAt:storageReceipt?.configuredAt ?? null,syncVerified:false,target:storageReceipt?.target ?? null,deployTarget,
         summary:storageMode==='raid1'?'兩顆成員的 OS RAID1；data RAID 不在本流程內。':'單碟 OS；其他磁碟不寫 OS，擦除仍涵蓋全機已核定磁碟。'},
-      cycle:{number:cycleNumber,canStartNext:this.store.cycleCompletion().canStartNext,decommissioned:this.store.cycleCompletion().decommissioned,
+      cycle:{number:cycleNumber,canStartNext:completion.canStartNext,decommissioned:completion.decommissioned,
         history:this.store.get('cycleArchives',[]).map(c=>({number:c.number,closedAt:c.closedAt,recycleJobId:c.recycleJobId}))},
       configDrive:{...this.configDriveVersion(),editable:configEditable,versions:this.configDriveVersions(),
         ...(this.configDrivePruneWarning?{pruneWarning:this.configDrivePruneWarning}:{})},
@@ -230,6 +233,9 @@ export class Controller {
     const hold = this.store.customerHoldState()
     const networkInvalidation = networkPreparationInvalidation(this.store, cycleNumber)
     state.stages = stagesFor({ enrolled: machine.enrolled, snapshot: live ? snapshot : null, jobs:networkStageJobs(networkInvalidation, cycleJobs), customerHold: hold.blocked,
+      recycleContext:{previousAcceptance:machine.enrolled && this.store.hasCycleAcceptanceEvidence(),validAcceptance:accepted!=null && !!acceptanceDigest(this.store,this.profile.nodeUuid,storageMode,Date.now()),
+        pending,closedEarly,burninOpen:!!this.store.get('burninOpen'),
+        disksApproved:!!this.profile.disks?.length && (!this.profile.registeredNode || !!this.profile.storageApproval)},
       hardwareEnabled: this.hardwareEnabled, accepted, inventory, removable: this.profile.registeredNode === true, inventoryOnly: this.profile.inventoryOnly === true })
     if (networkInvalidation?.partial) state.stages = state.stages.map(stage => {
       if (stage.id === 'deploy') return { ...stage, enabled: false, reason: stage.status === 'completed' ? stage.reason : PARTIAL_IP_RELEASE_MESSAGE }
@@ -243,7 +249,7 @@ export class Controller {
       state.capabilities.inventoryOnly=true
       state.capabilities.raidReason='新機先完成獨立硬體盤點；尚未核定此機器的儲存執行設定。'
       state.storage.summary='新機盤點模式，未沿用任何舊磁碟或 ConfigDrive。'
-      state.stages=state.stages.map(stage=>['enroll','prepare','inspect','decommission'].includes(stage.id)?stage:{...stage,enabled:false,reason:inventory?'已取得本次盤點；尚需依這台機器的磁碟核定擦除與部署設定。':'請先完成新機盤點，再核定這台機器的擦除與部署設定。'})
+      state.stages=state.stages.map(stage=>['enroll','prepare','inspect','decommission'].includes(stage.id)?stage:{...stage,enabled:false,reason:stage.id==='recycle'?'磁碟尚未核定，如需移除機器請使用第 9 步「退出」。':inventory?'已取得本次盤點；尚需依這台機器的磁碟核定擦除與部署設定。':'請先完成新機盤點，再核定這台機器的擦除與部署設定。'})
       state.stages=state.stages.map(stage=>stage.id==='inspect'?{...stage,refreshInventory:false,
         ...(stage.refreshInventory?{buttonLabel:'重新盤點',description:'重新啟動 IPA 採集新機硬體；不擦除、不組 RAID、不恢復或建立部署網路。'}:{}),
         ...(snapshot?.node.provision_state==='available'?{enabled:false,reason:'新機重新盤點目前需 manageable／關機，不能沿用舊機網路復原流程。'}:{})}:stage)
@@ -427,6 +433,7 @@ export class Controller {
     beforeBegin?.(plan, liveState)
     const stage = liveState.stages.find(s => s.id === plan.action)
     if (!stage?.enabled) throw new Error(stage?.reason || '此步驟不可執行')
+    if (plan.action==='recycle' && Boolean(plan.earlyRecycle)!==Boolean(stage.earlyRecycle)) throw new Error('本輪驗收狀態已變更，請重新準備回收計畫。')
     if (plan.action==='recycle' && Boolean(plan.resumeNetworkOnly)!==Boolean(stage.networkOnly)) throw new Error('回收／網路續作模式已改變，請重新準備；不沿用舊完整回收計畫')
     if(plan.action==='deploy') {
       const frozen=plan.configDrive ?? {id:'baseline',sha256:this.profile.configDriveSha256}, active=this.configDriveVersion()

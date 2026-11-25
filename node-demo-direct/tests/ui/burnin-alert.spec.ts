@@ -639,7 +639,7 @@ test('background tab prefixes document.title without stacking and restores on fo
   await page.clock.runFor(5100)
   await expect(page.locator('.burnin-alert-notification')).toHaveCount(2)
   // Prefix must be added once even when multiple alerts fire in background.
-  await expect(page).toHaveTitle('（跑測完成）AIDC BMaaS')
+  await expect(page).toHaveTitle('（工作完成）AIDC BMaaS')
 
   // Returning to foreground restores original title while keeping notifications open.
   await setVisibility(page, false)
@@ -699,7 +699,7 @@ test('English locale and dark mode render translated notifications, background t
 
   const alerts = page.locator('.el-notification.burnin-alert-notification')
   await expect(alerts).toHaveCount(2)
-  await expect(page).toHaveTitle('(Burn-in Done) AIDC BMaaS')
+  await expect(page).toHaveTitle('(Action Needed) AIDC BMaaS')
 
   // Verify English copy and zero Chinese characters in both notifications.
   for (const el of await alerts.all()) {

@@ -15,6 +15,8 @@ const props = defineProps<{
   batchDispatchEnabled: boolean
   hardwareEnabled: boolean
   busy: boolean
+  focusBatchId?: string
+  focusRequest?: number
 }>()
 
 const emit = defineEmits<{
@@ -164,6 +166,21 @@ function onFilterChange() {
   }
 }
 
+let appliedFocusRequest = 0
+function applyFocusedBatch() {
+  const targetId = props.focusBatchId
+  const req = props.focusRequest ?? 0
+  if (!targetId || req <= 0 || req === appliedFocusRequest) return
+  const target = props.batches.find(b => b.batchId === targetId)
+  if (!target) return
+  appliedFocusRequest = req
+  if (filterAction.value !== 'all' && filterAction.value !== target.action) {
+    filterAction.value = 'all'
+    showAllHistory.value = false
+  }
+  selectedBatchId.value = target.batchId
+}
+
 watch(
   () => props.batches,
   list => {
@@ -175,6 +192,7 @@ watch(
       for (const b of list) knownBatchIds.add(b.batchId)
       initializedHistory = true
       selectedBatchId.value = pickNewestBatch(list)?.batchId ?? list[0]!.batchId
+      applyFocusedBatch()
       return
     }
     const unseen = list.filter(b => !knownBatchIds.has(b.batchId))
@@ -186,12 +204,22 @@ watch(
         filterAction.value = 'all'
         showAllHistory.value = false
       }
+      applyFocusedBatch()
       return
     }
     if (!selectedBatchId.value || !list.some(b => b.batchId === selectedBatchId.value)) {
       const pool = filteredSortedBatches.value.length ? filteredSortedBatches.value : list
       selectedBatchId.value = pickNewestBatch(pool)?.batchId ?? list[0]!.batchId
     }
+    applyFocusedBatch()
+  },
+  { immediate: true },
+)
+
+watch(
+  [() => props.focusBatchId, () => props.focusRequest],
+  () => {
+    applyFocusedBatch()
   },
   { immediate: true },
 )

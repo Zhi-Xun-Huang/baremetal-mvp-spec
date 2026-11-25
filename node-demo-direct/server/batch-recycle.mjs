@@ -1,33 +1,15 @@
+import { acceptanceDigest } from './recycle-acceptance.mjs'
 import { createHash, randomUUID } from 'node:crypto'
 import { batchDigest, batchError, MAX_BATCH_NODES, only, uuid } from './batch-core.mjs'
-import { CUSTOMER_HOLD_REASON, snapshotHash } from './domain.mjs'
+import { CUSTOMER_HOLD_REASON, earlyRecycleNotice, invalidRecycleAcceptance, snapshotHash } from './domain.mjs'
 import { currentIpa } from './ipa-baseline.mjs'
 
 const invalid = () => { throw batchError(400, 'BATCH_INPUT_INVALID', '請核對批次退役回收的節點與參數') }
 const drift = () => { throw batchError(409, 'BATCH_MEMBER_DRIFT', '本機回收基準已變更，請重新準備') }
 const mismatch = () => { throw batchError(409, 'BATCH_CHILD_PLAN_MISMATCH', '子計畫與退役回收凍結值不符') }
 const profileHash = profile => createHash('sha256').update(JSON.stringify(profile)).digest('hex')
-const identity = ({ warnings, ...member }) => member
+const identity = ({ warnings, earlyRecycle=false, ...member }) => ({...member,earlyRecycle})
 const same = (a, b) => batchDigest(a) === batchDigest(b)
-const acceptanceChecks = ['boot', 'network', 'rootDisk', 'gpu', 'excludedDisk']
-
-function acceptanceDigest(store, nodeUuid, storageMode, now) {
-  const accepted = store.get('acceptance')
-  if (accepted?.nodeUuid !== nodeUuid || accepted.source !== 'operator-attestation'
-      || !acceptanceChecks.every(check => accepted[check] === true)
-      || (storageMode === 'raid1' && accepted.raid !== true) || typeof accepted.at !== 'string') return null
-  const at = Date.parse(accepted.at), cycle = store.cycleNumber()
-  if (Object.hasOwn(accepted, 'cycleNumber') && accepted.cycleNumber !== cycle) return null
-  // The previous cycle closes atomically with the increment. For the first
-  // cycle (or an imported store without that archive), use the current cycle's
-  // successful deploy as a durable lower bound for when acceptance could occur.
-  const prior = store.get('cycleArchives', []).find(entry => entry.number === cycle - 1)
-  const deploy = store.db.prepare("SELECT created_at,finished_at FROM jobs WHERE cycle_number=? AND action='deploy' AND status='completed' ORDER BY rowid DESC LIMIT 1").get(cycle)
-  const deployedAt = Date.parse(deploy?.finished_at ?? deploy?.created_at), closedAt = Date.parse(prior?.closedAt)
-  if (!Number.isFinite(deployedAt) || !Number.isFinite(at) || at < deployedAt || (Number.isFinite(closedAt) && at < closedAt) || at > now) return null
-  return batchDigest({ ...accepted, at: new Date(at).toISOString(), cycleNumber: cycle })
-}
-
 function parse(input) {
   if (!only(input, ['members', 'concurrency', 'forceOffFallback']) || !Array.isArray(input.members)
       || !input.members.every(member => only(member, ['nodeUuid']) && uuid(member.nodeUuid))
@@ -54,7 +36,7 @@ function approvalFor(profile, state, inventory) {
 
 function inspectMember(nodeUuid, fleet, now, { liveState, admission = false } = {}) {
   const row = { nodeUuid, eligible: false, reasons: [], warnings: [], provisionState: null,
-    powerState: null, diskCount: 0, storageMode: null, accepted: false }
+    powerState: null, diskCount: 0, storageMode: null, accepted: false, earlyRecycle:false }
   const add = (code, message) => row.reasons.push({ code, message })
   const controller = fleet.controllers.get(nodeUuid)
   if (!controller || controller.profile.nodeUuid !== nodeUuid) {
@@ -72,6 +54,7 @@ function inspectMember(nodeUuid, fleet, now, { liveState, admission = false } = 
   row.storageMode = state.capabilities.storageMode
   const acceptanceHash = acceptanceDigest(store, nodeUuid, row.storageMode, now)
   row.accepted = acceptanceHash !== null
+  row.earlyRecycle = stage.earlyRecycle === true
   row.diskCount = approval?.diskWwns.length ?? 0
   if (fleet.administrativePending()) add('ADMINISTRATIVE_PENDING', '行政工作進行中')
   // The dispatcher verifies the current member's own reservation before Store.begin.
@@ -85,7 +68,8 @@ function inspectMember(nodeUuid, fleet, now, { liveState, admission = false } = 
   if (!controller.connected || !node || !fresh(snapshot.checkedAt) || !fresh(controller.checkedAt)) add('SNAPSHOT_REFRESH_REQUIRED', '需更新狀態')
   else if (node.uuid !== nodeUuid || node.name !== profile.nodeName) add('SNAPSHOT_IDENTITY_MISMATCH', '節點快照身分不符')
   if (!stage.enabled) add('RECYCLE_STAGE_UNAVAILABLE', stage.reason)
-  if (!row.accepted) add('RECYCLE_ACCEPTANCE_INVALID', '驗收紀錄不完整或不屬於這台機器的本輪流程，請重新驗收')
+  if (!row.accepted && !row.earlyRecycle) add('RECYCLE_ACCEPTANCE_INVALID', invalidRecycleAcceptance)
+  if (row.earlyRecycle) row.warnings.push({ code:'EARLY_RECYCLE',message:earlyRecycleNotice })
   if (stage.retryOf || stage.networkOnly) add('RECYCLE_RETRY_SINGLE_NODE', '上次回收未完成，請到單機頁重新嘗試或續作網路')
   if (!approval) add('RECYCLE_DISKS_NOT_APPROVED', '請先到單機頁核定這台的磁碟')
   if (!['direct', 'raid1'].includes(row.storageMode)) add('RECYCLE_STORAGE_MODE_INVALID', '目前儲存模式無法核對')
@@ -144,7 +128,7 @@ function freezeMember({ row, controller, snapshot, approval, inventory, acceptan
   return { nodeUuid: row.nodeUuid, nodeName: controller.profile.nodeName, cycleNumber: controller.store.cycleNumber(),
     profileHash: profileHash(controller.profile), snapshotHash: snapshotHash(snapshot), provisionState: row.provisionState,
     powerState: row.powerState, storageMode: row.storageMode, storageApproval: approval, ...(storageTarget ? { storageTarget } : {}),
-    inventoryHash: batchDigest(inventory ?? null), acceptanceHash, diskCount: row.diskCount, accepted: row.accepted, warnings: row.warnings }
+    inventoryHash: batchDigest(inventory ?? null), acceptanceHash, diskCount: row.diskCount, accepted: row.accepted, earlyRecycle:row.earlyRecycle, warnings: row.warnings }
 }
 
 export function batchRecyclePreflight(input, fleet, { now = Date.now() } = {}) {
@@ -174,6 +158,7 @@ function verifyCurrent({ plan, frozen, controller, fleet, liveState }) {
 
 function matchesBase(frozen, child) {
   return child?.action === 'recycle' && child.nodeUuid === frozen.nodeUuid
+    && Boolean(child.earlyRecycle)===Boolean(frozen.earlyRecycle)
     && child.cycleNumber === frozen.cycleNumber && child.profileHash === frozen.profileHash
     && child.snapshotHash === frozen.snapshotHash && !child.retryOf && child.resumeNetworkOnly !== true
     && child.destructive === true && child.shutdownMayBeNeeded === true && child.disks?.length === frozen.diskCount

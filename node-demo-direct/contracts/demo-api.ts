@@ -137,12 +137,14 @@ export type BatchIpPlanResponse = {eligible:false; nodes:BatchIpPreflightNode[];
   | {eligible:true; nodes:BatchIpPreflightNode[]; plan:BatchIpPlan};
 export interface BatchRecyclePreflightRequest { nodeUuids: string[] }
 export interface BatchRecyclePreflightNode {
+  earlyRecycle:boolean
   nodeUuid: string; eligible: boolean; reasons: BatchPreflightIssue[]; warnings: BatchPreflightIssue[];
   provisionState: string|null; powerState: string|null; diskCount: number; storageMode: StorageMode|null; accepted: boolean;
 }
 export interface BatchRecyclePreflightResponse { eligible: boolean; nodes: BatchRecyclePreflightNode[] }
 export interface BatchRecyclePlanRequest { members: Array<{nodeUuid: string}>; concurrency?: number; forceOffFallback?: boolean }
 export interface BatchRecycleMember extends Omit<BatchPrepareMember, 'newMachine'> {
+  earlyRecycle:boolean
   storageMode: StorageMode; storageTarget?: StorageTarget; storageApproval: BatchEraseApproval; inventoryHash: string; diskCount: number; accepted: boolean;
 }
 export interface BatchRecyclePlan {
@@ -229,7 +231,7 @@ export interface BatchDeployBatch {
     & Partial<Pick<BatchInspectMember,'mode'|'restoreAvailable'>>
     & Partial<Pick<BatchEraseMember,'storageApproval'|'inventoryHash'|'diskCount'>>
     & Partial<Pick<BatchIpMember,'oldIp'|'newIp'|'releaseNetwork'|'unchanged'>>
-    & Partial<Pick<BatchRecycleMember,'accepted'>>
+    & Partial<Pick<BatchRecycleMember,'accepted'|'earlyRecycle'>>
     & Partial<Pick<BatchPrepareMember,'provisionState'|'powerState'|'newMachine'>> & { memberId: string; status: BatchMemberStatus; childPlanId: string | null;
     jobId: string | null; resultCode: string | null; startedAt: string | null; finishedAt: string | null; message: string|null }>;
 }
@@ -243,11 +245,13 @@ export interface Disk { model: string; serial: string; wwn: string; sizeBytes: n
 export interface Evidence { id: string; title: string; status: 'verified' | 'partial' | 'pending' | 'completed' | 'failed' | 'unknown'; observedAt: string; summary: string; source: string
   kind?: 'job' | 'inventory' | 'acceptance' | 'historical'; cycleNumber?: number }
 export interface Stage {
+  earlyRecycle?:boolean
   id: ActionId; title: string; description: string; status: StageStatus; reason: string;
   destructive: boolean; enabled: boolean; buttonLabel: string; retryOf?: string; networkOnly?: boolean;refreshInventory?:boolean
 }
 export interface JobEvent { at: string; message: string; kind: 'info' | 'success' | 'warning' | 'error' }
 export interface Job {
+  earlyRecycle?:boolean
   id: string; action: ActionId | 'power' | 'set_ip' | BurninAction; title: string; status: StageStatus | 'queued'; createdAt: string;
   finishedAt: string | null; events: JobEvent[]; result: string; retryOf?: string | null; retriedBy?: string | null; resumeNetworkOnly?: boolean; cycleNumber?:number;refreshInventory?:boolean
 }
@@ -348,6 +352,7 @@ export interface DemoState {
   quarantine: boolean; updatedAt: string;
 }
 export interface ActionPlan {
+  earlyRecycle?:boolean
   id: string; action: ActionId; title: string; confirmation: string; expiresAt: string;
   destructive: boolean; effects: string[]; disks: Disk[]; nodeName: string; image?: OsImage; storageMode?: StorageMode; retryOf?: string;
   shutdownMayBeNeeded?: boolean; resumeNetworkOnly?: boolean; recycleSourceJobId?: string; recycleReceiptDigest?: string; cycleNumber?:number;storageTarget?:StorageTarget;refreshInventory?:boolean;restoreAvailable?:boolean;configDrive?:ConfigDriveVersion

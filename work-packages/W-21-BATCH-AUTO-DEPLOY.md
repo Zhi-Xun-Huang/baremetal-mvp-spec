@@ -309,3 +309,15 @@ Node 1,298 項（1,296 通過、0 失敗、2 既有 TODO）、Python 全過、`v
 - 驗證：Node 1,307（1,305 通過、0 失敗、2 既有 TODO）、Python 372、`vue-tsc`；Playwright 完整 UI 505 項中 502 通過、3 項失敗（`batch-prepare` #24、`batch-ready` #01、`burnin-alert` 查看結果），單獨及所在檔案重跑 146／146 全過，判為整套長時間執行下的不穩定測試，未修改。
 - 部署後待確認：onboard 憑證能否列舉所有 Ironic 節點與 VIF、Neutron 是否接受 onboard 修改子網。
 - 部署（2026-11-20 04:58 UTC，使用者指示「deploy」）：更新 12 個 server 檔與 `dist`；部署前確認主機檔案等於 `d41efad`、無執行中工作與流程。備份 `/root/w21m-backup-202611200458.tgz`。部署後服務 active、檔案核對通過、無錯誤日誌；`deploy_subnet_audit` 已原地升級（新增 before_settings、after_settings、port_id、expected_ip）。
+
+## 23. 未交付機器隨時可回收（中止本輪）與所有工作完成彈窗提醒（2026-11-25 提交並於 02:01 UTC 部署）
+- 使用者決定：
+  1. 本輪尚未交付驗收的機器（已入庫、已核定磁碟，處於 `active`、`available`、`manageable` 或 `deploy failed` 閒置狀態），單機與批次皆可提前執行第 8 步回收（「中止本輪並回收」，完整擦除已核定磁碟並可開始新一輪）；已交付（做過驗收）的機器維持必須具備有效驗收紀錄才能回收（曾驗收但缺少驗收紀錄時單機與批次均擋下，提示先重新完成第 7 步驗收）。
+  2. 所有單機步驟、批次操作與全自動部署完成或停止時，皆比照跑測在右上角彈窗提醒（非跑測成功 10 秒自動消失；失敗／結果不明／待核對／已停止／跑測不自動消失；批次與全自動抑制內層子批次與單機成員工作不重複彈窗；背景分頁標題加 `（工作完成）` 或 `（需要處理）`）。
+- 實作：
+  - T141（codex 後端）：`server/domain.mjs`、`server/controller.mjs`、`server/store.mjs`、`server/batch-recycle.mjs`、新增 `server/recycle-acceptance.mjs`、`contracts/demo-api.ts` 與測試。
+  - T142（agy 畫面）：`ui/components/FlowPanel.vue`、`ui/App.vue`、`ui/components/BatchRecycleDialog.vue`、新增 `tests/ui/early-recycle.spec.ts`。
+  - T143（agy 畫面）：新增 `ui/job-alerts.ts`、`tests/ui/job-alerts.spec.ts`，更新 `ui/App.vue`、`ui/components/BatchProgressBoard.vue`。
+- T144 審查（claude）：blocker 0、should-fix 1（3 個與新規則相反的舊測試斷言，已由 codex 更新）、nit 2。
+- 驗證：Node 1,314 項（1,312 通過、0 失敗、2 既有 TODO）、`vue-tsc`、`vite build`、Playwright 相關 UI 測試（T142 90／90、T143 152／152）。
+- 部署（2026-11-25 02:01 UTC，使用者指示「就由你部屬吧」）：部署前確認主機檔案等於 `b46a663`、無執行中工作與流程；備份 `/root/w21n-backup-202611250200.tgz`；更新 `batch-recycle.mjs`、`controller.mjs`、`domain.mjs`、`store.mjs`，新增 `recycle-acceptance.mjs`，更新 `dist`。部署後服務 active、無錯誤日誌。

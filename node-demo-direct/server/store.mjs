@@ -69,6 +69,11 @@ export class Store {
   getJob(id) { return this.db.prepare('SELECT * FROM jobs WHERE id=?').get(id) ?? null }
   jobByPlan(planId) { return this.db.prepare('SELECT * FROM jobs WHERE plan_id=?').get(planId) ?? null }
   cycleNumber() { return this.get('cycleNumber',1) }
+  hasCycleAcceptanceEvidence() {
+    const cycle=this.cycleNumber()
+    return this.get('evidenceArchive',[]).some(e=>e.kind==='acceptance' && e.cycleNumber===cycle) ||
+      !!this.db.prepare("SELECT 1 FROM jobs WHERE cycle_number=? AND action='accept' AND status='completed' LIMIT 1").get(cycle)
+  }
   cycleCompletion() {
     const last=this.db.prepare("SELECT id,status FROM jobs WHERE cycle_number=? AND action='recycle' ORDER BY rowid DESC LIMIT 1").get(this.cycleNumber())
     // A node tidied up for removal (stage 9) has no network left: it does not start another cycle.
@@ -272,6 +277,7 @@ export class Store {
     return this.db.prepare('SELECT * FROM jobs ORDER BY rowid DESC LIMIT 100').all().map(r => ({
       id: r.id, action: r.action, title: r.title, status: r.status, createdAt: r.created_at,
       finishedAt: r.finished_at, result: r.result, retryOf: r.retry_of, retriedBy: r.retried_by, cycleNumber:r.cycle_number,
+      ...(r.action==='recycle' && this.getPlan(r.plan_id)?.earlyRecycle?{earlyRecycle:true}:{}),
       resumeNetworkOnly: !r.action.startsWith('hold_') && this.getPlan(r.plan_id)?.resumeNetworkOnly === true,
       refreshInventory: !r.action.startsWith('hold_') && this.getPlan(r.plan_id)?.refreshInventory === true,
       events: this.db.prepare('SELECT at,kind,message FROM events WHERE job_id=? ORDER BY seq').all(r.id),
@@ -281,7 +287,8 @@ export class Store {
   history(limit = 500) {
     return this.db.prepare("SELECT * FROM jobs WHERE status NOT IN ('queued','running') ORDER BY rowid DESC LIMIT ?").all(limit).map(r => ({
       id: r.id, action: r.action, title: r.title, status: r.status, createdAt: r.created_at, finishedAt: r.finished_at,
-      result: r.result, retryOf: r.retry_of, retriedBy: r.retried_by, cycleNumber: r.cycle_number }))
+      result: r.result, retryOf: r.retry_of, retriedBy: r.retried_by, cycleNumber: r.cycle_number,
+      ...(r.action==='recycle' && this.getPlan(r.plan_id)?.earlyRecycle?{earlyRecycle:true}:{}) }))
   }
   close() { this.db.close() }
 }

@@ -37,6 +37,7 @@ const BATCH_REASON_LABELS: Record<string, string> = {
   PREPARE_RETRY_SINGLE_NODE: '上次回收未完成，請到單機頁重新嘗試',
   ACTIVE_OS_WILL_STOP: '這台目前是 active，回收會結束現有 OS',
   POWER_ON_SHUTDOWN: '這台開機中，回收會先要求正常關機',
+  EARLY_RECYCLE: '本輪尚未交付驗收，回收會中止本輪',
   BATCH_STOPPED_BEFORE_EXECUTE: '批次已停止，這台未送出',
   BATCH_READY_FAILED: '網路準備失敗；請到單機頁查看並重試',
   READY_STAGE_UNAVAILABLE: '目前狀態不可執行網路與部署準備',
@@ -73,8 +74,24 @@ function formatIssue(issue: BatchPreflightIssue): string {
   return issue.code
 }
 
+type ExtendedRecyclePreflightNode = BatchRecyclePreflightNode & { earlyRecycle?: boolean }
+type ExtendedRecycleMember = BatchRecyclePlan['members'][number] & { earlyRecycle?: boolean }
+
+function nodeEarlyRecycle(node?: ExtendedRecyclePreflightNode): boolean {
+  if (!node) return false
+  if (typeof node.earlyRecycle === 'boolean') return node.earlyRecycle
+  return !node.accepted
+}
+
+function memberEarlyRecycle(member: ExtendedRecycleMember): boolean {
+  if (typeof member.earlyRecycle === 'boolean') return member.earlyRecycle
+  const preflight = preflightNodes.value.get(member.nodeUuid) as ExtendedRecyclePreflightNode | undefined
+  if (preflight && typeof preflight.earlyRecycle === 'boolean') return preflight.earlyRecycle
+  return !member.accepted
+}
+
 /* ---------- Selection State ---------- */
-const preflightNodes = ref<Map<string, BatchRecyclePreflightNode>>(new Map())
+const preflightNodes = ref<Map<string, ExtendedRecyclePreflightNode>>(new Map())
 const preflightLoading = ref(false)
 const selectedNodeMap = ref<Record<string, boolean>>({})
 const forceOffFallback = ref(false)
@@ -135,6 +152,9 @@ const remainingSeconds = computed(() => {
 })
 
 const planExpired = computed(() => Boolean(frozenPlan.value && remainingSeconds.value <= 0))
+const earlyRecycleCount = computed(() =>
+  frozenPlan.value ? frozenPlan.value.members.filter(member => memberEarlyRecycle(member)).length : 0,
+)
 
 function resetConfirmationGates() {
   confirmWindow.value = false
@@ -384,6 +404,16 @@ onBeforeUnmount(() => {
         </template>
       </el-alert>
 
+      <el-alert
+        v-if="earlyRecycleCount > 0"
+        type="warning"
+        :closable="false"
+        show-icon
+        class="batch-explain-alert"
+        data-testid="batch-recycle-early-notice"
+        :title="tr('其中 {count} 台尚未交付驗收，回收將中止其本輪流程並擦除全部已核定磁碟。', { count: earlyRecycleCount })"
+      />
+
       <div class="batch-plan-members">
         <div
           v-for="member in frozenPlan.members"
@@ -404,6 +434,14 @@ onBeforeUnmount(() => {
             </el-tag>
             <el-tag size="small" type="info" effect="plain">
               {{ tr('{n} 顆核定磁碟', { n: member.diskCount }) }}
+            </el-tag>
+            <el-tag
+              size="small"
+              :type="memberEarlyRecycle(member) ? 'warning' : 'success'"
+              effect="light"
+              :data-testid="`batch-recycle-review-mode-${member.nodeUuid}`"
+            >
+              {{ memberEarlyRecycle(member) ? tr('中止本輪') : tr('已交付') }}
             </el-tag>
           </div>
 
@@ -530,6 +568,15 @@ onBeforeUnmount(() => {
               >
                 {{ preflightNodes.get(asset.machine.id)?.accepted ? tr('已驗收') : tr('未驗收') }}
               </el-tag>
+              <el-tag
+                v-if="preflightNodes.get(asset.machine.id)"
+                size="small"
+                :type="nodeEarlyRecycle(preflightNodes.get(asset.machine.id)) ? 'warning' : 'success'"
+                effect="plain"
+                :data-testid="`batch-recycle-mode-${asset.machine.id}`"
+              >
+                {{ nodeEarlyRecycle(preflightNodes.get(asset.machine.id)) ? tr('中止本輪') : tr('已交付') }}
+              </el-tag>
             </div>
           </div>
 
@@ -549,7 +596,7 @@ onBeforeUnmount(() => {
               </li>
             </ul>
             <div
-              v-if="!preflightNodes.get(asset.machine.id)?.accepted"
+              v-if="!preflightNodes.get(asset.machine.id)?.accepted && preflightNodes.get(asset.machine.id)?.earlyRecycle !== true"
               class="recycle-unaccepted-hint"
             >
               {{ tr('尚未驗收的機器請先完成第 7 步驗收') }}

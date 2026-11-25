@@ -156,6 +156,67 @@ function fixture(t, { count = 2, concurrency = 1, accepted = true } = {}) {
 const reason = (row, code) => row.reasons.find(issue => issue.code === code)
 const stage = c => c.state().stages.find(item => item.id === 'recycle')
 
+for (const provision_state of ['active','available','manageable','deploy failed']) {
+  test('T141 single early recycle closes the unfinished cycle from '+provision_state,async t=>{
+    const r=fixture(t,{count:1,accepted:false}),c=r.node()
+    c.store.db.exec('DELETE FROM jobs')
+    r.setSnapshot(0,{provision_state})
+    assert.equal(stage(c).enabled,true)
+    assert.equal(stage(c).earlyRecycle,true)
+    const plan=await c.prepare('recycle')
+    assert.ok(plan.effects.includes('本輪尚未交付驗收，回收會中止本輪'))
+    if (provision_state==='active') assert.ok(plan.effects.some(s=>s.includes('結束現有 OS')))
+    await assert.rejects(c.execute({...confirm(plan),overwriteDisks:false}),/確認/)
+    const {jobId}=await c.execute(confirm(plan))
+    r.release(0)
+    await until(()=>c.store.getJob(jobId).status==='completed')
+    assert.equal(c.state().jobs.find(j=>j.id===jobId).earlyRecycle,true)
+    assert.equal(c.state().cycle.canStartNext,true)
+    assert.equal(c.state().stages.find(s=>s.id==='prepare').enabled,false)
+    assert.equal(c.startCycle({expectedCycleNumber:1,confirmed:true}).cycle.number,2)
+  })
+}
+
+test('T141 early recycle keeps all idle and job fences',t=>{
+  const r=fixture(t,{count:1,accepted:false}),c=r.node()
+  for (const patch of [{provision_state:'clean failed'},{target_power_state:'power on'},{target_provision_state:'active'},
+      {reservation:'conductor'},{maintenance:true},{allocation_uuid:randomUUID()},{service_step:{step:'busy'}}]) {
+    r.setSnapshot(0,patch)
+    assert.equal(stage(c).enabled,false)
+    assert.equal(r.preflight().eligible,false)
+    if (patch.provision_state) assert.match(stage(c).reason,/原步驟/)
+    r.setSnapshot(0,{...Object.fromEntries(Object.keys(patch).map(k=>[k,null])),maintenance:false,provision_state:'manageable'})
+  }
+  c.profile.inventoryOnly=true
+  assert.match(stage(c).reason,/第 9 步/)
+  c.profile.inventoryOnly=false
+  c.store.set('burninOpen',{origin:'manageable'})
+  assert.equal(stage(c).enabled,false)
+  c.store.set('burninOpen',null)
+  c.store.set('customerHold',{invalid:true})
+  assert.equal(stage(c).enabled,false)
+  c.store.set('customerHold',null)
+  const id=record(c,'power','running')
+  assert.equal(stage(c).enabled,false)
+  c.store.status(id,'unknown')
+  assert.equal(stage(c).enabled,false)
+})
+
+test('T141 mixed delivery freezes per-node mode and rejects dispatch state drift',async t=>{
+  const r=fixture(t,{accepted:false}),c=r.node(1)
+  record(c,'accept')
+  c.store.set('acceptance',{nodeUuid:r.ids[1],boot:true,network:true,rootDisk:true,gpu:true,excludedDisk:true,
+    raid:true,at:new Date().toISOString(),source:'operator-attestation'})
+  const plan=r.make()
+  assert.deepEqual(plan.members.map(m=>[m.earlyRecycle,m.accepted,m.provisionState]),[[true,false,'active'],[false,true,'active']])
+  const id=r.begin(plan,noDispatch)
+  r.setSnapshot(0,{provision_state:'available'})
+  r.fleet.batchDispatcher().start(id)
+  r.release(1)
+  await until(()=>r.batch(id).members[0].status==='blocked')
+  assert.equal(r.calls.some(call=>call.id===r.ids[0]),false)
+})
+
 for (const forceOffFallback of [false, true]) {
   test(`direct and RAID1 recycle with forceOffFallback=${forceOffFallback}`, async t => {
     const r = fixture(t, { concurrency: 2 })
@@ -195,7 +256,8 @@ for (const forceOffFallback of [false, true]) {
 }
 
 const eligibility = [
-  ['未驗收', false, () => {}, 'RECYCLE_STAGE_UNAVAILABLE'],
+  // 依 2026-11-20 使用者決定，未驗收的 active 節點可中止本輪。
+  ['未驗收', false, () => {}, null, 'active'],
   ['已驗收', true, () => {}, null],
   ['完整回收重試', true, r => record(r.node(), 'recycle', 'failed', 'SYN_FAILED'), 'RECYCLE_RETRY_SINGLE_NODE'],
   ['網路續作', true, r => { r.setSnapshot(0, { provision_state: 'manageable', power_state: 'power off' });
@@ -203,14 +265,15 @@ const eligibility = [
   ['跑測未收尾', true, r => r.node().store.set('burninOpen', { origin: 'available' }), 'BURNIN_OPEN'],
   ['客戶機圍欄', true, r => r.node().store.set('customerHold', { invalid: true }), 'CUSTOMER_HOLD'],
   ['已有執行中工作', true, r => record(r.node(), 'power', 'running'), 'JOB_IN_PROGRESS'],
-  ['未部署 manageable', false, r => r.setSnapshot(0, { provision_state: 'manageable', power_state: 'power off' }), 'RECYCLE_STAGE_UNAVAILABLE'],
+  // 依 2026-11-20 使用者決定，未部署的 manageable 節點也可提前回收。
+  ['未部署 manageable', false, r => r.setSnapshot(0, { provision_state: 'manageable', power_state: 'power off' }), null, 'manageable'],
   ['未核定磁碟', true, r => { r.node().profile.disks = [] }, 'RECYCLE_DISKS_NOT_APPROVED'],
   ['結果未知', true, r => record(r.node(), 'power', 'unknown'), 'JOB_UNKNOWN'],
   ['快照過期', true, r => { r.node().checkedAt = new Date(Date.now() - 65_000).toISOString() }, 'SNAPSHOT_REFRESH_REQUIRED'],
   ['行政工作未完成', true, r => { r.fleet.claimed = true }, 'ADMINISTRATIVE_PENDING'],
 ]
 
-for (const [label, accepted, setup, code] of eligibility) test(`preflight ${label}`, t => {
+for (const [label, accepted, setup, code, earlyState] of eligibility) test(`preflight ${label}`, t => {
   const r = fixture(t, { count: 1, accepted })
   setup(r)
   const single = stage(r.node()), { nodes: [row] } = r.preflight()
@@ -218,7 +281,12 @@ for (const [label, accepted, setup, code] of eligibility) test(`preflight ${labe
   assert.equal(row.eligible, code === null)
   if (code) assert.ok(reason(row, code), JSON.stringify(row.reasons))
   assert.equal(reason(row, 'RECYCLE_STAGE_UNAVAILABLE')?.message, single.enabled ? undefined : single.reason)
-  if (label === '未驗收') assert.equal(single.reason, '請先完成上一個步驟。')
+  if (earlyState) {
+    assert.equal(row.provisionState, earlyState)
+    assert.equal(single.enabled, true)
+    assert.equal(single.earlyRecycle, true)
+    assert.equal(row.earlyRecycle, true)
+  }
   if (label === '已驗收') assert.deepEqual(row.warnings.map(issue => issue.code), ['ACTIVE_OS_WILL_STOP', 'POWER_ON_SHUTDOWN'])
 })
 
@@ -227,14 +295,18 @@ test('preflight rejects a completed accept job without an acceptance record', t 
   const jobId = record(c, 'accept')
   assert.equal(c.store.getJob(jobId).status, 'completed')
   assert.equal(c.store.get('acceptance'), null)
-  assert.equal(stage(c).enabled, true)
+  // 依 2026-11-20 使用者決定，已完成驗收工作但缺憑據時，兩個入口都要求重做第 7 步。
+  const single = stage(c)
+  assert.equal(single.enabled, false)
+  assert.match(single.reason, /請先重新完成第 7 步驗收/)
 
   const { eligible, nodes: [row] } = r.preflight()
   assert.equal(eligible, false)
   assert.equal(row.accepted, false)
   assert.equal(row.eligible, false)
   assert.deepEqual(reason(row, 'RECYCLE_ACCEPTANCE_INVALID'), { code: 'RECYCLE_ACCEPTANCE_INVALID',
-    message: '驗收紀錄不完整或不屬於這台機器的本輪流程，請重新驗收' })
+    message: single.reason })
+  assert.equal(row.earlyRecycle, false)
   assert.deepEqual(r.calls, [])
 })
 

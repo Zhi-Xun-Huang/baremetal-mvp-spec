@@ -1187,6 +1187,15 @@ const componentsEn: Record<string, string> = {
   '確認刪除': 'Confirm Delete',
   '已刪除殘留 Port（{ip}）。': 'Deleted stale port ({ip}).',
   '無法刪除殘留 Port，請查看目前狀態後再試。': 'Unable to delete stale port; check the current status before retrying.',
+  // T142 Early Recycle (Abort Cycle)
+  '結束目前 OS、重新盤點及擦除全部已核定磁碟，再回到可部署狀態。': 'Stop the running OS, re-inventory, erase all approved disks, and return to the deployable pool.',
+  '中止本輪並回收': 'Abort Cycle & Recycle',
+  '中止本輪': 'Abort Cycle',
+  '已交付': 'Delivered',
+  '本輪尚未交付驗收，回收會中止本輪；會擦除全部已核定磁碟': 'This cycle has not been delivered/accepted; recycling will abort this cycle and erase all approved disks',
+  '本輪尚未交付驗收，回收會中止本輪': 'This cycle has not been delivered/accepted; recycling will abort this cycle',
+  '磁碟尚未核定，如需移除機器請使用第 9 步「退出」。': 'Disks are not yet approved; to remove the machine, use Step 9 "Leave and delete machine".',
+  '其中 {count} 台尚未交付驗收，回收將中止其本輪流程並擦除全部已核定磁碟。': '{count} of these machines have not been delivered/accepted; recycling will abort their current cycle and erase all approved disks.',
 }
 
 export default componentsEn

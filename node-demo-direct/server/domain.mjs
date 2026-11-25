@@ -84,7 +84,21 @@ export function approvalDisks(inventory,nodeUuid) {
   for(const key of ['wwn','serial']) if(new Set(devices.map(d=>d[key])).size!==devices.length) throw new Error('盤點中有重複的磁碟 '+key+'，不能核定。')
   return devices.map(d=>({wwn:d.wwn,serial:d.serial,model:d.model,transport:d.transport,size_bytes:d.size_bytes})).sort((a,b)=>a.wwn<b.wwn?-1:a.wwn>b.wwn?1:0)
 }
-export function stagesFor({ enrolled, snapshot, jobs, hardwareEnabled, accepted, inventory, removable = true, inventoryOnly = false, customerHold = false }) {
+export const earlyRecycleNotice = '本輪尚未交付驗收，回收會中止本輪'
+export const invalidRecycleAcceptance = '驗收紀錄不完整或不屬於這台機器的本輪流程，請先重新完成第 7 步驗收。'
+function earlyRecycleBlock(node, enrolled, inventoryOnly, context) {
+  if (inventoryOnly || context.disksApproved === false) return '磁碟尚未核定，如需移除機器請使用第 9 步「退出」。'
+  if (!enrolled) return '請先完成機器入庫。'
+  if (context.burninOpen) return CUSTOMER_HOLD_REASON
+  if (context.pending) return '目前有工作執行中或結果待核對。'
+  if (node?.provision_state === 'clean failed') return '清洗失敗，請先在原步驟重新嘗試並恢復閒置狀態。'
+  if (!['active','available','manageable','deploy failed'].includes(node?.provision_state) ||
+      node.maintenance !== false || node.reservation || node.target_power_state || node.target_provision_state ||
+      node.allocation_uuid || node.instance_uuid || node.allocation_id || node.instance_id ||
+      [node.clean_step,node.deploy_step,node.service_step].some(step=>step && Object.keys(step).length)) return '需要閒置、無目標狀態且非 maintenance 的可退役機器。'
+  return ''
+}
+export function stagesFor({ enrolled, snapshot, jobs, hardwareEnabled, accepted, inventory, removable = true, inventoryOnly = false, customerHold = false, recycleContext = {} }) {
   jobs=jobs.filter(j=>!['burnin','burnin_finish'].includes(j.action))
   const done = new Set(jobs.filter(j => j.status === 'completed').map(j => j.action))
   if (enrolled) done.add('enroll')
@@ -94,9 +108,12 @@ export function stagesFor({ enrolled, snapshot, jobs, hardwareEnabled, accepted,
   const latest = new Map()
   for (const j of jobs) if (!latest.has(j.action)) latest.set(j.action, j)
   const n = snapshot?.node
+  const delivered = (accepted != null && accepted !== false) || done.has('accept') || recycleContext.previousAcceptance
+  const closed = recycleContext.closedEarly || jobs.some(j=>j.action==='recycle' && j.earlyRecycle && j.status==='completed')
   return order.map((id, i) => {
     const a = actions[id]
     const j = latest.get(id)
+    const earlyRecycle = id==='recycle' && !delivered
     const retryOf = j && ['failed','unknown'].includes(j.status) && !j.retriedBy ? j.id : undefined
     const networkOnly = id === 'recycle' && !!retryOf && (recycleNetworkErrors.has(j.result) || j.resumeNetworkOnly===true)
     const refreshInventory=id==='inspect' && (done.has('inspect') || j?.refreshInventory===true) && !done.has('deploy') && !done.has('recycle')
@@ -128,7 +145,9 @@ export function stagesFor({ enrolled, snapshot, jobs, hardwareEnabled, accepted,
         ? accepted ? 'Ironic 部署流程已完成；本輪人工開機與交付驗收已完成。' : 'Ironic 部署流程已完成；OS 開機、系統碟與 RAID 狀態仍待人工驗收。'
         : '本次流程已完成此步驟。'
     }
-    else if (i && !done.has(order[i - 1])) { enabled = false; reason = '請先完成上一個步驟。' }
+    else if (closed) { enabled=false; reason='本輪已回收，請開始新一輪生命週期。' }
+    else if (id==='recycle' && delivered && !networkOnly && recycleContext.validAcceptance===false) { enabled=false; reason=invalidRecycleAcceptance }
+    else if (!earlyRecycle && i && !done.has(order[i - 1])) { enabled = false; reason = '請先完成上一個步驟。' }
     else if (!a.local && !hardwareEnabled) { enabled = false; reason = '操作服務尚未啟用，請聯絡管理員。' }
     else if (!a.local && !snapshot) { enabled = false; reason = '尚未取得目前機器狀態，請先更新。' }
     else if (!retryOf && !refreshInventory && id === 'inspect' && n?.provision_state !== 'manageable') { enabled = false; reason = '需要 manageable 狀態。' }
@@ -137,20 +156,25 @@ export function stagesFor({ enrolled, snapshot, jobs, hardwareEnabled, accepted,
     }
     else if (!retryOf && id === 'deploy' && n?.provision_state !== 'available') { enabled = false; reason = '需要 available 狀態。' }
     else if (id === 'accept' && n?.provision_state !== 'active') { enabled = false; reason = 'Ironic 尚未完成 active 交接，不能直接標成交付。' }
+    if (earlyRecycle && enabled) {
+      reason = earlyRecycleBlock(n,enrolled,inventoryOnly,recycleContext)
+      enabled = !reason
+    }
     let status = done.has(id) ? 'completed' : enabled ? 'ready' : 'pending'
     if (j && !done.has(id)) status = j.status === 'queued' ? 'running' : j.status
     if(refreshInventory && enabled && !retryOf) status=inventoryFresh(inventory)?'completed':'ready'
     if (!enabled && !done.has(id) && !['failed', 'unknown', 'running'].includes(status) && i === 0) status = 'blocked'
-    return { id, ...currentAction, enabled, reason, status, ...(retryOf ? {retryOf, buttonLabel:networkOnly?'只續作網路（不重擦）':'重新嘗試'} : {}),...(networkOnly?{networkOnly:true}:{}),...(refreshInventory?{refreshInventory:true}:{}) }
+    return { id, ...currentAction, enabled, reason, status, ...(earlyRecycle?{earlyRecycle:true}:{}), ...(retryOf ? {retryOf, buttonLabel:networkOnly?'只續作網路（不重擦）':'重新嘗試'} : {}),...(networkOnly?{networkOnly:true}:{}),...(refreshInventory?{refreshInventory:true}:{}) }
   })
 }
 export function preparePlan(action, state, snapshot, disks, storageMode) {
   const stage = state.stages.find(s => s.id === action)
   if (!stage?.enabled || action === 'accept') throw new Error(stage?.reason || '此操作目前不可執行')
   const destructive = stage.destructive
-  return { id: randomUUID(), action, title: stage.title, nodeName: state.machine.name,
+  const plan = { id: randomUUID(), action, title: stage.title, nodeName: state.machine.name,
     confirmation: `${destructive ? '覆寫並執行' : '確認執行'} ${state.machine.name} ${stage.title}`,
     expiresAt: new Date(Date.now() + 120_000).toISOString(), destructive,
+    ...(stage.earlyRecycle?{earlyRecycle:true}:{}),
     ...(stage.retryOf ? {retryOf:stage.retryOf} : {}),
     ...(stage.refreshInventory?{refreshInventory:true,storageMode:state.capabilities.storageMode}:{}),
     effects: stage.refreshInventory ? [stage.description,'這是新盤點工作，不延長舊報告時間，不擦除、不刪除或重建 RAID、不部署 OS。',
@@ -177,6 +201,9 @@ export function preparePlan(action, state, snapshot, disks, storageMode) {
     shutdownMayBeNeeded: ['prepare','recycle'].includes(action) || (!!stage.retryOf && ['inspect','erase','ready','deploy'].includes(action)),
     disks, ...(stage.networkOnly?{resumeNetworkOnly:true,storageMode:'direct'}:{}), ...(['erase','deploy'].includes(action) ? {storageMode} : {}), snapshotHash: snapshotHash(snapshot),
   }
+  if (stage.earlyRecycle) plan.effects.unshift(earlyRecycleNotice)
+  if (action==='recycle' && snapshot?.node?.provision_state==='active') plan.effects.push('這台目前是 active，回收會結束現有 OS。')
+  return plan
 }
 export function verifyConfirmation(plan, value) {
   if (!plan || plan.consumed || !Number.isFinite(Date.parse(plan.expiresAt)) || Date.parse(plan.expiresAt) <= Date.now()) throw new Error('計畫已使用或過期，請重新準備')
