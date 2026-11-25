@@ -27,12 +27,11 @@ OPERATIONS = {
 # Ironic touch Neutron goes out system-scoped (C4 amendment, verified 2026-10-30).
 ONBOARD = frozenset(('create_node', 'delete_node', 'get_driver',
                      'set_node_provision_state', 'attach_vif_to_node', 'detach_vif_from_node',
-                     # Operator decision 2026-11-19: the `network` credential's access rules
-                     # only allow port work, so Neutron rejected subnet updates with it.
-                     'update_subnet_settings','fleet_vif_nodes','fleet_vifs'))
-# Neutron port work on the provisioning network needs its owner project's member role
-# (fixed IP, MAC, port security). Uses the optional `network` credential when configured.
-NETWORK = frozenset(('get_port', 'network_ports', 'get_network', 'get_subnet', 'create_network_port', 'delete_network_port'))
+                     'fleet_vif_nodes','fleet_vifs'))
+# Neutron port/subnet work on the provisioning network needs its owner project's member role
+# (Neutron 2025.1 SRBAC hides project-owned subnets from system-scoped tokens with 404).
+# Uses the `network` credential (with PUT /v2.0/subnets/* access rule) when configured.
+NETWORK = frozenset(('get_port', 'network_ports', 'get_network', 'get_subnet', 'create_network_port', 'delete_network_port', 'update_subnet_settings'))
 PHASES = {
     'get_node':'baremetal.node.show','find_node':'baremetal.node.show','nodes':'baremetal.node.list',
     'ports':'baremetal.port.list','port_groups':'baremetal.port.list','list_node_vifs':'baremetal.node.vif.list',

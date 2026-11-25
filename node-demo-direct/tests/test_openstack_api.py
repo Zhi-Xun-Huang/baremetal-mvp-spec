@@ -98,7 +98,7 @@ class ApiContract(unittest.TestCase):
         self.assertTrue(all(c['session'].kind=='onboard' for c in connections))
         proxy.update_subnet=lambda *a,**kw:proxy.record('update_subnet',*a,**kw)
         api.update_subnet_settings('s',{'gateway_ip':'192.0.2.9','dns_nameservers':[]},2)
-        self.assertEqual(connections[-1]['session'].kind,'onboard')
+        self.assertEqual(connections[-1]['session'].kind,'network')
         self.assertEqual(proxy.calls[-1],('update_subnet',('s',),dict(if_revision=2,gateway_ip='192.0.2.9',dns_nameservers=[])))
         with self.assertRaises(ValueError):
             api.update_subnet_settings('s',{'cidr':'192.0.2.0/24'},2)
