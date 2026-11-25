@@ -1,7 +1,0 @@
-node_modules/
-dist/
-.state/
-private/
-test-results/
-playwright-report/
-*.log

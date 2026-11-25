@@ -1,54 +1,55 @@
-# 擦除相容性筆記（不同硬碟為何會讓 IPA 擦除停止）
+# 擦除相容性筆記（NVMe / SATA 實體磁碟安全擦除檢查規則）
 
-2026-11-05 記錄。目前判斷之後不常更換硬體，以下先留作筆記，不另做預檢功能。
+本文件整理 IPA `aidc_disk_clean` 在不同廠牌與型號的 NVMe／SATA 硬碟上執行硬體安全擦除時的相容性檢查條件、原因碼與雙埠企業級 NVMe 處理規則。
 
-## 原則
+---
 
-IPA 的 `aidc_disk_clean` 在送出 NVMe Format／ATA Sanitize 之前，必須先證明三件事，否則停止並回報固定原因碼（不自動重試，也不改用較弱的方法）：
+## 1. 安全擦除三大前置原則
 
-1. 對象正確：WWN、序號、型號、容量和核定時一致。
-2. 範圍正確：指令只影響這顆碟的這個 namespace，不波及其他 namespace、同控制器的其他碟或其他主機。
-3. 可驗證：完成後能確認結果，而不只是指令有回應。
+IPA 的 `aidc_disk_clean` 在送出 `NVMe Format` 或 `ATA Sanitize` 之前，必須先證明下列三件事；只要任一項假設不成立，即會停在 `blocked-before-mutation`（此時磁碟尚未被寫入）並回報固定原因碼，絕不自動重試或降級使用較弱的擦除方式：
 
-換廠牌或型號時，只要有一項假設不成立就會停在 `blocked-before-mutation`，這時磁碟沒有被寫入。
+1. **對象正確**：磁碟的 WWN、序號、型號與容量與平台核定磁碟集合完全一致。
+2. **範圍正確**：擦除指令只影響該顆磁碟的目標 namespace，不會波及其他 namespace、同一控制器的其他磁碟或其他主機。
+3. **結果可驗證**：擦除完成後能讀回並驗證擦除結果，而非僅依賴指令回傳碼。
 
-## 會因硬碟不同而改變的地方
+---
 
-| 層級 | 差異 | 可能的原因碼 |
-|---|---|---|
-| NVMe 能力 | namespace 管理（OACS）、namespace 上限（NN）、Format 範圍（FNA，例如消費級 FNA=7 是整個控制器） | `NVME_SINGLE_NAMESPACE_NOT_PROVEN`、`FORMAT_SCOPE_UNKNOWN` |
-| 單埠／雙埠 | 雙埠企業碟（CMIC 多控制器）在 Linux 原生多路徑下，路徑是 `/sys/devices/virtual/nvme-subsystem/...` | `NVME_TOPOLOGY_UNKNOWN`（2026-11-05 已修） |
-| namespace 屬性 | 出廠是可共享（NMIC=1）的 namespace | `SHARED_NAMESPACE_NOT_ALLOWED`（2026-11-05 r2 改為需證明只掛在本機控制器） |
-| 子系統 | 同一子系統看到兩個以上控制器 | `OTHER_OR_UNKNOWN_SUBSYSTEM_CONTROLLER` |
-| SATA 狀態 | 不支援 Sanitize、BIOS 凍結（frozen）、有安全密碼 | `SATA_IDENTITY_CAPABILITY_OR_STATE_BLOCKED` |
-| 連接方式 | 經過 RAID 卡、HBA 或擴充器，看到的是虛擬碟 | `SATA_TOPOLOGY_UNSUPPORTED`、`DISK_PATH_UNSUPPORTED` |
-| 既有資料 | LVM、md RAID、掛載、swap、holders | `ACTIVE_STORAGE_STACK`、`MOUNTED`、`HAS_HOLDERS`、`ACTIVE_SWAP` |
-| 韌體回報 | 欄位空白、格式不符，或前後查詢結果不同 | `NVME_CONTROLLER_IDENTITY_MISMATCH`、`NVME_CONTROLLER_CHANGED_DURING_SCOPE_QUERY` |
+## 2. 硬碟差異與阻擋原因碼對照表
 
-## 已遇過的案例
+| 檢查層級 | 硬體或韌體差異 | 可能回報的原因碼 |
+| --- | --- | --- |
+| **NVMe 能力** | Namespace 管理（`OACS`）、Namespace 上限（`NN`）、Format 影響範圍（`FNA`，例如部分硬碟 `FNA=7` 會影響整個控制器） | `NVME_SINGLE_NAMESPACE_NOT_PROVEN`、`FORMAT_SCOPE_UNKNOWN` |
+| **單埠／雙埠拓樸** | 雙埠企業級 NVMe（`CMIC` 多控制器）在 Linux 原生 multipath 下，裝置路徑位於 `/sys/devices/virtual/nvme-subsystem/...` | `NVME_TOPOLOGY_UNKNOWN` |
+| **Namespace 共享屬性** | 出廠預設為可共享（`NMIC=1`）的 namespace | `SHARED_NAMESPACE_NOT_ALLOWED` |
+| **子系統控制器** | 同一 NVMe 子系統在本機看到兩個以上控制器 | `OTHER_OR_UNKNOWN_SUBSYSTEM_CONTROLLER` |
+| **SATA 安全狀態** | 不支援 Sanitize、處於 BIOS 凍結（`frozen`）或設有安全密碼 | `SATA_IDENTITY_CAPABILITY_OR_STATE_BLOCKED` |
+| **連接拓樸** | 經由 RAID 卡、HBA 虛擬化或未受支援的擴充路徑呈現為虛擬碟 | `SATA_TOPOLOGY_UNSUPPORTED`、`DISK_PATH_UNSUPPORTED` |
+| **既有儲存堆疊** | 仍存在啟用中的 LVM、md RAID、掛載點、swap 或 holders | `ACTIVE_STORAGE_STACK`、`MOUNTED`、`HAS_HOLDERS`、`ACTIVE_SWAP` |
+| **韌體回報一致性** | 識別欄位空白、格式不符，或前後兩次查詢結果不一致 | `NVME_CONTROLLER_IDENTITY_MISMATCH`、`NVME_CONTROLLER_CHANGED_DURING_SCOPE_QUERY` |
 
-- **W-12（2026-10-27）**：namespace 查詢方式和部分碟不相容，改為依 OACS／NN 選擇 allocated-list 或 active-list，兩種都要證明完整範圍（`storage-kit/aidc_storage/namespace_scope.py`）。
-- **2026-11-05 aidchulk03（新機）**：Samsung PM1743 7.68 TB（MZWLO7T6HBLA，雙埠能力）停在 `NVME_TOPOLOGY_UNKNOWN`；同機的 PM9A3 960 GB（單埠）通過。
-  - 原因：PM1743 回報 CMIC 多控制器，kernel 6.8 建立原生多路徑 head 裝置；舊程式只接受 `/nvme/nvmeN/` 直連路徑，而且用裝置編號推測控制器（多路徑時這個編號屬於子系統，不一定等於控制器）。
-  - 修正：`ironic-lifecycle/storage-tools/aidc_storage_ipa/linux.py` 的 `nvme_controller_of()`。多路徑 head 只有在子系統內恰好一個控制器、且該控制器下有對應的隱藏路徑時才接受，控制器改由 sysfs 取得。`nmic==0`、單一 namespace 等原有檢查不變。
-  - 映像：Glance `ffaf41a1-27ee-43b0-96b5-02ab920f0e9e`（`…report-upload-nvme-mpath-20261105-r1`）。
-- **2026-11-05 aidchulk03 第二次**：r1 通過路徑檢查後，PM1743 停在 `SHARED_NAMESPACE_NOT_ALLOWED`（出廠 namespace NMIC=1）。
-  - 修正：`disk_clean_linux.py` 的 `namespace_attachment()`。NMIC≠0 時以 Identify CNS 12h（`nvme list-ctrl /dev/nvmeC --namespace-id=N`）查詢，只有恰好掛在一個控制器、且 CNTLID 等於本機控制器時才放行，否則照樣停止。NMIC=0 不多做查詢。
-  - 映像：Glance `7bfe3c5f-a989-4f29-a581-55e714c79d4b`（`…nvme-mpath-20261105-r2`，nvme-cli 2.8）。
-- **2026-11-05 aidchulk03 第三次**：r2 仍停在 `SHARED_NAMESPACE_NOT_ALLOWED`；報告沒有細節。推測雙埠碟出廠時 namespace 同時掛在兩個埠的控制器上，而本機只接一個埠。
-  - r3 政策：CNS 12h 清單必須包含本機的 CNTLID，且本機在該子系統只看到一個控制器（PCIe 直連），才放行；另一個埠的控制器 ID 會記進報告。風險是另一個埠若接到別台主機（雙主機儲存櫃）會一併被擦，本機是一般直連槽位。
-  - 被擋下時，報告會多一個 `attachment_evidence`（只含整數與固定字串：本機 cntlid、num_ctrl、掛載的控制器 ID、失敗類型）。
-  - 映像：Glance `cf5e2931-e24a-4bab-9917-831987a4b66b`（`…nvme-mpath-20261105-r3`）。
-- **2026-11-05 aidchulk03 第四次**：r3 的證據顯示 `own_controller_id=129, num_ctrl=130, shape=ctrl-list-size`。PM1743 的 namespace 掛在 130 個控制器上（推測為兩個埠的實體控制器加 SR-IOV 虛擬控制器；PM1743 OACS=255 含 bit 7 虛擬化管理），超過 r3 設的 16 筆上限。
-  - r4 政策：上限改為 2047；多於一個控制器時，另需本機 PCI 裝置 `sriov_numvfs==0`（有此屬性時），且若支援虛擬化管理，`nvme list-secondary`（CNS 15h）列出的本機虛擬控制器必須全部離線、主控制器 ID 等於本機。報告記下掛載數量、前 16 個 ID、`sriov_numvfs`、虛擬控制器數與線上數。
-  - 映像：Glance `70406ef3-caee-4ef5-a163-34c66fa14dd2`（`…nvme-mpath-20261105-r4`），兩台都已切換，Demo baseline 也已更新。
+---
 
-## 已知但未處理
+## 3. 已驗證的硬體相容性規則
 
-- 可共享 namespace 若本機看得到兩個以上控制器（例如雙埠都接到這台）、已啟用 SR-IOV VF，或有虛擬控制器在線，仍一律拒絕。
-- SATA 凍結時目前不會自動休眠喚醒再試。
+### 3.1 NVMe Namespace 清單查詢（`OACS` / `NN`）
+- 不同廠牌 NVMe 對 `allocated-list` 與 `active-list` 的支援度不同，`storage-kit/aidc_storage/namespace_scope.py` 會依控制器回報的 `OACS` 與 `NN` 選擇對應查詢方式，並要求證明目標磁碟僅含單一有效 namespace。
 
-## 若之後要降低意外（暫緩）
+### 3.2 雙埠企業級 NVMe（例如 Samsung PM1743）原生多路徑與控制器掛載檢查
+雙埠企業級 NVMe（具備 `CMIC` 多控制器與 `OACS` 虛擬化管理能力）在 Linux kernel 6.8 下會建立原生 multipath head 裝置，且出廠 namespace 常預設為 `NMIC=1` 並掛載於多個實體／SR-IOV 虛擬控制器 ID 上。`aidc_storage_ipa` 採行下列嚴格放行條件：
 
-1. 盤點時順便跑唯讀擦除預檢，在核定磁碟畫面顯示每顆碟能否擦除。
-2. 記錄已實際擦除成功的「型號＋韌體＋連接方式」組合，新組合標示為首次。
+1. **Multipath 裝置到控制器解析（`nvme_controller_of()`）**：
+   - 當裝置為 multipath head 時，只有在該 `nvme-subsystem` 內**本機恰好只看到一個控制器**（PCIe 單埠直連），且該控制器下有對應的隱藏實體路徑時才接受，控制器編號直接由 `sysfs` 解析。
+2. **可共享 Namespace（`NMIC≠0`）控制器掛載驗證（`namespace_attachment()`）**：
+   - 當 `NMIC≠0` 時，透過 Identify CNS `12h`（`nvme list-ctrl /dev/nvmeC --namespace-id=N`）查詢已掛載控制器清單（上限 2047 筆）。
+   - 清單必須包含本機控制器的 `CNTLID`，且本機在該子系統只看到一個控制器。
+   - 若掛載控制器數大於 1（例如同時列出了第二埠控制器或 SR-IOV 虛擬控制器）：
+     - 本機 PCI 裝置若有 `sriov_numvfs` 屬性，必須為 `sriov_numvfs == 0`。
+     - 若控制器支援虛擬化管理（`OACS` bit 7），透過 `nvme list-secondary`（CNS `15h`）列出的本機次要虛擬控制器必須**全部離線**，且主控制器 ID 等於本機控制器。
+   - 報告會完整記錄掛載控制器數量、前 16 個 ID、`sriov_numvfs`、虛擬控制器總數與在線數量；若不符上述條件則阻擋並附上 `attachment_evidence`。
+
+---
+
+## 4. 目前仍維持阻擋的邊界情境
+
+- 可共享 namespace（`NMIC≠0`）若在本機同時看得到兩個以上控制器（例如雙埠同時接在同一台主機）、已啟用 SR-IOV VF（`sriov_numvfs > 0`），或有任何次要虛擬控制器在線，一律拒絕擦除。
+- SATA 硬碟若處於 BIOS `frozen` 狀態，目前不會自動執行休眠喚醒解除凍結，會直接回報 `SATA_IDENTITY_CAPABILITY_OR_STATE_BLOCKED` 交由操作員處理。

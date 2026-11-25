@@ -1,9 +1,0 @@
-{
-  "type": "urn:synthetic:problem:domain_busy",
-  "title": "Synthetic refusal",
-  "status": 409,
-  "reason": "DOMAIN_BUSY",
-  "instance": "urn:synthetic:request:domain_busy",
-  "detail": "Request cannot proceed.",
-  "action_hint": "wait"
-}
