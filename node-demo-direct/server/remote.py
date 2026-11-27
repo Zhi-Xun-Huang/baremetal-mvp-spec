@@ -215,7 +215,7 @@ def api_call(kind,*args,timeout=90,write=False,missing=False,pass_fds=()):
             n=api.get_network(args[2]);return {**n,'port_security_enabled':n.get('port_security_enabled',n.get('is_port_security_enabled')),'provider:network_type':n.get('provider:network_type',n.get('provider_network_type')),'provider:physical_network':n.get('provider:physical_network',n.get('provider_physical_network'))}
     elif kind=='neutron' and args[:2]==('port','create'):
         fixed=dict(x.split('=',1) for x in field_value(args,'--fixed-ip').split(','))
-        submit=lambda:api.create_network_port(name=args[2],network_id=field_value(args,'--network'),project_id=field_value(args,'--project'),fixed_ips=[{'subnet_id':fixed['subnet'],'ip_address':fixed['ip-address']}],mac_address=field_value(args,'--mac-address'),binding_vnic_type='baremetal',security_group_ids=[],is_port_security_enabled=False)
+        submit=lambda:api.create_network_port(name=args[2],network_id=field_value(args,'--network'),project_id=field_value(args,'--project'),fixed_ips=[{'subnet_id':fixed['subnet'],'ip_address':fixed['ip-address']}],mac_address=field_value(args,'--mac-address'),binding_vnic_type='baremetal',security_group_ids=[],is_port_security_enabled=False,**subnet_port_owner(api,fixed['subnet']))
     elif kind=='neutron' and args[:2]==('port','delete'):
         submit=lambda:api.delete_network_port(args[2])
     elif kind=='glance' and args[:2]==('image','show'):
@@ -1039,6 +1039,12 @@ def verify_provided(p,vif):
     event('已 available／關機，固定 IP 與 VIF 核對完成。','success')
 
 
+def subnet_port_owner(api, subnet_id):
+    try: types = (api.get_subnet(subnet_id).get('service_types') or [])
+    except Exception: types = []
+    return {'device_owner':'compute:aidc-static'} if 'compute:aidc-static' in types else {}
+
+
 def network_vif(p,storage_mode='direct',*,mutate=None):
     event('核對固定 IP／VIF；不改 provider network 或安全群組策略。')
     attached=vifs(p)
@@ -1080,7 +1086,8 @@ def network_vif(p,storage_mode='direct',*,mutate=None):
             def create_port():
                 return _API.create_network_port(name=name,network_id=p['network'],project_id=p['project'],
                     fixed_ips=[{'subnet_id':p['subnet'],'ip_address':p['ip']}],mac_address=p['mac'],
-                    binding_vnic_type='baremetal',security_group_ids=[],is_port_security_enabled=False)
+                    binding_vnic_type='baremetal',security_group_ids=[],is_port_security_enabled=False,
+                    **subnet_port_owner(_API,p['subnet']))
             port=mutate('network-port',create_port,observe_port,lambda data:bool(data.get('id')))['observed']
         else:
             port=api_call('neutron','port','create',name,

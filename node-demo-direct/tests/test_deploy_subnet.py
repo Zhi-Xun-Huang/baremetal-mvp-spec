@@ -41,7 +41,7 @@ class DeploySubnetTests(unittest.TestCase):
         result=self.call('create',**attrs)['result']
         self.assertTrue(result['ok'],result)
         sid=result['subnet']['id']
-        self.assertEqual(self.api.subnet_data[sid]['service_types'],['aidc:baremetal-static'])
+        self.assertEqual(self.api.subnet_data[sid]['service_types'],['compute:aidc-static'])
         self.assertEqual(self.call('create-preview',**dict(attrs,name='other'))['result']['errors'][0]['code'],'OVERLAPPING_SUBNET_CIDR')
         view=self.call('read',subnetId=sid)['view']
         self.assertEqual([s['id'] for s in view['subnets']],['s',sid])
@@ -170,6 +170,10 @@ class DeploySubnetTests(unittest.TestCase):
         port=self.orphan()
         self.api.network_ports.return_value=[port]
         self.assertTrue(self.call('read')['view']['ports'][0]['deletable'])
+        self.api.network_ports.return_value=[{**port,'device_owner':'compute:aidc-static'}]
+        self.assertTrue(self.call('read')['view']['ports'][0]['deletable'])
+        self.assertEqual(self.call('read')['view']['ports'][0]['deviceOwner'],'')
+        self.api.network_ports.return_value=[port]
         for patch in [dict(device_owner=o) for o in ['network:dhcp','network:distributed','network:router_interface','network:floatingip','compute:nova']]+[
                 dict(device_id='node'), dict(binding_host_id='node'),dict(status='ACTIVE'),dict(network_id='other'),
                 dict(fixed_ips=[]),dict(fixed_ips=port['fixed_ips']*2),dict(revision_number=None)]:

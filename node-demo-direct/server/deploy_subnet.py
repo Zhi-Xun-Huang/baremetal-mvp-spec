@@ -6,6 +6,8 @@ from urllib.parse import urlsplit
 
 from openstack_api import ApiFailure
 
+STATIC_SERVICE_TYPE = 'compute:aidc-static'
+
 
 def address(value):
     if not isinstance(value, str):
@@ -54,7 +56,7 @@ def delete_block(port, profile, machines, ip, vifs, target_subnet_id=None):
         return 'port 不屬於部署網路'
     if port.get('fixed_ips') != [dict(subnet_id=target_subnet_id or profile['subnet'],ip_address=ip)]:
         return '固定 IP 或子網不符，或 port 有多個固定 IP'
-    if port.get('device_owner', 'unknown') not in ('',None) or port.get('device_id','unknown') not in ('',None):
+    if port.get('device_owner', 'unknown') not in ('', None, STATIC_SERVICE_TYPE) or port.get('device_id','unknown') not in ('',None):
         return 'port 已由裝置或網路服務使用'
     if port.get('status') != 'DOWN':
         return 'port 狀態必須為 DOWN'
@@ -136,7 +138,8 @@ def observe(api, profile, machines, *, selected_subnet_id=None, show_delete=Fals
             if not local:
                 continue
             address(ip)
-            row = dict(subnetId=target, ip=ip, portId=port['id'], deviceOwner=port.get('device_owner') or '',
+            owner = '' if port.get('device_owner') == STATIC_SERVICE_TYPE else (port.get('device_owner') or '')
+            row = dict(subnetId=target, ip=ip, portId=port['id'], deviceOwner=owner,
                        deviceId=port.get('device_id') or '', name=port.get('name') or '',
                        status=port['status'], machine=machine, inPool=local and contains(ranges, ip))
             ports.append(row)
@@ -286,10 +289,10 @@ def create(api,profile,req,view):
     try:
         created=api.create_subnet(name=name,network_id=profile['network'],project_id=profile['project'],ip_version=4,
             cidr=str(network),allocation_pools=subnet['allocationPools'],gateway_ip=gw,dns_nameservers=dns,
-            enable_dhcp=True,service_types=['aidc:baremetal-static'])
+            enable_dhcp=True,service_types=[STATIC_SERVICE_TYPE])
         latest,_,_=observe(api,profile,req['machines'],selected_subnet_id=created['id'])
         actual=api.get_subnet(created['id'])
-        if (actual.get('service_types')==['aidc:baremetal-static']
+        if (actual.get('service_types')==[STATIC_SERVICE_TYPE]
                 and actual.get('enable_dhcp',actual.get('is_dhcp_enabled')) is True
                 and actual.get('project_id')==profile['project']
                 and all(latest['subnet'][k]==v for k,v in subnet.items())):
@@ -297,10 +300,10 @@ def create(api,profile,req,view):
                           verifiedNetwork=dict(gateway=gw,dns=dns,netmask=latest['netmask']))
             return dict(ok=True,result=result)
     except ApiFailure as e:
-        if e.write and e.outcome=='rejected': return failure('SUBNET_CREATE_REJECTED')
+        if e.write and e.outcome=='rejected': return failure('SUBNET_CREATE_REJECTED','Neutron 拒絕建立子網'+http_status(e))
     except (ValueError,KeyError,TypeError):
         pass
-    return failure('SUBNET_CREATE_UNCERTAIN')
+    return failure('SUBNET_CREATE_UNCERTAIN','建立結果需核對，請重新讀取子網')
 
 
 def handle(api, profile, request, update_settings):
@@ -324,8 +327,8 @@ def handle(api, profile, request, update_settings):
             if api.get_subnet(sid,missing=True) is None:
                 return dict(ok=True,result=dict(ok=True,errors=[],warnings=[]))
         except ApiFailure as e:
-            if e.write and e.outcome=='rejected': return failure('SUBNET_DELETE_REJECTED')
-        return failure('SUBNET_DELETE_UNCERTAIN')
+            if e.write and e.outcome=='rejected': return failure('SUBNET_DELETE_REJECTED','Neutron 拒絕刪除子網'+http_status(e))
+        return failure('SUBNET_DELETE_UNCERTAIN','刪除結果需核對，請重新讀取子網')
     result = validate(view, ports, request)
     if action == 'deploy-subnet-preview' or not result['ok']:
         return dict(ok=True, result=result)

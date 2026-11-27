@@ -7,7 +7,7 @@
 - Node.js 24 LTS，`package.json` 指定 `>=24.19.0 <25`，需要內建 `node:sqlite`。開發及建置使用 pnpm 與 `pnpm-lock.yaml`。
 - Local worker 使用 Python 3.12、`openstacksdk==4.4.0`、`keystoneauth1>=5.6.0`。將 `AIDC_PYTHON_BIN` 指向已安裝這些套件的直譯器。服務帳號須可讀信任的 CA 和執行期設定，也須能寫入持久化狀態目錄。
 - [env.example](../deploy/env.example) 是設定項範例。systemd 可用 EnvironmentFile 載入；直接執行 Node 時須由啟動環境提供變數。將報告 endpoint 改成 **IPA 實際能連到** 的位址。
-- [openstack-credentials.example.json](../deploy/openstack-credentials.example.json) 示範 `auth_url`、`verify` CA、timeout、專案與 daily／onboard 設定。daily 及選配 network 使用 application credential；network 的 project_id 指向網路擁有者專案（若啟用 Keystone `access_rules` 限制，除網路、子網與 Port 查詢／Port 增刪及 `PUT /v2.0/subnets/*` 外，多子網新增與刪除另需授權 `POST /v2.0/subnets` 與 `DELETE /v2.0/subnets/*`）。於同一 flat 佈建網路新增次要 L3 子網時，請同步確認上游交換器或閘道已配置對應網段介面／路由。onboard 使用系統範圍帳號、domain、`system_scope=all` 與 password_file。設定與 secret 檔放在服務帳號可讀的獨立目錄，秘密檔使用 0600，容器以唯讀掛載提供。
+- [openstack-credentials.example.json](../deploy/openstack-credentials.example.json) 示範 `auth_url`、`verify` CA、timeout、專案與 daily／onboard 設定。daily 及選配 network 使用 application credential；network 的 project_id 指向網路擁有者專案（因新建次要子網需寫入 `service_types=['compute:aidc-static']`，Neutron 預設策略 `create_subnet:service_types` 要求專案 `admin` 角色，建議以明確 `access_rules` 將該憑證鎖定於 `/v2.0/networks*`、`/v2.0/subnets*` 與 `/v2.0/ports*` 路徑，包含 `POST /v2.0/subnets`、`PUT /v2.0/subnets/*` 與 `DELETE /v2.0/subnets/*`）。於同一 flat 佈建網路新增次要 L3 子網時，請同步確認上游交換器或閘道已配置對應網段介面／路由。onboard 使用系統範圍帳號、domain、`system_scope=all` 與 password_file。設定與 secret 檔放在服務帳號可讀的獨立目錄，秘密檔使用 0600，容器以唯讀掛載提供。
 - [burnin-image.example.json](../burnin-image.example.json) 的 name、version、kernelImageId、initrdImageId 與兩個 SHA-512 識別 Glance 開機檔，squashfsPath 與 squashfsSha256 識別本機檔。發布跑測映像時需同時核對這三個產物，確保服務帳號可讀 squashfs，且 API 與映像端使用相同版本。
 
 ## 啟動方式
