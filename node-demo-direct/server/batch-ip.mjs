@@ -15,6 +15,8 @@ const messages = {
   IP_PILOT_FIXED: '固定試點機的部署 IP 不可變更',
   IP_OLD_PORT_IDENTITY_CHANGED: '無法證明舊 port 屬於這台機器',
   IP_OLD_PORT_AMBIGUOUS: '舊 MAC 無法唯一對應已綁定的 port',
+  IP_SUBNET_MISMATCH: '新 IP 與指定的部署子網不一致',
+  IP_SUBNET_UNKNOWN: '部署子網不在佈建網路的已知子網中，請先重新讀取部署子網',
 }
 const issue = (code, fallback) => ({ code, message: messages[code] ?? fallback ?? '無法核對部署 IP 與網路狀態' })
 const invalid = () => { throw batchError(400, 'BATCH_INPUT_INVALID', '請逐台核對節點與部署 IP') }
@@ -63,8 +65,9 @@ function privateIp(value) {
 
 function parse(input) {
   if (!only(input, ['members', 'concurrency']) || !Array.isArray(input.members)
-      || !input.members.every(m => only(m, ['nodeUuid', 'ip']) && uuid(m.nodeUuid) && typeof m.ip === 'string')) invalid()
-  return input
+      || !input.members.every(m => only(m, ['nodeUuid', 'ip', 'subnetId']) && uuid(m.nodeUuid) && typeof m.ip === 'string'
+        && (m.subnetId === undefined || uuid(m.subnetId)))) invalid()
+  return { ...input, members: input.members.map(m => m.subnetId === undefined ? m : { ...m, subnetId: m.subnetId.toLowerCase() }) }
 }
 
 function preflightRequest(input) {
@@ -72,8 +75,7 @@ function preflightRequest(input) {
     return membersOf(input.nodeUuids.map(nodeUuid => ({ nodeUuid })))
   }
   if (!only(input, ['members'])) invalid()
-  parse(input)
-  return membersOf(input.members)
+  return membersOf(parse(input).members)
 }
 
 function membersOf(members) {
@@ -84,15 +86,16 @@ function membersOf(members) {
 
 function localMember(member, fleet, { admitting = false } = {}) {
   const { nodeUuid, ip } = member
-  const row = { nodeUuid, eligible: false, reasons: [], warnings: [], currentIp: null, networkAttached: false,
-    subnetCidr: null, allocationPools: [], gatewayIp: null, provisionState: null, unchanged: false }
+  const row = { nodeUuid, eligible: false, reasons: [], warnings: [], currentIp: null, currentSubnetId: null, subnetId: null,
+    networkAttached: false, subnetCidr: null, allocationPools: [], gatewayIp: null, provisionState: null, unchanged: false }
   const add = (code, fallback) => row.reasons.push(issue(code, fallback))
   const c = fleet.controllers.get(nodeUuid)
   if (!c || c.profile.nodeUuid !== nodeUuid) { add('NODE_NOT_FOUND', '找不到指定節點'); return { row } }
   const { profile, store } = c, snap = store.get('snapshot'), node = snap?.node, pending = store.unresolved()
   const age = Date.now() - Date.parse(snap?.checkedAt), observedAge = Date.now() - Date.parse(c.checkedAt)
   row.currentIp = profile.ip
-  row.unchanged = ip !== undefined && ip === profile.ip
+  row.currentSubnetId = profile.subnet ?? null
+  row.unchanged = ip !== undefined && ip === profile.ip && (member.subnetId === undefined || member.subnetId.toLowerCase() === profile.subnet)
   row.provisionState = node?.provision_state ?? null
   row.networkAttached = Array.isArray(snap?.vifs) && snap.vifs.length > 0
   if (fleet.administrativePending()) add('ADMINISTRATIVE_PENDING', '行政工作進行中')
@@ -121,22 +124,32 @@ async function observe(member, fleet, options) {
   if (row.reasons.length) return { row }
   const profileHash = batchDigest(c.profile)
   let reply
-  try { reply = await c.bridge.invoke('ip-preview', { newIp: member.ip }) } catch { /* Fail closed. */ }
+  const wantedSubnet = member.subnetId?.toLowerCase()
+  try {
+    reply = await c.bridge.invoke('ip-preview', { newIp: member.ip, ...(wantedSubnet ? { newSubnetId: wantedSubnet } : {}) })
+  } catch { /* Fail closed. */ }
   const observation = reply?.observation
+  // Older workers omit subnet fields: they never move a node off its current subnet.
+  const oldSubnet = observation?.oldSubnetId ?? c.profile.subnet, newSubnet = observation?.subnetId ?? c.profile.subnet
+  const subnetMismatch = reply?.ok && observation && wantedSubnet !== undefined && newSubnet !== wantedSubnet
+  // A move to a subnet the Demo never read would leave ConfigDrive on the primary network values.
+  const subnetUnknown = reply?.ok && observation && newSubnet !== c.profile.subnet && !fleet.deploySubnet?.knownSubnet(newSubnet)
   if (!reply?.ok || observation?.nodeUuid !== row.nodeUuid || observation.oldIp !== row.currentIp
       || observation.newIp !== (member.ip ?? row.currentIp) || observation.state !== row.provisionState
       || typeof observation.networkAttached !== 'boolean'
-      || observation.releaseNetwork !== (observation.networkAttached && observation.oldIp !== observation.newIp)
+      || oldSubnet !== c.profile.subnet || subnetMismatch || subnetUnknown
+      || observation.releaseNetwork !== (observation.networkAttached && (observation.oldIp !== observation.newIp || oldSubnet !== newSubnet))
       || !observation.subnetCidr || !Array.isArray(observation.allocationPools)
       || !Array.isArray(snap.vifs) || snap.vifs.length !== Number(observation.networkAttached)
       || (observation.oldVif ?? null) !== (snap.vifs[0]?.ID ?? null)
       || batchDigest(c.profile) !== profileHash) {
-    const code = reasonCode(reply?.reason) ?? 'IP_NETWORK_READ_FAILED'
+    const code = subnetMismatch ? 'IP_SUBNET_MISMATCH' : subnetUnknown ? 'IP_SUBNET_UNKNOWN'
+      : reasonCode(reply?.reason) ?? 'IP_NETWORK_READ_FAILED'
     row.reasons.push(issue(code))
   } else {
     row.eligible = true
     Object.assign(row, { networkAttached: observation.networkAttached, subnetCidr: observation.subnetCidr,
-      allocationPools: observation.allocationPools, gatewayIp: observation.gatewayIp })
+      allocationPools: observation.allocationPools, gatewayIp: observation.gatewayIp, subnetId: newSubnet ?? null })
   }
   return { row, observation, profileHash }
 }
@@ -166,9 +179,11 @@ function capture(request, fleet, { ipObservations } = {}) {
         if (o.state !== row.provisionState || (o.oldVif ?? null) !== (snap.vifs?.[0]?.ID ?? null) || snap.vifs?.length !== Number(o.networkAttached)) {
           row.reasons.push(issue('IP_NETWORK_DRIFT'))
         } else {
-          Object.assign(row, { networkAttached: o.networkAttached, subnetCidr: o.subnetCidr, allocationPools: o.allocationPools, gatewayIp: o.gatewayIp })
+          Object.assign(row, { networkAttached: o.networkAttached, subnetCidr: o.subnetCidr, allocationPools: o.allocationPools,
+            gatewayIp: o.gatewayIp, subnetId: o.subnetId ?? c.profile.subnet ?? null })
           members.push({ nodeUuid: row.nodeUuid, nodeName: c.profile.nodeName, profileHash: read.profileHash,
             snapshotHash: snapshotHash(snap), cycleNumber: c.store.cycleNumber(), oldIp: o.oldIp, newIp: o.newIp,
+            ...(o.subnetId ? { oldSubnetId: o.oldSubnetId ?? c.profile.subnet, subnetId: o.subnetId } : {}),
             releaseNetwork: o.releaseNetwork, unchanged: row.unchanged, warnings: [], networkHash: batchDigest(o) })
         }
       }
@@ -193,6 +208,7 @@ function assertCurrent({ controller, fleet, frozen, child }) {
       || batchDigest(c.profile) !== frozen.profileHash || snapshotHash(snap) !== frozen.snapshotHash
       || batchDigest(child.expected) !== frozen.networkHash || child.expected.nodeUuid !== frozen.nodeUuid
       || child.expected.oldIp !== frozen.oldIp || child.expected.newIp !== frozen.newIp
+      || (child.expected.subnetId ?? null) !== (frozen.subnetId ?? null)
       || child.expected.releaseNetwork !== frozen.releaseNetwork) drift()
 }
 
@@ -207,7 +223,8 @@ async function finish(context, jobId, result) {
   if (isStopped()) return
   const bound = result?.jobId === jobId && result.nodeUuid === frozen.nodeUuid
     && result.expected != null && batchDigest(result.expected) === frozen.networkHash
-  if (result?.ok === true && bound && result.ip === frozen.newIp) {
+  if (result?.ok === true && bound && result.ip === frozen.newIp
+      && (result.subnetId === undefined || result.subnetId === (child.expected.subnetId ?? controller.profile.subnet))) {
     fleet.commitBatchIp(controller, child, jobId)
     controller.store.status(jobId, 'completed', '部署 IP 已核對')
   } else if (result?.ok === false && result.jobStatus === 'failed') {
@@ -244,7 +261,8 @@ export const ipBatchAction = Object.freeze({
   confirmation: plan => 'IP ' + plan.members.length,
   async prepare(context) {
     const { frozen, fleet, controller } = context
-    const read = await observe({ nodeUuid: frozen.nodeUuid, ip: frozen.newIp }, fleet, { admitting: true })
+    const read = await observe({ nodeUuid: frozen.nodeUuid, ip: frozen.newIp,
+      ...(frozen.subnetId ? { subnetId: frozen.subnetId } : {}) }, fleet, { admitting: true })
     if (!read.row.eligible) {
       if (read.row.reasons.some(reason => reason.code === 'IP_OLD_PORT_AMBIGUOUS')) {
         throw batchError(409, 'IP_OLD_PORT_AMBIGUOUS', messages.IP_OLD_PORT_AMBIGUOUS)

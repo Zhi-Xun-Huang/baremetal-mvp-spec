@@ -2,6 +2,8 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { tr, locale } from '../i18n'
 import { onboardingApi } from '../onboarding-client'
+import { demoApi, type DeploySubnetSummary } from '../client'
+import { findSubnetForIp, formatSubnetPoolsText, isIpv4InCidr, normalizePoolList } from '../deploy-subnet-utils'
 import type { EnrollmentIdentity, EnrollmentInput, EnrollmentPlan, EnrollmentResult } from '../../contracts/onboarding'
 
 const props = defineProps<{ busy: boolean; insecureLan: boolean }>()
@@ -9,8 +11,9 @@ const emit = defineEmits<{ registered: [nodeId: string]; cancel: [] }>()
 
 const input = reactive<EnrollmentInput>({
   displayName: '', nodeName: '', bmcAddress: '', bmcUsername: '', bmcPassword: '',
-  redfishSystemId: '/redfish/v1/Systems/system', bootInterface: 'ipxe', mac: '', ip: '', verifyCa: true,
+  redfishSystemId: '/redfish/v1/Systems/system', bootInterface: 'ipxe', mac: '', ip: '', subnetId: '', verifyCa: true,
 })
+const availableSubnets = ref<DeploySubnetSummary[]>([])
 const plan = ref<EnrollmentPlan | null>(null)
 const result = ref<EnrollmentResult | null>(null)
 const consent = ref(false)
@@ -26,11 +29,16 @@ let active = true
 
 const working = computed(() => props.busy || preparing.value || executing.value || resolving.value)
 const locked = computed(() => working.value || props.insecureLan || executionSent.value)
+const selectedSubnet = computed<DeploySubnetSummary | null>(() =>
+  availableSubnets.value.find(s => s.id === input.subnetId) ?? availableSubnets.value[0] ?? null,
+)
 const identity = computed<EnrollmentIdentity>(() => ({
   displayName: input.displayName.trim(), nodeName: input.nodeName.trim(),
   bmcAddress: input.bmcAddress.trim(), redfishSystemId: input.redfishSystemId.trim(),
   bootInterface: 'ipxe',
-  mac: input.mac.trim().toLowerCase(), ip: input.ip.trim(), verifyCa: input.verifyCa,
+  mac: input.mac.trim().toLowerCase(), ip: input.ip.trim(),
+  ...(input.subnetId?.trim() ? { subnetId: input.subnetId.trim() } : {}),
+  verifyCa: input.verifyCa,
 }))
 const expired = computed(() => !plan.value || !Number.isFinite(Date.parse(plan.value.expiresAt)) || Date.parse(plan.value.expiresAt) <= now.value)
 
@@ -57,6 +65,7 @@ function validate(): string {
   if (!/^\/redfish\/v1\/Systems\/[A-Za-z0-9._~-]+\/?$/.test(identity.value.redfishSystemId)) return tr('請填寫 Redfish 系統路徑，例如 /redfish/v1/Systems/system。')
   if (!/^[0-9a-f]{2}(:[0-9a-f]{2}){5}$/.test(identity.value.mac)) return tr('請填寫完整網卡 MAC，例如六組以冒號分隔的十六進位數字。')
   if (!ipv4(identity.value.ip)) return tr('請填寫此機器預定使用的 IPv4 位址。')
+  if (selectedSubnet.value?.cidr && !isIpv4InCidr(identity.value.ip, selectedSubnet.value.cidr)) return tr('預定部署 IP 不在所選部署子網 CIDR 內。')
   return ''
 }
 
@@ -139,7 +148,43 @@ function close() {
   emit('cancel')
 }
 
-onMounted(() => { timer = setInterval(() => { now.value = Date.now() }, 1000) })
+watch(() => input.ip, val => {
+  if (availableSubnets.value.length > 1 && val) {
+    const matched = findSubnetForIp(val, availableSubnets.value)
+    if (matched && matched.id !== input.subnetId) {
+      input.subnetId = matched.id
+    }
+  }
+})
+
+onMounted(async () => {
+  timer = setInterval(() => { now.value = Date.now() }, 1000)
+  try {
+    const res = await demoApi.deploySubnet()
+    if (!active || !res || typeof res !== 'object') return
+    const list: DeploySubnetSummary[] = Array.isArray(res.subnets) && res.subnets.length
+      ? res.subnets
+      : res.subnet
+        ? [{
+            ...res.subnet,
+            netmask: res.configDrive?.netmask ?? '',
+            allocationPools: normalizePoolList(res.subnet.allocationPools),
+            usage: res.usage ?? { poolSize: 0, used: 0, free: 0 },
+            machineCount: res.machines?.length ?? 0,
+            portCount: res.ports?.length ?? 0,
+            isPrimary: true,
+            deletable: false,
+            deleteBlockReason: null,
+          }]
+        : []
+    availableSubnets.value = list
+    if (!input.subnetId && list.length) {
+      input.subnetId = res.primarySubnetId || list[0]!.id
+    }
+  } catch {
+    // Graceful fallback when deploy-subnet endpoint is unavailable.
+  }
+})
 onBeforeUnmount(() => {
   active = false
   revision++
@@ -199,8 +244,24 @@ onBeforeUnmount(() => {
         <el-form-item :label="tr('部署網卡 MAC')" required>
           <el-input v-model="input.mac" autocomplete="off" data-testid="enrollment-mac" />
         </el-form-item>
+        <el-form-item v-if="availableSubnets.length" :label="tr('部署子網')">
+          <el-select v-model="input.subnetId" style="width: 100%" data-testid="enrollment-subnet">
+            <el-option
+              v-for="sub in availableSubnets"
+              :key="sub.id"
+              :value="sub.id"
+              :label="`${sub.name} (${sub.cidr})`"
+            />
+          </el-select>
+        </el-form-item>
         <el-form-item :label="tr('預定部署 IPv4')" required>
           <el-input v-model="input.ip" autocomplete="off" data-testid="enrollment-ip" />
+          <div v-if="selectedSubnet" class="field-help mono" data-testid="enrollment-subnet-hint">
+            {{ tr('子網 CIDR：{cidr} · 分配範圍：{pools}', {
+              cidr: selectedSubnet.cidr,
+              pools: formatSubnetPoolsText(selectedSubnet.allocationPools),
+            }) }}
+          </div>
         </el-form-item>
       </div>
       <el-checkbox :model-value="!input.verifyCa" @update:model-value="setSkipCa" data-testid="enrollment-skip-ca">{{ tr('此 BMC 使用自簽憑證，略過 CA 驗證') }}</el-checkbox>

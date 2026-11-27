@@ -381,6 +381,8 @@ export function renderBatchConfigDrives({ templateUserData, nodes, hostnames, na
   for (let i = 0; i < nodes.length; i++) {
     const node = nodes[i]
     const hostname = resolvedHostnames[i]
+    // Mixed-subnet batches: each node may carry its own subnet's netmask, gateway, DNS and MTU.
+    const nodeNet = { ...netDefaults, ...(node.networkDefaults ?? {}) }
 
     try {
       const nodeUserData = renderNodeUserData(templateUserData, hostname)
@@ -403,7 +405,7 @@ export function renderBatchConfigDrives({ templateUserData, nodes, hostnames, na
             id: 'provisioning',
             type: 'phy',
             ethernet_mac_address: normalizeBatchMac(node.mac),
-            mtu: netDefaults.mtu
+            mtu: nodeNet.mtu
           }
         ],
         networks: [
@@ -412,17 +414,17 @@ export function renderBatchConfigDrives({ templateUserData, nodes, hostnames, na
             type: 'ipv4',
             link: 'provisioning',
             ip_address: normalizeBatchIPv4(node.ip),
-            netmask: netDefaults.netmask,
-            routes: netDefaults.gateway ? [
+            netmask: nodeNet.netmask,
+            routes: nodeNet.gateway ? [
               {
                 network: '0.0.0.0',
                 netmask: '0.0.0.0',
-                gateway: netDefaults.gateway
+                gateway: nodeNet.gateway
               }
             ] : []
           }
         ],
-        services: netDefaults.dns.map(address => ({ type: 'dns', address }))
+        services: nodeNet.dns.map(address => ({ type: 'dns', address }))
       }
 
       const text = JSON.stringify({ meta_data, network_data, user_data: nodeUserData }, null, 2)

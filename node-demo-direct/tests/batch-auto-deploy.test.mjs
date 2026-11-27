@@ -36,7 +36,7 @@ const record = (c, action, status = 'completed') => {
   c.store.status(id, status)
   return id
 }
-function fixture(t, { count=2, withIp=false, raid=false, leaveVif=false, available=[], options={} } = {}) {
+function fixture(t, { count=2, withIp=false, raid=false, leaveVif=false, available=[], options={}, subnets=null, primarySubnet } = {}) {
   const folder = mkdtempSync(join(tmpdir(),'aidc-t106-'))
   const image = { id:randomUUID(), name:'synthetic-os', sha512:'a'.repeat(128), raidImageReady:true }
   const snapshots = new Map(), edits = new Map(), failures = new Map(), catalog = new Map(), calls = []
@@ -44,13 +44,14 @@ function fixture(t, { count=2, withIp=false, raid=false, leaveVif=false, availab
   const ipOverrides = new Map()
   let root, fleet, offset = 0
   const time = () => Date.now()+offset
-  const template = { nodeUuid:randomUUID(), nodeName:'synthetic-template', disks:[] }
+  const template = { nodeUuid:randomUUID(), nodeName:'synthetic-template', disks:[], ...(primarySubnet ? { subnet:primarySubnet } : {}) }
   const rows = Array.from({length:count}, (_, index) => {
     const nodeUuid = randomUUID(), nodeName = 'synthetic-' + index
     const disks = [0,1].map(d => ({ wwn:'eui.synthetic-'+index+'-'+d, serial:'SYN-'+index+'-'+d,
       model:'Synthetic SSD', transport:'nvme', size_bytes:1e12 }))
     const profile = { nodeUuid, nodeName, ip:'10.89.7.'+(20+index), mac:'02:00:00:00:00:0'+index, registeredNode:true, inventoryOnly:false,
-      disks, storageApproval:{diskCount:disks.length,reportSha256:'b'.repeat(64)}, approvedImages:[image] }
+      disks, storageApproval:{diskCount:disks.length,reportSha256:'b'.repeat(64)}, approvedImages:[image],
+      ...(subnets ? { subnet:subnets[index] } : {}) }
     snapshots.set(nodeUuid, { node:{ uuid:nodeUuid, name:nodeName, provision_state:available.includes(index)?'available':'manageable',
       power_state:'power off', maintenance:false, automated_clean:false, deploy_interface:'direct',instanceInfoHash:batchDigest({}) },
       vifs:(leaveVif===true && index===0 || Array.isArray(leaveVif) && leaveVif.includes(index)) ? [{ ID:randomUUID() }] : [] })
@@ -73,8 +74,10 @@ function fixture(t, { count=2, withIp=false, raid=false, leaveVif=false, availab
       const override = ipOverrides.get(id)
       if (override?.reason) return {ok:false,reason:override.reason}
       const oldVif = state.vifs[0]?.ID ?? null
+      const newSubnet = payload.newSubnetId ?? profile.subnet
       return { ok:true, observation:{ nodeUuid:id, oldIp:profile.ip, newIp:payload.newIp, state:state.node.provision_state,
-        networkAttached:!!oldVif, oldVif, releaseNetwork:!!oldVif && profile.ip !== payload.newIp,
+        networkAttached:!!oldVif, oldVif, releaseNetwork:!!oldVif && (profile.ip !== payload.newIp || newSubnet !== profile.subnet),
+        ...(payload.newSubnetId ? { oldSubnetId:profile.subnet, subnetId:payload.newSubnetId } : {}),
         subnetCidr:'10.89.7.0/24', gatewayIp:'10.89.7.1',
         allocationPools:[{start:'10.89.7.10',end:'10.89.7.100'}], physicalPortId:id, ...override } }
     }
@@ -858,4 +861,48 @@ test('a database approval reaches auto deployment, native batch and single-node 
   approvals.revoke(image.id)
   assert.ok(!f.node(0).state().catalog.images.some(i=>i.id===image.id))
   await assert.rejects(f.node(0).prepare('deploy',image.id),/白名單|目前不可|已完成|上一/)
+})
+
+test('T163 auto chain moves one member to a secondary subnet and deploys each with its own subnet ConfigDrive',async t=>{
+  const A='aaaaaaaa-0000-4000-8000-00000000000a', B='bbbbbbbb-0000-4000-8000-00000000000b'
+  const netA={gateway:'10.89.7.1',dns:['10.89.7.53'],netmask:'255.255.255.0'}
+  const netB={gateway:'10.89.8.1',dns:['10.89.8.53'],netmask:'255.255.255.128'}
+  const f=fixture(t,{subnets:[A,A],primarySubnet:A})
+  f.fleet.store.set(f.fleet.deploySubnet.networkKey,netA)
+  f.fleet.store.set('deploySubnetObserved:'+B,netB)
+  f.input.members[0].ip='10.89.8.55'
+  f.input.members[0].subnetId=B.toUpperCase()
+  const preflight=await f.chain().preflight(f.input)
+  assert.equal(preflight.eligible,true,JSON.stringify(preflight.nodes.map(n=>n.reasons)))
+  assert.deepEqual(preflight.nodes.map(n=>[n.originalSubnetId,n.expectedSubnetId]),[[A,B],[A,A]])
+  const plan=await f.make()
+  assert.deepEqual(plan.members.map(m=>[m.originalSubnetId,m.expectedSubnetId]),[[A,B],[A,A]])
+  const expected=plan.members.map((m,i)=>renderBatchConfigDrives({templateUserData:f.input.template,defaults:i?netA:netB,
+    nodes:[{nodeUuid:m.nodeUuid,nodeName:m.nodeName,ip:m.expectedIp,mac:m.mac}],hostnames:[m.hostname]}).items[0].sha256)
+  assert.deepEqual(plan.members.map(m=>m.configDriveSha256),expected)
+  const result=await f.run(await f.begin(plan))
+  assert.equal(result.phase,'completed',JSON.stringify(result.members.map(m=>m.exclusion)))
+  assert.equal(result.steps.find(s=>s.stage==='ip').status,'completed')
+  const ipWrites=f.calls.filter(c=>c.action==='set_ip')
+  assert.deepEqual(ipWrites.map(c=>[c.id,c.payload.expected.subnetId]),[[f.rows[0].profile.nodeUuid,B]])
+  assert.deepEqual([0,1].map(i=>f.node(i).profile.subnet),[B,A])
+  const deploys=f.calls.filter(c=>c.action==='deploy')
+  assert.equal(deploys.length,2)
+  for (const [i,m] of plan.members.entries())
+    assert.equal(deploys.find(c=>c.id===m.nodeUuid).payload.configDriveSelection.sha256,expected[i])
+})
+
+test('T163 a subnet-only change still runs the IP stage and a foreign subnet move is excluded',async t=>{
+  const A='aaaaaaaa-0000-4000-8000-00000000000a', B='bbbbbbbb-0000-4000-8000-00000000000b'
+  const f=fixture(t,{subnets:[A,A],primarySubnet:A})
+  f.fleet.store.set('deploySubnetObserved:'+B,{gateway:'10.89.8.1',dns:[],netmask:'255.255.255.128'})
+  f.input.members[0].subnetId=B
+  const plan=await f.make()
+  assert.equal(plan.members[0].expectedIp,plan.members[0].originalIp)
+  assert.equal(plan.members[0].expectedSubnetId,B)
+  const id=await f.begin(plan)
+  // The node moved off its original subnet outside the chain before the IP stage.
+  const result=await f.run(id,{afterStep(stage){ if(stage==='inspect') f.node(0).profile={...f.node(0).profile,subnet:'cccccccc-0000-4000-8000-00000000000c'} }})
+  assert.equal(result.members.find(m=>m.nodeUuid===f.rows[0].profile.nodeUuid).exclusion.code,'BATCH_MEMBER_DRIFT')
+  assert.deepEqual(f.calls.filter(c=>c.action==='deploy').map(c=>c.id),[f.rows[1].profile.nodeUuid])
 })

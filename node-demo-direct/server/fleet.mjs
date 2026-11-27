@@ -29,6 +29,9 @@ export const pilotIsNode = () => process.env.AIDC_PILOT_NODE !== '0'
 const hash = x => createHash('sha256').update(JSON.stringify(x)).digest('hex')
 const uuid = x => typeof x === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(x)
 const identityKeys=['displayName','nodeName','bmcAddress','redfishSystemId','mac','ip','verifyCa','bootInterface']
+const optionalIdentityKeys=['subnetId']
+// The deployment subnet is a Demo profile setting; the Ironic adapters never receive it.
+const bridgeIdentity=({subnetId:_,...identity})=>identity
 const secretKeys=['bmcUsername','bmcPassword']
 // 2026-11-04: boot method is fixed to iPXE for every new enrollment and registration edit.
 // Legacy read-back still accepts the old values so existing records keep loading.
@@ -38,7 +41,7 @@ function requireFixedBoot(identity) {
   return identity
 }
 export function enrollmentIdentity(value, credentials=false) {
-  if(!value || Array.isArray(value) || Object.keys(value).some(k=>![...identityKeys,...(credentials?secretKeys:[])].includes(k))
+  if(!value || Array.isArray(value) || Object.keys(value).some(k=>![...identityKeys,...optionalIdentityKeys,...(credentials?secretKeys:[])].includes(k))
     || identityKeys.filter(k=>k!=='bootInterface').some(k=>!Object.hasOwn(value,k))) throw new Error('入庫欄位不符合格式')
   const out=Object.fromEntries(identityKeys.map(k=>[k,value[k]]))
   out.bootInterface=value.bootInterface??FIXED_BOOT_INTERFACE
@@ -53,6 +56,12 @@ export function enrollmentIdentity(value, credentials=false) {
   if(typeof out.mac!=='string' || !/^(?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}$/.test(out.mac) || (parseInt(out.mac.slice(0,2),16)&1) || /^00(?::00){5}$/.test(out.mac)
     || isIP(out.ip)!==4 || typeof out.verifyCa!=='boolean') throw new Error('請核對網卡 MAC、OS IP 與憑證選項')
   out.mac=out.mac.toLowerCase();out.bmcAddress=bmc.origin;out.displayName=out.displayName.trim()
+  // Optional deployment subnet on the shared provisioning network; absent keeps the platform default.
+  if(value.subnetId!==undefined && value.subnetId!==null && value.subnetId!==''){
+    const subnetId=typeof value.subnetId==='string'?value.subnetId.toLowerCase():value.subnetId
+    if(!uuid(subnetId))throw new Error('部署子網識別碼格式不符')
+    out.subnetId=subnetId
+  }
   if(credentials && secretKeys.some(k=>typeof value[k]!=='string' || !value[k] || value[k].length>1024 || /[\x00\r\n]/.test(value[k]))) throw new Error('請填寫 BMC 帳號與密碼')
   return out
 }
@@ -89,7 +98,7 @@ export class Fleet {
         : new SshBridge({ profile: p }))
     this.legacy=legacy;this.store=legacy.store;this.folder=folder;this.hardwareEnabled=hardwareEnabled;this.imageApprovals=new ImageApprovals(this)
     this.deploySubnet=new DeploySubnet(this)
-    legacy.configDriveNetwork=()=>this.deploySubnet.defaults()
+    legacy.configDriveNetwork=()=>this.deploySubnet.defaultsFor(legacy.profile.subnet)
     this.bridgeFactory=p=>{
       const bridge=defaultFactory(p)
       bridge.imageApprovals=this.imageApprovals
@@ -135,7 +144,7 @@ export class Fleet {
     controller.customerHoldBatchReserved=()=>this.batchNodeReserved(row.profile.nodeUuid)
     controller.imageApprovals=this.imageApprovals
     this.controllers.set(row.profile.nodeUuid,controller)
-    controller.configDriveNetwork=()=>this.deploySubnet.defaults()
+    controller.configDriveNetwork=()=>this.deploySubnet.defaultsFor(controller.profile.subnet)
   }
   // Default selection: the pilot when it is a node, otherwise the first enrolled machine.
   defaultNode() { return this.pilotNode ? pilot.nodeUuid : this.controllers.keys().next().value }
@@ -181,6 +190,11 @@ export class Fleet {
     else if(this.executingNodes.has(id)) state.stages=state.stages.map(s=>({...s,enabled:false,reason:'這台機器正在核對執行請求，請等待目前工作。'}))
     else if(this.administrativePending()) state.stages=state.stages.map(s=>s.local?s:{...s,enabled:false,reason:'有執行中或結果未知的行政工作，請先核對原工作。'})
     return state
+  }
+  // A chosen subnet must be the platform subnet or one the Demo has read on the provisioning network.
+  requireKnownSubnet(subnetId, ip) {
+    if(subnetId!==undefined && !this.deploySubnet.knownSubnet(subnetId))throw new Error('部署子網不在佈建網路的已知子網中；請先在部署網路頁重新讀取子網')
+    if(ip!==undefined && !this.deploySubnet.ipInKnownSubnet(subnetId??pilot.subnet,ip))throw new Error('預定部署 IP 不在所選部署子網 CIDR 內')
   }
   administrativePending() { return this.claimed || this.store.get('registrationEditPending') || this.store.get('oldRemovalPending') || this.operations().some(x=>['running','unknown'].includes(x.status)) }
   batchPreflight(input, action='deploy') {
@@ -286,10 +300,11 @@ export class Fleet {
   }
   commitBatchIp(c, child, jobId) {
     const { nodeUuid, oldIp, newIp } = child.expected
-    const alreadyCommitted = c.profile.ip === newIp && c.profile.registrationRevision === jobId
+    const newSubnet = child.expected.subnetId ?? c.profile.subnet, oldSubnet = child.expected.oldSubnetId ?? c.profile.subnet
+    const alreadyCommitted = c.profile.ip === newIp && c.profile.subnet === newSubnet && c.profile.registrationRevision === jobId
     if (this.controllers.get(nodeUuid) !== c || c.profile.nodeUuid !== nodeUuid
         || c.store.cycleNumber() !== child.cycleNumber
-        || (!alreadyCommitted && (c.profile.ip !== oldIp || hash(c.profile) !== child.originalProfileHash))
+        || (!alreadyCommitted && (c.profile.ip !== oldIp || c.profile.subnet !== oldSubnet || hash(c.profile) !== child.originalProfileHash))
         || [...this.controllers].some(([id, other]) => id !== nodeUuid && other.profile.ip === newIp)) {
       throw new Error('IP_COMMIT_IDENTITY_CHANGED')
     }
@@ -300,7 +315,7 @@ export class Fleet {
       throw new Error('IP_COMMIT_IDENTITY_CHANGED')
     }
     if (alreadyCommitted && row.profile.ip === newIp && row.profile.registrationRevision === jobId) return
-    const profile = { ...c.profile, ip: newIp, registrationRevision: jobId }
+    const profile = { ...c.profile, ip: newIp, subnet: newSubnet, registrationRevision: jobId }
     const activeDrive = c.store.get('configDrive')
     if (activeDrive && !['baseline', 'unconfigured'].includes(activeDrive.id)) {
       const versions = c.configDriveVersions()
@@ -312,8 +327,9 @@ export class Fleet {
     c.connected = false
     c.checkedAt = null
     c.error = null
-    if (this.store.get('registeredNodes', []).find(item => item.profile.nodeUuid === nodeUuid)?.profile.ip !== newIp
-        || c.profile.ip !== newIp) throw new Error('IP_COMMIT_READBACK_FAILED')
+    const saved = this.store.get('registeredNodes', []).find(item => item.profile.nodeUuid === nodeUuid)?.profile
+    if (saved?.ip !== newIp || saved?.subnet !== newSubnet || c.profile.ip !== newIp || c.profile.subnet !== newSubnet)
+      throw new Error('IP_COMMIT_READBACK_FAILED')
   }
   batchDatabase() { return this.batchStore ??= new BatchStore(this.store,{actions:actionsFor(this)}) }
   batchConfigDriveTemplates() { return this.batchTemplates ??= new BatchConfigDriveTemplates(this.store.db) }
@@ -389,10 +405,12 @@ export class Fleet {
   }
   planEnrollment(input) {
     this.idle();const identity=requireFixedBoot(enrollmentIdentity(input))
+    this.requireKnownSubnet(identity.subnetId,identity.ip)
     if([...this.controllers.values()].some(c=>c.profile.nodeName===identity.nodeName || c.profile.mac===identity.mac || c.profile.ip===identity.ip))throw new Error('名稱、MAC 或 OS IP 已在 Demo 使用；請先核對新機身分')
     const plan={id:randomUUID(),nodeUuid:randomUUID(),nodeName:identity.nodeName,displayName:identity.displayName,
       identity,confirmation:'建立 Ironic 節點 '+identity.nodeName,expiresAt:new Date(Date.now()+120000).toISOString(),consumed:false,
-      summary:['只建立新的 Ironic 節點及實體網卡登錄，不會開機、擦除或部署。','開機方式：iPXE（固定）；只接受 Ironic 已啟用的介面，不會修改 conductor 或 DHCP／TFTP。','自動設定 IPA kernel：'+pilot.kernel+'；ramdisk：'+pilot.ramdisk+'。','舊同名節點不會被覆蓋；如需清除請先使用獨立操作。','初次硬體盤點需稍後另行確認，不沿用任何舊磁碟或 ConfigDrive。']}
+      summary:['只建立新的 Ironic 節點及實體網卡登錄，不會開機、擦除或部署。','開機方式：iPXE（固定）；只接受 Ironic 已啟用的介面，不會修改 conductor 或 DHCP／TFTP。','自動設定 IPA kernel：'+pilot.kernel+'；ramdisk：'+pilot.ramdisk+'。','舊同名節點不會被覆蓋；如需清除請先使用獨立操作。','初次硬體盤點需稍後另行確認，不沿用任何舊磁碟或 ConfigDrive。',
+        ...(identity.subnetId?['部署子網：'+identity.subnetId+(identity.subnetId===pilot.subnet?'（主佈建子網）':'（次要子網）')+'。']:[])]}
     this.store.set('onboardingPlan:'+plan.id,plan);const {identity:_,consumed:__,...publicPlan}=plan;return publicPlan
   }
   operations() {return this.store.get('onboardingOperations',[])}
@@ -402,7 +420,7 @@ export class Fleet {
     const identity=op.identity
     // Service settings only: no inherited disks, host identity or ConfigDrive.
     const keys=['sshConfig','sshHost','conductorHost','network','subnet','project','kernel','ramdisk','kernelSha512','ramdiskSha512','publishedTools','remoteKit','approvedImages']
-    const profile={...Object.fromEntries(keys.map(k=>[k,pilot[k]])),ipaSourceNodeUuid:pilot.nodeUuid,ipaSourceNodeName:pilot.nodeName,nodeUuid:op.nodeUuid,nodeName:identity.nodeName,mac:identity.mac,ip:identity.ip,bmcAddress:identity.bmcAddress,
+    const profile={...Object.fromEntries(keys.map(k=>[k,pilot[k]])),ipaSourceNodeUuid:pilot.nodeUuid,ipaSourceNodeName:pilot.nodeName,nodeUuid:op.nodeUuid,nodeName:identity.nodeName,mac:identity.mac,ip:identity.ip,subnet:identity.subnetId??pilot.subnet,bmcAddress:identity.bmcAddress,
       redfishSystemId:identity.redfishSystemId,verifyCa:identity.verifyCa,bootInterface:identity.bootInterface??'redfish-virtual-media',bmcUrl:identity.bmcAddress,registeredNode:true,inventoryOnly:true,disks:[]}
     const row={profile,displayName:identity.displayName,registeredAt:new Date().toISOString()}
     const rows=this.store.get('registeredNodes',[]),prior=rows.find(r=>r.profile.nodeUuid===profile.nodeUuid)
@@ -415,11 +433,12 @@ export class Fleet {
     const old=this.operations().find(x=>x.id===value.planId);if(old)return this.publicOperation(old)
     this.idle();if(!this.hardwareEnabled)throw new Error('請先啟用操作服務')
     const plan=this.store.get('onboardingPlan:'+value.planId),identity=requireFixedBoot(enrollmentIdentity(value.input,true))
+    this.requireKnownSubnet(identity.subnetId,identity.ip)
     if(!plan || plan.consumed || Date.parse(plan.expiresAt)<=Date.now() || value.confirmation!==plan.confirmation || hash(identity)!==hash(plan.identity))throw new Error('入庫計畫已過期或欄位已變更，請重新確認')
     const op={id:plan.id,nodeUuid:plan.nodeUuid,identity:plan.identity,status:'running',createdAt:new Date().toISOString()}
     plan.consumed=true;this.store.set('onboardingPlan:'+plan.id,plan);this.saveOperation(op);this.claimed=true
     try {
-      const r=await this.legacy.bridge.invoke('enroll-node',{identity:{...identity,nodeUuid:plan.nodeUuid,bmcUsername:value.input.bmcUsername,bmcPassword:value.input.bmcPassword},authorized:true})
+      const r=await this.legacy.bridge.invoke('enroll-node',{identity:{...bridgeIdentity(identity),nodeUuid:plan.nodeUuid,bmcUsername:value.input.bmcUsername,bmcPassword:value.input.bmcPassword},authorized:true})
       if(r.ok && r.registered && r.nodeUuid===op.nodeUuid && r.nodeName===identity.nodeName && r.mac===identity.mac){this.commitNode(op);op.status='registered'}
       else {op.status=r.writesStarted?'unknown':'failed';op.reason=r.reason??'入庫未完成，請核對原工作'}
     } catch {op.status='unknown';op.reason='入庫回應未能確認；請查詢原工作，不要重送'}
@@ -432,7 +451,7 @@ export class Fleet {
     const op=this.operations().find(x=>x.id===id);if(!op)throw new Error('找不到入庫工作；不會重新建立')
     if(op.status==='registered')return this.publicOperation(op)
     if(op.status==='running')return this.publicOperation(op)
-    const r=await this.legacy.bridge.invoke('resolve-enrollment',{identity:{...op.identity,nodeUuid:op.nodeUuid}})
+    const r=await this.legacy.bridge.invoke('resolve-enrollment',{identity:{...bridgeIdentity(op.identity),nodeUuid:op.nodeUuid}})
     if(r.ok && r.registered && r.nodeUuid===op.nodeUuid && r.nodeName===op.identity.nodeName && r.mac===op.identity.mac){this.commitNode(op);op.status='registered';delete op.reason;this.saveOperation(op)}
     return this.publicOperation(op)
   }
@@ -451,12 +470,13 @@ export class Fleet {
     if(!c)throw new Error('找不到指定節點，不會改用其他機器')
     const p=c.profile
     return {displayName:c.baseMachine.name,nodeName:p.nodeName,bmcAddress:p.bmcAddress??managementAddress(p),redfishSystemId:p.redfishSystemId,mac:p.mac,ip:p.ip,
+      ...(uuid(p.subnet)?{subnetId:p.subnet}:{}),
       bootInterface:p.bootInterface??'redfish-virtual-media',verifyCa:p.verifyCa??this.operations().find(op=>op.nodeUuid===id)?.identity.verifyCa??true}
   }
   async readRegistration(id) {
     const identity=this.registration(id),c=this.controllers.get(id)
     if(this.claimed)throw new Error('請等待目前的行政工作完成')
-    const r=await c.bridge.invoke('registration-preview',{identity:{...identity,nodeUuid:id}})
+    const r=await c.bridge.invoke('registration-preview',{identity:{...bridgeIdentity(identity),nodeUuid:id}})
     if(!r.ok || r.registration?.nodeUuid!==id || r.registration?.nodeName!==identity.nodeName)throw new Error(r.reason??'Ironic 設定無法核對，未沿用舊設定')
     // Live Ironic values win so a CLI correction (port MAC, BMC, system ID) can be synced.
     return enrollmentIdentity({...identity,mac:r.registration.mac??identity.mac,bmcAddress:r.registration.bmcAddress??identity.bmcAddress,
@@ -474,16 +494,19 @@ export class Fleet {
     if(identity.nodeName!==current.nodeName)throw new Error('Ironic 節點名稱不在此更換；更換實機請重新入庫')
     if([...this.controllers.values()].some(x=>x.profile.nodeUuid!==id && (x.profile.mac===identity.mac || x.profile.ip===identity.ip || x.profile.bmcAddress===identity.bmcAddress)))
       throw new Error('MAC、部署 IP 或 BMC 位址已由 Demo 的其他機器使用')
-    if(id===pilot.nodeUuid && (identity.mac!==c.profile.mac || identity.ip!==c.profile.ip))
-      throw new Error('試點機器的部署網卡 MAC 與 OS IP 綁定既有 ConfigDrive 與網路設定，不在此變更')
-    const identityChanged=machineIdentityKeys.some(k=>identity[k]!==c.profile[k])
+    const subnetChanged=(identity.subnetId??c.profile.subnet)!==c.profile.subnet
+    if(id===pilot.nodeUuid && (identity.mac!==c.profile.mac || identity.ip!==c.profile.ip || subnetChanged))
+      throw new Error('試點機器的部署網卡 MAC 與 OS IP（含部署子網）綁定既有 ConfigDrive 與網路設定，不在此變更')
+    if(subnetChanged || identity.ip!==c.profile.ip)this.requireKnownSubnet(identity.subnetId,identity.ip)
+    // A different deployment subnet moves the fixed IP like an IP change does.
+    const identityChanged=subnetChanged || machineIdentityKeys.some(k=>identity[k]!==c.profile[k])
     if(identityChanged && c.store.get('storageReceipt'))throw new Error('這台機器已完成擦除／儲存配置；請先完成回收入池，再變更 MAC、IP 或 BMC 位址')
-    const r=await c.bridge.invoke('registration-preview',{identity:{...identity,nodeUuid:id}})
+    const r=await c.bridge.invoke('registration-preview',{identity:{...bridgeIdentity(identity),nodeUuid:id}})
     if(!r.ok || r.registration?.nodeUuid!==id || !r.snapshotDigest)throw new Error(r.reason??'無法核對機器設定')
     if(identityChanged && r.registration.networkAttached)throw new Error('節點仍掛有網路 VIF；請先完成回收或解除網路後再變更機器身分')
     // Deployed or pooled nodes: only BMC credentials, CA verification and the display name.
     if(['available','active'].includes(r.registration.state) && (identityChanged || identity.bootInterface!==(r.registration.bootInterface??'redfish-virtual-media')))
-      throw new Error('機器目前為 '+r.registration.state+'；只能更新 BMC 帳密、憑證驗證與顯示名稱。變更 BMC、System ID、MAC、IP 或開機介面請先完成回收')
+      throw new Error('機器目前為 '+r.registration.state+'；只能更新 BMC 帳密、憑證驗證與顯示名稱。變更 BMC、System ID、MAC、IP、部署子網或開機介面請先完成回收')
     const p={id:randomUUID(),nodeUuid:id,identity,identityChanged,profileHash:c.profileHash,expectedDigest:r.snapshotDigest,
       confirmation:(identityChanged?'更新入庫設定並重新盤點 ':'更新入庫設定 ')+id,expiresAt:new Date(Date.now()+120000).toISOString()}
     this.store.set('registrationEdit:'+p.id,p);return p
@@ -497,7 +520,7 @@ export class Fleet {
     if(value.credentials)enrollmentIdentity({...p.identity,...value.credentials},true)
     p.used=true;this.store.set('registrationEdit:'+p.id,p);this.store.set('registrationEditPending',p.id);this.claimed=true
     try {
-      const r=await c.bridge.invoke('registration-edit',{identity:{...p.identity,nodeUuid:id},expectedDigest:p.expectedDigest,operationId:p.id,authorized:true,...(value.credentials?{credentials:value.credentials}:{})})
+      const r=await c.bridge.invoke('registration-edit',{identity:{...bridgeIdentity(p.identity),nodeUuid:id},expectedDigest:p.expectedDigest,operationId:p.id,authorized:true,...(value.credentials?{credentials:value.credentials}:{})})
       this.store.set('registrationEditResult:'+p.id,{ok:!!r.ok,writesStarted:r.writesStarted,reason:r.reason,at:new Date().toISOString()})
       if(!r.ok || !r.registered || r.nodeUuid!==id){if(r.writesStarted===false)this.store.set('registrationEditPending',null);throw new Error(r.reason??'更新結果待確認；請查詢原更新工作')}
       this.commitRegistrationEdit(p);return {saved:true,nodeId:id}
@@ -506,7 +529,8 @@ export class Fleet {
   commitRegistrationEdit(p) {
     const c=this.controllers.get(p.nodeUuid),i=p.identity
     c.assertCustomerHoldWritable()
-    const identityChanged=machineIdentityKeys.some(k=>i[k]!==c.profile[k])
+    const subnet=i.subnetId??c.profile.subnet
+    const identityChanged=subnet!==c.profile.subnet || machineIdentityKeys.some(k=>i[k]!==c.profile[k])
     if(p.nodeUuid===pilot.nodeUuid){
       const saved={displayName:i.displayName,bmcAddress:i.bmcAddress,redfishSystemId:i.redfishSystemId,verifyCa:i.verifyCa,
         bootInterface:i.bootInterface??'redfish-virtual-media',revision:p.id}
@@ -518,7 +542,7 @@ export class Fleet {
       return
     }
     let profile={...c.profile,redfishSystemId:i.redfishSystemId,verifyCa:i.verifyCa,bootInterface:i.bootInterface??'redfish-virtual-media',
-      mac:i.mac,ip:i.ip,bmcAddress:i.bmcAddress,bmcUrl:i.bmcAddress,registrationRevision:p.id}
+      mac:i.mac,ip:i.ip,subnet,bmcAddress:i.bmcAddress,bmcUrl:i.bmcAddress,registrationRevision:p.id}
     if(identityChanged){
       // The old report and disk approval were bound to the old MAC/BMC; require a new inventory.
       const {storageApproval:_,...rest}=profile
@@ -545,7 +569,7 @@ export class Fleet {
     if(this.claimed || !p || p.nodeUuid!==id)throw new Error('沒有此機器待確認的更新工作')
     this.claimed=true
     try{
-      const r=await c.bridge.invoke('registration-preview',{identity:{...p.identity,nodeUuid:id}})
+      const r=await c.bridge.invoke('registration-preview',{identity:{...bridgeIdentity(p.identity),nodeUuid:id}})
       if(this.store.get('registrationEditPending')!==planId)throw new Error('更新工作已變更，忽略舊查詢結果')
       if(!r.ok || r.registration?.nodeUuid!==id)throw new Error(r.reason??'無法回讀機器設定；沒有重新送出修改')
       const live={...r.registration,bootInterface:r.registration.bootInterface??'redfish-virtual-media'},want={...p.identity,bootInterface:p.identity.bootInterface??'redfish-virtual-media'}

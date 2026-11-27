@@ -29,6 +29,7 @@ function fixture(t) {
   const folder = mkdtempSync(join(tmpdir(), 'aidc-batch-ip-'))
   const ids = [randomUUID(), randomUUID(), randomUUID()]
   const calls = [], snapshots = new Map(), receipts = new Map(), failures = new Map(), occupied = new Set(), previewGates = new Map()
+  const subnetOverrides = new Map()
   const image = { id: randomUUID(), name: 'synthetic', sha512: 'a'.repeat(128), raidImageReady: true }
   const profiles = ids.map((nodeUuid, i) => ({
     nodeUuid, nodeName: 'synthetic-ip-' + i, registeredNode: true, inventoryOnly: false, ip: '10.82.0.' + (15 + i),
@@ -54,10 +55,14 @@ function fixture(t) {
         await previewGates.get(id)?.promise
         const newIp = payload.newIp ?? profile.ip, snap = snapshots.get(id), oldVif = snap.vifs[0]?.ID ?? null
         if (occupied.has(newIp)) return { ok: false, reason: 'IP_IN_USE_BY_PORT' }
+        // T163: like the worker, report subnet fields only when a target subnet is named.
+        const newSubnet = payload.newSubnetId ?? profile.subnet
         return { ok: true, observation: { nodeUuid: id, oldIp: profile.ip, newIp, state: snap.node.provision_state,
-          networkAttached: !!oldVif, oldVif, releaseNetwork: !!oldVif && newIp !== profile.ip,
+          networkAttached: !!oldVif, oldVif, releaseNetwork: !!oldVif && (newIp !== profile.ip || newSubnet !== profile.subnet),
           subnetCidr: '10.82.0.0/24', gatewayIp: '10.82.0.1',
-          allocationPools: [{ start: '10.82.0.10', end: '10.82.0.200' }], physicalPortId: id } }
+          allocationPools: [{ start: '10.82.0.10', end: '10.82.0.200' }], physicalPortId: id,
+          ...(payload.newSubnetId ? { oldSubnetId: profile.subnet, subnetId: payload.newSubnetId } : {}),
+          ...subnetOverrides.get(id) } }
       }
       if (action === 'ip-receipt') return receipts.get(payload.jobId)
       if (action === 'set_ip') {
@@ -66,7 +71,7 @@ function fixture(t) {
         const { expected, jobId } = payload
         snapshots.get(id).vifs = []
         snapshots.get(id).node.provision_state = 'manageable'
-        const result = { ok: true, jobId, expected, nodeUuid: id, ip: expected.newIp }
+        const result = { ok: true, jobId, expected, nodeUuid: id, ip: expected.newIp, ...(expected.subnetId ? { subnetId: expected.subnetId } : {}) }
         receipts.set(jobId, result)
         if (failure === 'lost response') throw new Error('synthetic disconnect')
         return result
@@ -109,7 +114,7 @@ function fixture(t) {
     return id
   }
   t.after(close)
-  return { get fleet() { return fleet }, ids, calls, occupied, failures, previewGates, node, record, image,
+  return { get fleet() { return fleet }, ids, calls, occupied, failures, previewGates, subnetOverrides, node, record, image,
     writes: () => calls.filter(call => call.action === 'set_ip'),
     input: { members: ids.map((nodeUuid, i) => ({ nodeUuid, ip: i === 2 ? profiles[i].ip : '10.82.0.' + (51 + i) })), concurrency: 1 },
     async refresh() { await fleet.batchRefresh(ids) },
@@ -390,4 +395,61 @@ test('retiring an unfinished ready-ip chain releases a confirmed IP child withou
   assert.equal(r.fleet.batchGet(batchId).status,'cancelled')
   assert.ok(r.ids.every(id=>!r.fleet.batchDatabase().reserved(id)))
   assert.deepEqual(r.writes(),[])
+})
+
+test('T163 batch IP moves nodes from subnet A to subnet B and their ConfigDrive network follows', async t => {
+  const r = fixture(t)
+  const B = 'bbbbbbbb-0000-4000-8000-00000000000b'
+  const netB = { gateway: '10.83.0.1', dns: ['10.83.0.53'], netmask: '255.255.255.128' }
+  r.fleet.store.set('deploySubnetObserved:' + B, netB)
+  await r.refresh()
+  const members = [{ nodeUuid: r.ids[0], ip: '10.83.0.51', subnetId: B.toUpperCase() },
+    { nodeUuid: r.ids[1], ip: '10.83.0.52', subnetId: B }, { nodeUuid: r.ids[2], ip: '10.82.0.17' }]
+  const preflight = await r.fleet.batchPreflight({ members }, 'ip')
+  assert.equal(preflight.eligible, true, JSON.stringify(preflight.nodes.map(n => n.reasons)))
+  assert.deepEqual(preflight.nodes.map(n => [n.currentSubnetId, n.subnetId]), [['syn-subnet', B], ['syn-subnet', B], ['syn-subnet', 'syn-subnet']])
+  const previews = r.calls.filter(c => c.action === 'ip-preview')
+  assert.deepEqual(previews.map(c => c.payload.newSubnetId), [B, B, undefined])
+  const { plan } = await r.fleet.batchPlan({ members, concurrency: 1 }, operator, 'ip')
+  assert.deepEqual(plan.members.map(m => [m.oldSubnetId, m.subnetId, m.releaseNetwork, m.unchanged]),
+    [['syn-subnet', B, false, false], ['syn-subnet', B, true, false], [undefined, undefined, false, true]])
+  const { batchId } = await r.fleet.batchConfirm(confirm(plan, { releaseNetwork: true }), operator, launch)
+  await until(() => r.fleet.batchGet(batchId).status === 'completed')
+  assert.deepEqual(r.writes().map(call => call.payload.expected.subnetId), [B, B])
+  for (const i of [0, 1]) {
+    assert.equal(r.node(i).profile.subnet, B)
+    assert.equal(r.node(i).profile.ip, members[i].ip)
+    assert.equal(r.node(i).configDriveNetwork().gateway, netB.gateway)
+    assert.equal(r.node(i).state().machine.subnetId, B)
+  }
+  assert.equal(r.node(2).profile.subnet, 'syn-subnet')
+  r.restart()
+  assert.deepEqual(r.ids.map((_, i) => r.node(i).profile.subnet), [B, B, 'syn-subnet'])
+})
+
+test('T163 batch IP refuses a worker observation on a different subnet than requested', async t => {
+  const r = fixture(t)
+  const B = 'bbbbbbbb-0000-4000-8000-00000000000b'
+  await r.refresh()
+  r.subnetOverrides.set(r.ids[0], { subnetId: 'cccccccc-0000-4000-8000-00000000000c' })
+  r.subnetOverrides.set(r.ids[2], { oldSubnetId: 'dddddddd-0000-4000-8000-00000000000d' })
+  const members = [{ nodeUuid: r.ids[0], ip: '10.83.0.51', subnetId: B }, { nodeUuid: r.ids[2], ip: '10.82.0.60' }]
+  const preflight = await r.fleet.batchPreflight({ members }, 'ip')
+  assert.equal(preflight.eligible, false)
+  assert.equal(preflight.nodes[0].reasons[0].code, 'IP_SUBNET_MISMATCH')
+  assert.equal(preflight.nodes[1].reasons[0].code, 'IP_NETWORK_READ_FAILED')
+  // A subnet the Demo never read is refused even when the worker accepts it.
+  r.subnetOverrides.clear()
+  const unknown = await r.fleet.batchPreflight({ members: [{ nodeUuid: r.ids[0], ip: '10.83.0.51', subnetId: B }] }, 'ip')
+  assert.equal(unknown.nodes[0].reasons[0].code, 'IP_SUBNET_UNKNOWN')
+  r.subnetOverrides.set(r.ids[0], { subnetId: B })
+  const auto = await r.fleet.batchPreflight({ members: [{ nodeUuid: r.ids[0], ip: '10.83.0.51' }] }, 'ip')
+  assert.equal(auto.nodes[0].reasons[0].code, 'IP_SUBNET_UNKNOWN', 'an auto-matched unread subnet is refused too')
+  r.fleet.store.set('deploySubnetObserved:' + B, { gateway: '10.83.0.1', dns: [], netmask: '255.255.255.128' })
+  const known = await r.fleet.batchPreflight({ members: [{ nodeUuid: r.ids[0], ip: '10.83.0.51' }] }, 'ip')
+  assert.equal(known.eligible, true, 'the worker may place a new IP on a known subnet without naming it')
+  assert.equal(known.nodes[0].subnetId, B)
+  await assert.rejects(Promise.resolve().then(() => r.fleet.batchPreflight({ members: [{ nodeUuid: r.ids[0], ip: '10.83.0.51', subnetId: 'nope' }] }, 'ip')),
+    { code: 'BATCH_INPUT_INVALID' })
+  assert.equal(r.writes().length, 0)
 })

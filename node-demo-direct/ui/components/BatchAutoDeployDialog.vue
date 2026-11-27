@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { tr, locale } from '../i18n'
-import { demoApi, operationId } from '../client'
+import { demoApi, operationId, type DeploySubnetSummary } from '../client'
 import BatchConfigDriveTemplatePicker from './BatchConfigDriveTemplatePicker.vue'
 import { isPrivateV4, parseIpv4 } from '../ip-utils'
+import { findSubnetForIp, formatSubnetPoolsText, normalizePoolList } from '../deploy-subnet-utils'
 import type {
   BatchAutoDeployConfirmRequest,
   BatchAutoDeployMember,
@@ -96,6 +97,8 @@ const BATCH_REASON_LABELS: Record<string, string> = {
   IP_IN_USE_BY_PORT: '新 IP 已由其他 Neutron port 使用',
   IP_INVALID: '請輸入私有 IPv4 位址',
   IP_OUTSIDE_SUBNET: '新 IP 不在此機器的子網內',
+  IP_SUBNET_MISMATCH: '新 IP 與指定的部署子網不符',
+  IP_SUBNET_UNKNOWN: '部署子網尚未同步，請先到部署網路分頁讀取子網',
   IP_RESERVED_ADDRESS: '新 IP 是網路、廣播或閘道位址',
   IP_OUTSIDE_ALLOCATION_POOL: '新 IP 不在可配置範圍內',
   IP_SUBNET_UNAVAILABLE: '無法核對 Neutron 子網與可配置範圍',
@@ -169,12 +172,15 @@ const nodeHostnameMap = ref<Record<string, string>>({})
 const templateText = ref('')
 const templatePending = ref(false)
 
-// Optional Deployment IP
+// Optional Deployment IP & Subnet
 const withIp = ref(false)
 const startIp = ref('')
 const startIpOverflow = ref(false)
 const nodeIpMap = ref<Record<string, string>>({})
+const nodeSubnetMap = ref<Record<string, string>>({})
 const manuallyEditedIp = ref<Record<string, boolean>>({})
+const availableSubnets = ref<DeploySubnetSummary[]>([])
+const primarySubnetId = ref('')
 
 /* ---------- Step 2: Preflight Results ---------- */
 const preflightNodes = ref<Map<string, BatchAutoDeployPreflightNode>>(new Map())
@@ -292,6 +298,56 @@ function onModeChange(nodeUuid: string, newMode: StorageMode | '') {
   }
 }
 
+function subnetById(id?: string | null): DeploySubnetSummary | null {
+  if (!id) return null
+  return availableSubnets.value.find(s => s.id === id) ?? null
+}
+
+function defaultSubnetIdForAsset(asset: DemoState['assets'][number]): string {
+  return asset.machine.subnetId || primarySubnetId.value || availableSubnets.value[0]?.id || ''
+}
+
+function autoMatchSubnetForNode(uuid: string, ip: string) {
+  if (!availableSubnets.value.length || !ip.trim()) return
+  const matched = findSubnetForIp(ip, availableSubnets.value)
+  if (matched) {
+    nodeSubnetMap.value[uuid] = matched.id
+  }
+}
+
+async function loadAvailableSubnets() {
+  try {
+    const res = await demoApi.deploySubnet()
+    if (!props.open || !res || typeof res !== 'object') return
+    const list: DeploySubnetSummary[] = Array.isArray(res.subnets) && res.subnets.length
+      ? res.subnets
+      : res.subnet
+        ? [{
+            ...res.subnet,
+            netmask: res.configDrive?.netmask ?? '',
+            allocationPools: normalizePoolList(res.subnet.allocationPools),
+            usage: res.usage ?? { poolSize: 0, used: 0, free: 0 },
+            machineCount: res.machines?.length ?? 0,
+            portCount: res.ports?.length ?? 0,
+            isPrimary: true,
+            deletable: false,
+            deleteBlockReason: null,
+          }]
+        : []
+    availableSubnets.value = list
+    primarySubnetId.value = res.primarySubnetId || list[0]?.id || ''
+    for (const asset of props.assets) {
+      const id = asset.machine.id
+      if (!nodeSubnetMap.value[id]) {
+        nodeSubnetMap.value[id] = defaultSubnetIdForAsset(asset)
+      }
+    }
+  } catch {
+    availableSubnets.value = []
+    primarySubnetId.value = ''
+  }
+}
+
 /* ---------- IP Increment Helpers ---------- */
 function applyStartIp(force = true) {
   startIpOverflow.value = false
@@ -308,7 +364,9 @@ function applyStartIp(force = true) {
       break
     }
     if (force || !manuallyEditedIp.value[uuid]) {
-      nodeIpMap.value[uuid] = `${a}.${b}.${c}.${nextLast}`
+      const nextIp = `${a}.${b}.${c}.${nextLast}`
+      nodeIpMap.value[uuid] = nextIp
+      autoMatchSubnetForNode(uuid, nextIp)
     }
     offset++
   }
@@ -327,12 +385,20 @@ function onStartIpInput() {
 
 function onNodeIpInput(uuid: string) {
   manuallyEditedIp.value[uuid] = true
+  const raw = nodeIpMap.value[uuid]?.trim() ?? ''
+  if (raw) {
+    autoMatchSubnetForNode(uuid, raw)
+  }
 }
 
 function isUnchangedIp(asset: DemoState['assets'][number]): boolean {
   const custom = nodeIpMap.value[asset.machine.id]?.trim()
   const base = currentNodeIp(asset)
-  return !custom || custom === base
+  const ipSame = !custom || custom === base
+  const chosenSubnet = nodeSubnetMap.value[asset.machine.id]?.trim() || ''
+  const baseSubnet = asset.machine.subnetId || primarySubnetId.value || ''
+  const subnetSame = !chosenSubnet || !baseSubnet || chosenSubnet === baseSubnet
+  return ipSame && subnetSame
 }
 
 function isInvalidNodeIp(nodeUuid: string): boolean {
@@ -454,7 +520,10 @@ function clearSensitiveAndReset() {
   startIp.value = ''
   startIpOverflow.value = false
   nodeIpMap.value = {}
+  nodeSubnetMap.value = {}
   manuallyEditedIp.value = {}
+  availableSubnets.value = []
+  primarySubnetId.value = ''
   preflightNodes.value = new Map()
   preflightEligible.value = false
   preflightCheckedUuids.value = []
@@ -470,6 +539,9 @@ watch(() => props.open, isOpen => {
   if (isOpen) {
     clearSensitiveAndReset()
     templateText.value = props.defaultTemplate || ''
+    if (props.batchIpEnabled) {
+      void loadAvailableSubnets()
+    }
   } else {
     clearSensitiveAndReset()
   }
@@ -507,12 +579,17 @@ function buildRequestPayload(): BatchAutoDeployRequest | null {
     const customIp = props.batchIpEnabled && withIp.value ? nodeIpMap.value[nodeUuid]?.trim() : ''
     const baseIp = currentNodeIp(asset)
     const ipChanged = Boolean(customIp && customIp !== baseIp)
+    const chosenSubnetId = props.batchIpEnabled && withIp.value ? (nodeSubnetMap.value[nodeUuid]?.trim() || '') : ''
+    const baseSubnetId = asset.machine.subnetId || primarySubnetId.value || ''
+    const subnetChanged = Boolean(chosenSubnetId && baseSubnetId && chosenSubnetId !== baseSubnetId)
+    const includeSubnet = Boolean(chosenSubnetId && (subnetChanged || ipChanged))
     members.push({
       nodeUuid,
       storageMode: mode,
       storageTarget: target,
       ...(customHostname ? { hostname: customHostname } : {}),
-      ...(ipChanged ? { ip: customIp } : {}),
+      ...(ipChanged || subnetChanged ? { ip: customIp || baseIp } : {}),
+      ...(includeSubnet ? { subnetId: chosenSubnetId } : {}),
     })
   }
   const namingRule = buildNamingRule()
@@ -985,7 +1062,38 @@ onBeforeUnmount(() => {
               />
             </div>
 
-            <!-- Per-node Deployment IP (when batchIpEnabled && withIp) -->
+            <!-- Per-node Deployment Subnet & IP (when batchIpEnabled && withIp) -->
+            <div
+              v-if="batchIpEnabled && withIp && selectedNodeMap[asset.machine.id] && availableSubnets.length"
+              class="batch-field-row"
+              style="margin-top: 6px"
+            >
+              <label class="batch-field-label">{{ tr('部署子網：') }}</label>
+              <el-select
+                v-model="nodeSubnetMap[asset.machine.id]"
+                :data-testid="`batch-auto-deploy-subnet-${asset.machine.id}`"
+                size="small"
+                class="batch-mode-select"
+                :placeholder="tr('選擇部署子網')"
+                :disabled="anyBusy"
+              >
+                <el-option
+                  v-for="sub in availableSubnets"
+                  :key="sub.id"
+                  :value="sub.id"
+                  :label="`${sub.name} (${sub.cidr})`"
+                />
+              </el-select>
+              <span
+                v-if="subnetById(nodeSubnetMap[asset.machine.id])"
+                class="mono batch-subnet-hint"
+                :data-testid="`batch-auto-deploy-subnet-hint-${asset.machine.id}`"
+              >
+                {{ tr('分配範圍：{pools}', {
+                  pools: formatSubnetPoolsText(subnetById(nodeSubnetMap[asset.machine.id])!.allocationPools),
+                }) }}
+              </span>
+            </div>
             <div
               v-if="batchIpEnabled && withIp && selectedNodeMap[asset.machine.id]"
               class="batch-field-row"
@@ -1108,6 +1216,12 @@ onBeforeUnmount(() => {
                   {{ tr('需釋放舊網路') }}
                 </el-tag>
               </template>
+            </span>
+            <span v-if="preflightNodes.get(uuid)!.expectedSubnetId && subnetById(preflightNodes.get(uuid)!.expectedSubnetId)">
+              {{ tr('目標子網：') }}
+              <span class="mono">
+                {{ subnetById(preflightNodes.get(uuid)!.expectedSubnetId)!.name }} ({{ subnetById(preflightNodes.get(uuid)!.expectedSubnetId)!.cidr }})
+              </span>
             </span>
           </div>
 
@@ -1591,6 +1705,11 @@ onBeforeUnmount(() => {
 }
 .dialog-foot {
   flex-wrap: wrap;
+}
+.batch-subnet-hint {
+  font-size: 12px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
 }
 @media (max-width: 640px) {
   .batch-node-head :deep(.el-checkbox),

@@ -57,6 +57,9 @@ class Proxy:
     def delete_port(self,port,ignore_missing=True,if_revision=None):
         assert ignore_missing is False and if_revision is None
         self.record('delete_port',port,ignore_missing=ignore_missing)
+    def subnets(self,**query): self.record("subnets",**query); return []
+    def create_subnet(self,**attrs): self.record("create_subnet",**attrs); return attrs
+    def delete_subnet(self,subnet,**kwargs): self.record("delete_subnet",subnet,**kwargs)
     def update_subnet(self,subnet,*,allocation_pools,if_revision):
         self.record('update_subnet',subnet,allocation_pools=allocation_pools,if_revision=if_revision)
     def put(self,path,*,json,microversion):
@@ -73,6 +76,7 @@ class Proxy:
         return SimpleNamespace(status_code=self.status,json=lambda:{'driver_info':{'secret':'SYN-SECRET'}})
 
 WRITES={
+    "create_subnet":lambda a:a.create_subnet(name="test"), "delete_subnet":lambda a:a.delete_subnet("SYN",revision=0),
     'update_subnet_settings':lambda a:a.update_subnet_settings('SYN',{'allocation_pools':[]},1),
     'create_node':lambda a:a.create_node(id='SYN',owner='a'*32),
     'delete_node':lambda a:a.delete_node('SYN'),

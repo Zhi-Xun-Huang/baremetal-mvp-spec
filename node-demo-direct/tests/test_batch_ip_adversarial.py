@@ -26,7 +26,7 @@ class BatchIpAdversarialTests(unittest.TestCase):
         p = self.profile = dict(nodeUuid=self.node, nodeName='t87-fixture', registeredNode=True,
                                 inventoryOnly=False, bootInterface='ipxe', bmcAddress='https://10.87.1.18',
                                 redfishSystemId='/redfish/v1/Systems/Fixture', mac='02:00:00:87:00:01',
-                                ip='10.87.0.15', project='t87-project', subnet='t87-subnet', network='t87-network')
+                                ip='10.87.0.15', project='t87-project', subnet='00000000-0000-4000-8000-000000000087', network='t87-network')
         self.api = FakeOpenStack(
             nodes=[dict(id=self.node, name=p['nodeName'], boot_interface=p['bootInterface'],
                         provision_state='available', power_state='power off', maintenance=False, instance_info={},
@@ -35,7 +35,7 @@ class BatchIpAdversarialTests(unittest.TestCase):
             network_ports=[dict(id=self.vif, network_id=p['network'], project_id=p['project'], mac_address=p['mac'],
                                 binding_vnic_type='baremetal', device_id=self.node,
                                 fixed_ips=[dict(subnet_id=p['subnet'], ip_address=p['ip'])])],
-            subnets=[dict(id=p['subnet'], network_id=p['network'], cidr='10.87.0.0/24', gateway_ip='10.87.0.1',
+            subnets=[dict(id=p['subnet'], ip_version=4, network_id=p['network'], cidr='10.87.0.0/24', gateway_ip='10.87.0.1',
                           allocation_pools=[dict(start='10.87.0.10', end='10.87.0.200')])],
         )
         self.api.vifs[self.node] = [self.vif]
@@ -250,7 +250,7 @@ class BatchIpAdversarialTests(unittest.TestCase):
 
     def test_ipv4_pool_edges_gaps_gateway_and_text_format(self):
         self.subnet['allocation_pools'] = []
-        self.assertTrue(self.preview('10.87.0.254')['ok'])
+        self.assertEqual(self.preview('10.87.0.254')['reason'], 'IP_OUTSIDE_ALLOCATION_POOL')
         self.subnet.update(gateway_ip='10.87.0.20', allocation_pools=[
             dict(start='10.87.0.50', end='10.87.0.70'), dict(start='10.87.0.10', end='10.87.0.20')])
         for ip in ('10.87.0.10', '10.87.0.19', '10.87.0.50', '10.87.0.70'):

@@ -9,6 +9,7 @@ export interface EnrollmentIdentity {
   bootInterface?: BootInterface
   mac: string
   ip: string
+  subnetId?: string
   verifyCa: boolean
 }
 

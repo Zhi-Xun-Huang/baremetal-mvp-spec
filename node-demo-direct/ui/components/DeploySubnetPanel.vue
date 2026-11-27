@@ -6,6 +6,8 @@ import {
   demoApi,
   DeploySubnetApiError,
   type DeploySubnetConfigDriveSource,
+  type DeploySubnetCreateRequest,
+  type DeploySubnetCreateResult,
   type DeploySubnetMachine,
   type DeploySubnetPool,
   type DeploySubnetPoolIssue,
@@ -13,6 +15,7 @@ import {
   type DeploySubnetPoolsRequest,
   type DeploySubnetPort,
   type DeploySubnetResponse,
+  type DeploySubnetSummary,
   type DeploySubnetUsage,
 } from '../client'
 import {
@@ -22,6 +25,7 @@ import {
   isDigestMismatchText,
   normalizePoolList,
   normalizePreviewSnapshot,
+  validateCreateSubnetDrafts,
   validateDnsDrafts,
   validateGatewayDraft,
   validatePoolDrafts,
@@ -35,16 +39,20 @@ const props = defineProps<{
 }>()
 
 const data = ref<DeploySubnetResponse | null>(null)
+const selectedSubnetId = ref('')
 const loading = ref(false)
 const loadError = ref('')
 let loadSeq = 0
 
-async function loadSubnet() {
+async function loadSubnet(targetSubnetId?: string) {
   const seq = ++loadSeq
+  const requestedId = typeof targetSubnetId === 'string'
+    ? targetSubnetId.trim()
+    : selectedSubnetId.value.trim()
   loading.value = true
   loadError.value = ''
   try {
-    const res = await demoApi.deploySubnet()
+    const res = await demoApi.deploySubnet(requestedId || undefined)
     if (seq !== loadSeq) return
     if (!res || typeof res !== 'object' || !res.subnet || !res.usage) {
       throw new Error('無法讀取部署網路狀態，請稍後重試。')
@@ -58,7 +66,26 @@ async function loadSubnet() {
           source: (rawCd.source === 'database' ? 'database' : 'environment') as DeploySubnetConfigDriveSource,
         }
       : null
+    const normalizedSubnets = Array.isArray(res.subnets)
+      ? res.subnets.map(sub => ({
+          ...sub,
+          dnsNameservers: Array.isArray(sub.dnsNameservers) ? sub.dnsNameservers : [],
+          allocationPools: normalizePoolList(sub.allocationPools),
+          usage: {
+            poolSize: Number(sub.usage?.poolSize ?? 0),
+            used: Number(sub.usage?.used ?? 0),
+            free: Number(sub.usage?.free ?? 0),
+          },
+          machineCount: Number(sub.machineCount ?? 0),
+          portCount: Number(sub.portCount ?? 0),
+          isPrimary: sub.isPrimary === true,
+          deletable: sub.deletable === true,
+          deleteBlockReason: sub.deleteBlockReason ?? null,
+        }))
+      : undefined
     data.value = {
+      primarySubnetId: res.primarySubnetId,
+      subnets: normalizedSubnets,
       subnet: {
         ...res.subnet,
         dnsNameservers: Array.isArray(res.subnet.dnsNameservers) ? res.subnet.dnsNameservers : [],
@@ -75,6 +102,7 @@ async function loadSubnet() {
       configDrive,
       warnings: Array.isArray(res.warnings) ? res.warnings : [],
     }
+    selectedSubnetId.value = res.subnet.id
   } catch (err) {
     if (seq === loadSeq) {
       loadError.value = err instanceof Error ? tr(err.message) : tr('無法讀取部署網路狀態，請稍後重試。')
@@ -82,6 +110,62 @@ async function loadSubnet() {
   } finally {
     if (seq === loadSeq) loading.value = false
   }
+}
+
+const hasMultiSubnetPayload = computed(() =>
+  Boolean(data.value?.subnets && data.value.subnets.length > 0),
+)
+
+const subnetList = computed<DeploySubnetSummary[]>(() => {
+  const s = data.value
+  if (!s) return []
+  if (s.subnets && s.subnets.length > 0) return s.subnets
+  return [{
+    id: s.subnet.id,
+    name: s.subnet.name,
+    cidr: s.subnet.cidr,
+    netmask: s.configDrive?.netmask ?? '',
+    gatewayIp: s.subnet.gatewayIp,
+    dnsNameservers: s.subnet.dnsNameservers,
+    ipVersion: s.subnet.ipVersion,
+    allocationPools: s.subnet.allocationPools,
+    usage: s.usage,
+    machineCount: s.machines.length,
+    portCount: s.ports.length,
+    isPrimary: true,
+    deletable: false,
+    deleteBlockReason: null,
+  }]
+})
+
+const selectedSubnetSummary = computed<DeploySubnetSummary | null>(() => {
+  const id = data.value?.subnet.id
+  if (!id) return null
+  return subnetList.value.find(item => item.id === id) ?? null
+})
+
+const isSelectedPrimary = computed(() => {
+  const s = data.value
+  if (!s) return true
+  if (s.subnet.isPrimary === true) return true
+  if (selectedSubnetSummary.value?.isPrimary === true) return true
+  if (s.primarySubnetId && s.subnet.id === s.primarySubnetId) return true
+  return !hasMultiSubnetPayload.value
+})
+
+const primarySubnetId = computed(() => {
+  const s = data.value
+  if (!s) return ''
+  if (s.primarySubnetId) return s.primarySubnetId
+  const found = subnetList.value.find(item => item.isPrimary)
+  return found?.id ?? s.subnet.id
+})
+
+function selectSubnet(subnetId: string) {
+  if (!subnetId || loading.value || deletingPort.value || deletingSubnet.value) return
+  if (data.value?.subnet.id === subnetId) return
+  selectedSubnetId.value = subnetId
+  void loadSubnet(subnetId)
 }
 
 watch(
@@ -329,6 +413,7 @@ function onDraftInput() {
 
 function buildUpdateRequest(): DeploySubnetPoolsRequest {
   const req: DeploySubnetPoolsRequest = {
+    ...(hasMultiSubnetPayload.value && data.value?.subnet.id ? { subnetId: data.value.subnet.id } : {}),
     pools: draftPools.value.map(row => ({ start: row.start.trim(), end: row.end.trim() })),
     expectedPoolsDigest: expectedPoolsDigest.value,
     confirmed: true,
@@ -480,6 +565,7 @@ async function onConfirmDeletePort() {
   try {
     const res = await demoApi.deleteDeploySubnetPort(target.portId, {
       expectedIp: target.ip,
+      ...(hasMultiSubnetPayload.value && data.value?.subnet.id ? { subnetId: data.value.subnet.id } : {}),
       confirmed: true,
     })
     if (res && res.ok === false) {
@@ -505,6 +591,269 @@ async function onConfirmDeletePort() {
     deletingPort.value = false
   }
 }
+
+/* ---------- Create New Deploy Subnet Dialog ---------- */
+const createOpen = ref(false)
+const createName = ref('')
+const createCidr = ref('')
+const createPools = ref<DraftPoolRow[]>([])
+const createGateway = ref('')
+const createDns = ref<DraftDnsRow[]>([])
+const createPreview = ref<DeploySubnetCreateResult | null>(null)
+const createPreviewing = ref(false)
+const createSubmitting = ref(false)
+const createDialogError = ref('')
+const createConfirmed = ref(false)
+
+const createValidation = computed(() =>
+  validateCreateSubnetDrafts(
+    createName.value,
+    createCidr.value,
+    createPools.value.map(r => ({ start: r.start, end: r.end })),
+    createGateway.value,
+    createDns.value.map(r => r.value),
+    MAX_DNS_SERVERS,
+  ),
+)
+
+const createPreviewErrors = computed(() => createPreview.value?.errors ?? [])
+const createPreviewWarnings = computed(() => createPreview.value?.warnings ?? [])
+const createPreviewHasErrors = computed(() =>
+  Boolean(createPreview.value && (!createPreview.value.ok || createPreviewErrors.value.length > 0)),
+)
+const canConfirmCreate = computed(() =>
+  Boolean(createPreview.value && createPreview.value.ok && createPreviewErrors.value.length === 0),
+)
+const canSubmitCreate = computed(() =>
+  canConfirmCreate.value && createConfirmed.value && !createPreviewing.value && !createSubmitting.value,
+)
+
+function invalidateCreatePreview() {
+  createPreview.value = null
+  createConfirmed.value = false
+  createDialogError.value = ''
+}
+
+function openCreateDialog() {
+  if (props.busy || loading.value || deletingPort.value || deletingSubnet.value) return
+  createName.value = ''
+  createCidr.value = ''
+  createPools.value = [{ key: ++draftRowSeq, start: '', end: '' }]
+  createGateway.value = ''
+  createDns.value = []
+  createPreview.value = null
+  createConfirmed.value = false
+  createDialogError.value = ''
+  createOpen.value = true
+}
+
+function closeCreateDialog() {
+  if (createPreviewing.value || createSubmitting.value) return
+  createOpen.value = false
+}
+
+function onCreateDialogClosed() {
+  createName.value = ''
+  createCidr.value = ''
+  createPools.value = []
+  createGateway.value = ''
+  createDns.value = []
+  createPreview.value = null
+  createConfirmed.value = false
+  createDialogError.value = ''
+}
+
+function addCreatePoolRow() {
+  if (createPreviewing.value || createSubmitting.value) return
+  createPools.value.push({ key: ++draftRowSeq, start: '', end: '' })
+  invalidateCreatePreview()
+}
+
+function removeCreatePoolRow(index: number) {
+  if (createPreviewing.value || createSubmitting.value || createPools.value.length <= 1) return
+  createPools.value.splice(index, 1)
+  invalidateCreatePreview()
+}
+
+function addCreateDnsRow() {
+  if (createPreviewing.value || createSubmitting.value || createDns.value.length >= MAX_DNS_SERVERS) return
+  createDns.value.push({ key: ++dnsRowSeq, value: '' })
+  invalidateCreatePreview()
+}
+
+function removeCreateDnsRow(index: number) {
+  if (createPreviewing.value || createSubmitting.value) return
+  createDns.value.splice(index, 1)
+  invalidateCreatePreview()
+}
+
+function buildCreateRequest(): Omit<DeploySubnetCreateRequest, 'confirmed'> {
+  const gw = createGateway.value.trim()
+  const dns = createDns.value.map(r => r.value.trim()).filter(Boolean)
+  return {
+    name: createName.value.trim(),
+    cidr: createCidr.value.trim(),
+    pools: createPools.value.map(r => ({ start: r.start.trim(), end: r.end.trim() })),
+    gatewayIp: gw || null,
+    dnsNameservers: dns,
+  }
+}
+
+async function onPreviewCreateSubnet() {
+  if (!createValidation.value.valid || createPreviewing.value || createSubmitting.value) return
+  createPreviewing.value = true
+  createDialogError.value = ''
+  createConfirmed.value = false
+  try {
+    const res = await demoApi.previewCreateDeploySubnet(buildCreateRequest())
+    createPreview.value = {
+      ok: res.ok === true,
+      errors: Array.isArray(res.errors) ? res.errors : [],
+      warnings: Array.isArray(res.warnings) ? res.warnings : [],
+      subnet: res.subnet,
+      netmask: res.netmask,
+      usage: res.usage ?? { poolSize: 0, used: 0, free: 0 },
+      poolsDigest: res.poolsDigest,
+    }
+  } catch (err) {
+    createPreview.value = null
+    createDialogError.value = err instanceof Error ? tr(err.message) : tr('無法預覽新增部署子網，請稍後重試。')
+  } finally {
+    createPreviewing.value = false
+  }
+}
+
+async function onSubmitCreateSubnet() {
+  if (!canSubmitCreate.value) return
+  createSubmitting.value = true
+  createDialogError.value = ''
+  try {
+    const res = await demoApi.createDeploySubnet({
+      ...buildCreateRequest(),
+      confirmed: true,
+    })
+    if (res && res.ok === false) {
+      createPreview.value = {
+        ok: false,
+        errors: Array.isArray(res.errors) ? res.errors : [],
+        warnings: Array.isArray(res.warnings) ? res.warnings : [],
+        subnet: res.subnet ?? createPreview.value?.subnet,
+        netmask: res.netmask ?? createPreview.value?.netmask,
+        usage: res.usage ?? createPreview.value?.usage ?? { poolSize: 0, used: 0, free: 0 },
+      }
+      createConfirmed.value = false
+      return
+    }
+    const createdId = res.subnet?.id
+    const createdName = res.subnet?.name || createName.value.trim()
+    createOpen.value = false
+    ElMessage.success(tr('已建立部署子網（{name}）。', { name: createdName }))
+    await loadSubnet(createdId || undefined)
+  } catch (err) {
+    createConfirmed.value = false
+    if (err instanceof DeploySubnetApiError && err.issues?.length) {
+      createPreview.value = {
+        ok: false,
+        errors: err.issues,
+        warnings: createPreview.value?.warnings ?? [],
+        subnet: createPreview.value?.subnet,
+        netmask: createPreview.value?.netmask,
+        usage: createPreview.value?.usage ?? { poolSize: 0, used: 0, free: 0 },
+      }
+    } else {
+      createDialogError.value = err instanceof Error ? tr(err.message) : tr('無法建立部署子網，請查看目前狀態後再試。')
+    }
+  } finally {
+    createSubmitting.value = false
+  }
+}
+
+/* ---------- Delete Secondary Subnet Dialog ---------- */
+const deleteSubnetOpen = ref(false)
+const deleteSubnetConfirmed = ref(false)
+const deletingSubnet = ref(false)
+const deleteSubnetErrors = ref<DeploySubnetPoolIssue[]>([])
+const deleteSubnetWarnings = ref<DeploySubnetPoolIssue[]>([])
+const deleteSubnetErrorMessage = ref('')
+
+const canOpenDeleteSubnet = computed(() =>
+  Boolean(
+    data.value
+    && !isSelectedPrimary.value
+    && selectedSubnetSummary.value?.deletable === true
+    && !props.busy
+    && !loading.value
+    && !deletingPort.value
+    && !deletingSubnet.value,
+  ),
+)
+
+const deleteSubnetDisabledTooltip = computed(() => {
+  if (props.busy) return tr('目前有工作進行中，請稍後再操作。')
+  if (selectedSubnetSummary.value && !selectedSubnetSummary.value.deletable) {
+    return tr(selectedSubnetSummary.value.deleteBlockReason || '目前不可刪除此子網')
+  }
+  return ''
+})
+
+function openDeleteSubnetDialog() {
+  if (!canOpenDeleteSubnet.value) return
+  deleteSubnetConfirmed.value = false
+  deleteSubnetErrors.value = []
+  deleteSubnetWarnings.value = []
+  deleteSubnetErrorMessage.value = ''
+  deleteSubnetOpen.value = true
+}
+
+function closeDeleteSubnetDialog() {
+  if (deletingSubnet.value) return
+  deleteSubnetOpen.value = false
+}
+
+function onDeleteSubnetDialogClosed() {
+  deleteSubnetConfirmed.value = false
+  deleteSubnetErrors.value = []
+  deleteSubnetWarnings.value = []
+  deleteSubnetErrorMessage.value = ''
+}
+
+async function onConfirmDeleteSubnet() {
+  const current = data.value?.subnet
+  if (!current || isSelectedPrimary.value || !deleteSubnetConfirmed.value || deletingSubnet.value) return
+  deletingSubnet.value = true
+  deleteSubnetErrors.value = []
+  deleteSubnetWarnings.value = []
+  deleteSubnetErrorMessage.value = ''
+  try {
+    const res = await demoApi.deleteDeploySubnet(current.id, {
+      expectedCidr: current.cidr,
+      confirmed: true,
+    })
+    if (res && res.ok === false) {
+      deleteSubnetErrors.value = Array.isArray(res.errors) ? res.errors : []
+      deleteSubnetWarnings.value = Array.isArray(res.warnings) ? res.warnings : []
+      if (!deleteSubnetErrors.value.length) {
+        deleteSubnetErrorMessage.value = tr('無法刪除部署子網，請查看目前狀態後再試。')
+      }
+      deleteSubnetConfirmed.value = false
+      return
+    }
+    const targetPrimary = primarySubnetId.value
+    deleteSubnetOpen.value = false
+    ElMessage.success(tr('已刪除部署子網（{name}）。', { name: current.name || current.cidr }))
+    selectedSubnetId.value = targetPrimary
+    await loadSubnet(targetPrimary || undefined)
+  } catch (err) {
+    deleteSubnetConfirmed.value = false
+    if (err instanceof DeploySubnetApiError && err.issues?.length) {
+      deleteSubnetErrors.value = err.issues
+    } else {
+      deleteSubnetErrorMessage.value = err instanceof Error ? tr(err.message) : tr('無法刪除部署子網，請查看目前狀態後再試。')
+    }
+  } finally {
+    deletingSubnet.value = false
+  }
+}
 </script>
 
 <template>
@@ -521,21 +870,93 @@ async function onConfirmDeletePort() {
             size="small"
             data-testid="deploy-subnet-refresh"
             :loading="loading"
-            :disabled="busy || loading || deletingPort"
-            @click="loadSubnet"
+            :disabled="busy || loading || deletingPort || deletingSubnet"
+            @click="loadSubnet()"
           >
             {{ tr('重新整理') }}
           </el-button>
+          <el-tooltip
+            :disabled="!busy"
+            :content="tr('目前有工作進行中，請稍後再操作。')"
+            placement="top"
+          >
+            <span>
+              <el-button
+                size="small"
+                data-testid="deploy-subnet-create-open"
+                :disabled="busy || loading || deletingPort || deletingSubnet"
+                @click="openCreateDialog"
+              >
+                {{ tr('新增子網') }}
+              </el-button>
+            </span>
+          </el-tooltip>
           <el-button
             type="primary"
             size="small"
             data-testid="deploy-subnet-edit-open"
-            :disabled="busy || loading || deletingPort || !data"
+            :disabled="busy || loading || deletingPort || deletingSubnet || !data"
             @click="openEditDialog"
           >
             {{ tr('修改部署網路') }}
           </el-button>
+          <el-tooltip
+            v-if="data && !isSelectedPrimary"
+            :disabled="!deleteSubnetDisabledTooltip"
+            :content="deleteSubnetDisabledTooltip"
+            placement="top"
+          >
+            <span>
+              <el-button
+                type="danger"
+                plain
+                size="small"
+                data-testid="deploy-subnet-delete-open"
+                :disabled="!canOpenDeleteSubnet"
+                @click="openDeleteSubnetDialog"
+              >
+                {{ tr('刪除此子網') }}
+              </el-button>
+            </span>
+          </el-tooltip>
         </div>
+      </div>
+
+      <!-- Multi-Subnet Switcher Bar -->
+      <div
+        v-if="data && subnetList.length"
+        class="subnet-switcher"
+        data-testid="deploy-subnet-switcher"
+      >
+        <button
+          v-for="sub in subnetList"
+          :key="sub.id"
+          type="button"
+          class="subnet-tab-card"
+          :class="{ 'is-active': sub.id === data.subnet.id }"
+          :disabled="loading || deletingPort || deletingSubnet"
+          :data-testid="`subnet-tab-${sub.id}`"
+          @click="selectSubnet(sub.id)"
+        >
+          <div class="subnet-tab-top">
+            <span class="subnet-tab-name">{{ sub.name || sub.id }}</span>
+            <el-tag
+              v-if="sub.isPrimary"
+              size="small"
+              type="primary"
+              effect="light"
+              :data-testid="`subnet-tab-primary-${sub.id}`"
+            >
+              {{ tr('主子網') }}
+            </el-tag>
+          </div>
+          <div class="subnet-tab-cidr mono">{{ sub.cidr }}</div>
+          <div class="subnet-tab-meta">
+            <span>{{ tr('已用 {used} / {total}', { used: sub.usage.used, total: sub.usage.poolSize }) }}</span>
+            <span>·</span>
+            <span>{{ tr('{count} 台機器', { count: sub.machineCount }) }}</span>
+          </div>
+        </button>
       </div>
 
       <el-alert
@@ -1232,6 +1653,372 @@ async function onConfirmDeletePort() {
         </div>
       </template>
     </el-dialog>
+
+    <!-- Create New Deploy Subnet Dialog -->
+    <el-dialog
+      v-model="createOpen"
+      :title="tr('新增部署子網')"
+      width="min(680px, 94vw)"
+      :close-on-click-modal="false"
+      :close-on-press-escape="!createPreviewing && !createSubmitting"
+      :show-close="!createPreviewing && !createSubmitting"
+      data-testid="deploy-subnet-create-dialog"
+      @closed="onCreateDialogClosed"
+    >
+      <div class="subnet-dialog-body">
+        <el-alert
+          v-if="createDialogError"
+          type="error"
+          show-icon
+          :closable="false"
+          :title="tr('操作失敗')"
+          :description="createDialogError"
+          data-testid="create-subnet-dialog-error"
+        />
+
+        <div class="subnet-create-grid">
+          <div class="subnet-editor-section">
+            <label class="subnet-editor-label" for="create-subnet-name-input">{{ tr('子網名稱') }}</label>
+            <el-input
+              id="create-subnet-name-input"
+              v-model="createName"
+              maxlength="64"
+              :placeholder="tr('例如 tenant-a-subnet')"
+              :disabled="createPreviewing || createSubmitting"
+              data-testid="create-subnet-name"
+              @input="invalidateCreatePreview"
+            />
+            <div v-if="createValidation.nameError" class="subnet-inline-error" data-testid="create-subnet-name-error">
+              {{ tr(createValidation.nameError) }}
+            </div>
+          </div>
+
+          <div class="subnet-editor-section">
+            <label class="subnet-editor-label" for="create-subnet-cidr-input">{{ tr('子網 CIDR') }}</label>
+            <el-input
+              id="create-subnet-cidr-input"
+              v-model="createCidr"
+              placeholder="10.20.30.0/24"
+              :disabled="createPreviewing || createSubmitting"
+              data-testid="create-subnet-cidr"
+              @input="invalidateCreatePreview"
+            />
+            <div v-if="createValidation.cidrError" class="subnet-inline-error" data-testid="create-subnet-cidr-error">
+              {{ tr(createValidation.cidrError) }}
+            </div>
+          </div>
+        </div>
+
+        <!-- Allocation Pools -->
+        <div class="subnet-editor-section">
+          <div class="subnet-editor-head">
+            <span class="subnet-editor-label">{{ tr('分配範圍') }}</span>
+            <el-button
+              size="small"
+              data-testid="create-pool-add"
+              :disabled="createPreviewing || createSubmitting"
+              @click="addCreatePoolRow"
+            >
+              {{ tr('新增區段') }}
+            </el-button>
+          </div>
+
+          <div v-if="createValidation.poolsGlobalError" class="subnet-inline-error">
+            {{ tr(createValidation.poolsGlobalError) }}
+          </div>
+
+          <div
+            v-for="(row, idx) in createPools"
+            :key="row.key"
+            class="subnet-pool-editor-item"
+            :data-testid="`create-pool-row-${idx}`"
+          >
+            <div class="subnet-pool-row">
+              <el-input
+                v-model="row.start"
+                :placeholder="tr('起始 IP')"
+                :aria-label="tr('起始 IP')"
+                :disabled="createPreviewing || createSubmitting"
+                :data-testid="`create-pool-start-${idx}`"
+                @input="invalidateCreatePreview"
+              />
+              <span class="subnet-pool-sep" aria-hidden="true">–</span>
+              <el-input
+                v-model="row.end"
+                :placeholder="tr('結束 IP')"
+                :aria-label="tr('結束 IP')"
+                :disabled="createPreviewing || createSubmitting"
+                :data-testid="`create-pool-end-${idx}`"
+                @input="invalidateCreatePreview"
+              />
+              <el-button
+                size="small"
+                type="danger"
+                plain
+                :disabled="createPools.length <= 1 || createPreviewing || createSubmitting"
+                :data-testid="`create-pool-remove-${idx}`"
+                @click="removeCreatePoolRow(idx)"
+              >
+                {{ tr('刪除區段') }}
+              </el-button>
+            </div>
+            <div
+              v-if="createValidation.poolRowErrors[idx]?.length"
+              class="subnet-inline-error"
+              :data-testid="`create-pool-row-error-${idx}`"
+            >
+              {{ formatRowErrors(createValidation.poolRowErrors[idx]!) }}
+            </div>
+          </div>
+        </div>
+
+        <!-- Gateway -->
+        <div class="subnet-editor-section">
+          <label class="subnet-editor-label" for="create-subnet-gateway-input">{{ tr('閘道（Gateway）') }}</label>
+          <el-input
+            id="create-subnet-gateway-input"
+            v-model="createGateway"
+            placeholder="10.20.30.254"
+            :disabled="createPreviewing || createSubmitting"
+            data-testid="create-subnet-gateway"
+            @input="invalidateCreatePreview"
+          />
+          <div v-if="createValidation.gatewayError" class="subnet-inline-error" data-testid="create-subnet-gateway-error">
+            {{ tr(createValidation.gatewayError) }}
+          </div>
+        </div>
+
+        <!-- DNS Servers -->
+        <div class="subnet-editor-section">
+          <div class="subnet-editor-head">
+            <span class="subnet-editor-label">{{ tr('DNS 伺服器（最多 3 個）') }}</span>
+            <el-button
+              size="small"
+              data-testid="create-dns-add"
+              :disabled="createDns.length >= MAX_DNS_SERVERS || createPreviewing || createSubmitting"
+              @click="addCreateDnsRow"
+            >
+              {{ tr('新增 DNS') }}
+            </el-button>
+          </div>
+          <div v-if="createValidation.dnsGlobalError" class="subnet-inline-error">
+            {{ tr(createValidation.dnsGlobalError) }}
+          </div>
+          <div v-if="!createDns.length" class="subnet-muted">
+            {{ tr('未設定 DNS 伺服器；可按「新增 DNS」加入。') }}
+          </div>
+          <div
+            v-for="(row, idx) in createDns"
+            :key="row.key"
+            class="subnet-pool-editor-item"
+            :data-testid="`create-dns-row-${idx}`"
+          >
+            <div class="subnet-dns-row">
+              <el-input
+                v-model="row.value"
+                :placeholder="tr('DNS IP，例如 8.8.8.8')"
+                :aria-label="tr('DNS')"
+                :disabled="createPreviewing || createSubmitting"
+                :data-testid="`create-dns-input-${idx}`"
+                @input="invalidateCreatePreview"
+              />
+              <el-button
+                size="small"
+                type="danger"
+                plain
+                :disabled="createPreviewing || createSubmitting"
+                :data-testid="`create-dns-remove-${idx}`"
+                @click="removeCreateDnsRow(idx)"
+              >
+                {{ tr('刪除') }}
+              </el-button>
+            </div>
+            <div v-if="createValidation.dnsRowErrors[idx]" class="subnet-inline-error">
+              {{ tr(createValidation.dnsRowErrors[idx]!) }}
+            </div>
+          </div>
+        </div>
+
+        <!-- Create Preview Result -->
+        <div v-if="createPreview" class="subnet-preview-section" data-testid="create-subnet-preview-result">
+          <div class="subnet-preview-title">{{ tr('預覽結果') }}</div>
+          <div v-if="createPreview.subnet" class="subnet-delete-summary" data-testid="create-subnet-preview-summary">
+            <div class="subnet-delete-row">
+              <span class="subnet-delete-label">{{ tr('子網名稱') }}</span>
+              <span class="subnet-delete-val">{{ createPreview.subnet.name }}</span>
+            </div>
+            <div class="subnet-delete-row">
+              <span class="subnet-delete-label">{{ tr('CIDR') }}</span>
+              <span class="mono subnet-delete-val">{{ createPreview.subnet.cidr }}</span>
+            </div>
+            <div class="subnet-delete-row">
+              <span class="subnet-delete-label">{{ tr('閘道（Gateway）') }}</span>
+              <span class="mono subnet-delete-val">{{ createPreview.subnet.gatewayIp || '—' }}</span>
+            </div>
+            <div class="subnet-delete-row">
+              <span class="subnet-delete-label">{{ tr('DNS') }}</span>
+              <span class="mono subnet-delete-val">
+                {{ createPreview.subnet.dnsNameservers?.length ? createPreview.subnet.dnsNameservers.join(', ') : '—' }}
+              </span>
+            </div>
+            <div class="subnet-delete-row">
+              <span class="subnet-delete-label">{{ tr('預估可配置 IP 數') }}</span>
+              <span class="mono subnet-delete-val" data-testid="create-subnet-preview-pool-size">
+                {{ createPreview.usage.poolSize }}
+              </span>
+            </div>
+          </div>
+
+          <div v-if="createPreviewHasErrors" class="subnet-issue-box is-error" data-testid="create-subnet-preview-errors">
+            <div class="subnet-issue-title">{{ tr('無法送出：請先排除以下錯誤') }}</div>
+            <ul class="subnet-issue-list">
+              <li v-for="(issue, idx) in createPreviewErrors" :key="`cerr-${idx}`">
+                <div>{{ formatIssueLine(issue) }}</div>
+                <div v-if="issue.ips?.length" class="subnet-issue-ips mono">
+                  {{ tr('相關 IP：{ips}', { ips: issue.ips.join(', ') }) }}
+                </div>
+              </li>
+            </ul>
+          </div>
+
+          <div v-if="createPreviewWarnings.length" class="subnet-issue-box is-warning" data-testid="create-subnet-preview-warnings">
+            <div class="subnet-issue-title">{{ tr('注意事項（警告）') }}</div>
+            <ul class="subnet-issue-list">
+              <li v-for="(issue, idx) in createPreviewWarnings" :key="`cwarn-${idx}`">
+                <div>{{ formatIssueLine(issue) }}</div>
+              </li>
+            </ul>
+          </div>
+
+          <div v-if="canConfirmCreate" class="subnet-confirm-box">
+            <el-checkbox
+              v-model="createConfirmed"
+              :disabled="createSubmitting"
+              data-testid="create-subnet-confirm-checkbox"
+            >
+              <span class="subnet-confirm-text">
+                {{ tr('我了解新增子網將在佈建網路建立新的 L3 網段，請確認交換器與閘道已配置對應路由') }}
+              </span>
+            </el-checkbox>
+          </div>
+        </div>
+      </div>
+
+      <template #footer>
+        <div class="dialog-foot">
+          <el-button
+            data-testid="create-subnet-cancel"
+            :disabled="createPreviewing || createSubmitting"
+            @click="closeCreateDialog"
+          >
+            {{ tr('取消') }}
+          </el-button>
+          <el-button
+            data-testid="create-subnet-preview"
+            :loading="createPreviewing"
+            :disabled="!createValidation.valid || createPreviewing || createSubmitting"
+            @click="onPreviewCreateSubnet"
+          >
+            {{ tr('預覽新增子網') }}
+          </el-button>
+          <el-button
+            type="primary"
+            data-testid="create-subnet-submit"
+            :loading="createSubmitting"
+            :disabled="!canSubmitCreate"
+            @click="onSubmitCreateSubnet"
+          >
+            {{ tr('確認建立子網') }}
+          </el-button>
+        </div>
+      </template>
+    </el-dialog>
+
+    <!-- Delete Secondary Subnet Dialog -->
+    <el-dialog
+      v-model="deleteSubnetOpen"
+      :title="tr('刪除子網')"
+      width="min(520px, 94vw)"
+      :close-on-click-modal="false"
+      :close-on-press-escape="!deletingSubnet"
+      :show-close="!deletingSubnet"
+      data-testid="subnet-delete-dialog"
+      @closed="onDeleteSubnetDialogClosed"
+    >
+      <div v-if="data" class="subnet-dialog-body">
+        <div class="subnet-delete-summary" data-testid="subnet-delete-summary">
+          <div class="subnet-delete-row">
+            <span class="subnet-delete-label">{{ tr('子網名稱') }}</span>
+            <span class="subnet-delete-val" data-testid="subnet-delete-name">{{ data.subnet.name || data.subnet.id }}</span>
+          </div>
+          <div class="subnet-delete-row">
+            <span class="subnet-delete-label">{{ tr('CIDR') }}</span>
+            <span class="mono subnet-delete-val" data-testid="subnet-delete-cidr">{{ data.subnet.cidr }}</span>
+          </div>
+        </div>
+
+        <div v-if="deleteSubnetErrors.length" class="subnet-issue-box is-error" data-testid="subnet-delete-error">
+          <div class="subnet-issue-title">{{ tr('刪除失敗') }}</div>
+          <ul class="subnet-issue-list">
+            <li v-for="(issue, idx) in deleteSubnetErrors" :key="`dserr-${idx}`">
+              <div>{{ formatIssueLine(issue) }}</div>
+            </li>
+          </ul>
+        </div>
+
+        <el-alert
+          v-else-if="deleteSubnetErrorMessage"
+          type="error"
+          show-icon
+          :closable="false"
+          :title="tr('刪除失敗')"
+          :description="deleteSubnetErrorMessage"
+          data-testid="subnet-delete-error"
+        />
+
+        <div v-if="deleteSubnetWarnings.length" class="subnet-issue-box is-warning">
+          <div class="subnet-issue-title">{{ tr('注意事項（警告）') }}</div>
+          <ul class="subnet-issue-list">
+            <li v-for="(issue, idx) in deleteSubnetWarnings" :key="`dswarn-${idx}`">
+              <div>{{ formatIssueLine(issue) }}</div>
+            </li>
+          </ul>
+        </div>
+
+        <div class="subnet-confirm-box">
+          <el-checkbox
+            v-model="deleteSubnetConfirmed"
+            :disabled="deletingSubnet"
+            data-testid="subnet-delete-confirm-checkbox"
+          >
+            <span class="subnet-confirm-text">
+              {{ tr('我了解此子網將從 Neutron 永久刪除') }}
+            </span>
+          </el-checkbox>
+        </div>
+      </div>
+
+      <template #footer>
+        <div class="dialog-foot">
+          <el-button
+            data-testid="subnet-delete-cancel"
+            :disabled="deletingSubnet"
+            @click="closeDeleteSubnetDialog"
+          >
+            {{ tr('取消') }}
+          </el-button>
+          <el-button
+            type="danger"
+            data-testid="subnet-delete-submit"
+            :loading="deletingSubnet"
+            :disabled="!deleteSubnetConfirmed || deletingSubnet"
+            @click="onConfirmDeleteSubnet"
+          >
+            {{ tr('確認刪除子網') }}
+          </el-button>
+        </div>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -1603,8 +2390,73 @@ async function onConfirmDeletePort() {
 .dialog-foot .el-button {
   margin-left: 0;
 }
+.subnet-switcher {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+.subnet-tab-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  min-width: 190px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--surface-subtle);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+.subnet-tab-card:hover:not(:disabled) {
+  border-color: var(--active-fg);
+}
+.subnet-tab-card.is-active {
+  border-color: var(--active-fg);
+  background: var(--surface-tint);
+  box-shadow: 0 0 0 1px var(--active-fg);
+}
+.subnet-tab-card:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+.subnet-tab-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  flex-wrap: wrap;
+}
+.subnet-tab-name {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.subnet-tab-cidr {
+  font-size: 12.5px;
+  color: var(--text);
+}
+.subnet-tab-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.subnet-create-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
 
 @media (max-width: 640px) {
+  .subnet-create-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
   .subnet-summary-grid {
     grid-template-columns: minmax(0, 1fr);
   }

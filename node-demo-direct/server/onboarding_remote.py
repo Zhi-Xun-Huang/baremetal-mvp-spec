@@ -647,15 +647,24 @@ def ip_idle_snapshot(api, profile):
     return view, vifs, refs
 
 
-def ip_observation(api, profile, wanted):
+def ip_observation(api, profile, wanted, wanted_subnet=None):
     node_id = canonical_uuid(profile.get('nodeUuid'))
     old_ip = private_v4(profile.get('ip'), 'IP_INVALID')
     new_ip = private_v4(wanted, 'IP_INVALID') if wanted is not None else old_ip
     require(profile.get('registeredNode') is True, 'IP_PILOT_FIXED')
     view, vifs, refs = ip_idle_snapshot(api, profile)
     try:
-        subnet = api.get_subnet(profile['subnet'])
-        require(resource_id(subnet) == profile['subnet'] and field(subnet, 'network_id') == profile['network'],
+        old_subnet = canonical_uuid(profile['subnet'])
+        target = canonical_uuid(wanted_subnet) if wanted_subnet is not None else old_subnet
+        subnet = api.get_subnet(target)
+        if wanted_subnet is None and wanted is not None and ipaddress.IPv4Address(new_ip) not in ipaddress.IPv4Network(field(subnet,'cidr')):
+            matches = [s for s in api.network_subnets(network_id=profile['network'])
+                       if field(s,'network_id') == profile['network'] and field(s,'ip_version') == 4
+                       and ipaddress.IPv4Address(new_ip) in ipaddress.IPv4Network(field(s,'cidr'))]
+            if len(matches) == 1:
+                target = canonical_uuid(resource_id(matches[0]))
+                subnet = api.get_subnet(target)
+        require(resource_id(subnet) == target and field(subnet,'ip_version') == 4 and field(subnet, 'network_id') == profile['network'],
                 'IP_SUBNET_UNAVAILABLE')
         network = ipaddress.IPv4Network(field(subnet, 'cidr'))
         raw_pools = field(subnet, 'allocation_pools')
@@ -672,11 +681,11 @@ def ip_observation(api, profile, wanted):
         require(address in network, 'IP_OUTSIDE_SUBNET')
         require(address not in (network.network_address, network.broadcast_address)
                 and new_ip != gateway, 'IP_RESERVED_ADDRESS')
-        require(not pools or any(a <= address <= b for a, b in pools), 'IP_OUTSIDE_ALLOCATION_POOL')
+        require(any(a <= address <= b for a, b in pools), 'IP_OUTSIDE_ALLOCATION_POOL')
     vif_ids = [canonical_uuid(resource_id(vif)) for vif in vifs]
     require(len(vif_ids) <= 1 and all(not ref or ref in vif_ids for ref in refs), 'IP_VIF_IDENTITY_CHANGED')
     vif = vif_ids[0] if vif_ids else None
-    release = bool(vif and old_ip != new_ip)
+    release = bool(vif and (old_ip != new_ip or old_subnet != target))
     if release:
         ip_require_owned_port(api, profile, vif)
     if wanted is not None:
@@ -685,7 +694,7 @@ def ip_observation(api, profile, wanted):
                     for port in conflicts), 'IP_IN_USE_BY_PORT')
     if release:
         ip_require_unique_mac(api, profile, vif)
-    return {'nodeUuid': node_id, 'oldIp': old_ip, 'newIp': new_ip, 'state': view['state'],
+    return {'nodeUuid': node_id, 'oldSubnetId':old_subnet, 'subnetId':target, 'oldIp': old_ip, 'newIp': new_ip, 'state': view['state'],
             'networkAttached': bool(vif), 'oldVif': vif, 'releaseNetwork': release,
             'subnetCidr': str(network), 'gatewayIp': gateway,
             'allocationPools': [{'start': str(a), 'end': str(b)} for a, b in pools],
@@ -781,7 +790,7 @@ def batch_ip_request(request, api, receipt_root):
     detached = False
     try:
         if action == 'ip-preview':
-            return {'ok': True, 'writesStarted': False, 'observation': ip_observation(api, profile, request.get('newIp'))}
+            return {'ok': True, 'writesStarted': False, 'observation': ip_observation(api, profile, request.get('newIp'), request.get('newSubnetId'))}
         job = canonical_uuid(request.get('jobId'))
         root = Path(receipt_root) if receipt_root is not None else RECEIPT_ROOT
         folder = root / 'batch-ip' / job
@@ -799,7 +808,7 @@ def batch_ip_request(request, api, receipt_root):
                     and result_path.stat().st_size <= 16384, 'IP_RECEIPT_UNAVAILABLE')
             result = json.loads(result_path.read_text(encoding='utf-8'))
             require(result.get('jobId') == job and result.get('expected') == expected, 'IP_RECEIPT_MISMATCH')
-            latest = ip_observation(api, profile, expected['newIp'])
+            latest = ip_observation(api, profile, expected['newIp'], request.get('newSubnetId',expected.get('subnetId')))
             require(ip_network_released(api, latest, expected), 'IP_NETWORK_DRIFT')
             return result
         require(request.get('authorized') is True and request.get('exclusiveWindow') is True, 'IP_NOT_AUTHORIZED')
@@ -809,13 +818,13 @@ def batch_ip_request(request, api, receipt_root):
             require(profile.get('registeredNode') is True and profile.get('inventoryOnly') is False, 'IP_NOT_AUTHORIZED')
             return ip_repair_ready(request, api, folder, root, job, profile)
         expected = request['expected']
-        observed = ip_observation(api, profile, expected['newIp'])
-        require(observed == expected and observed['oldIp'] != observed['newIp'], 'IP_NETWORK_DRIFT')
+        observed = ip_observation(api, profile, expected['newIp'], request.get('newSubnetId',expected.get('subnetId')))
+        require(observed == expected and (observed['oldIp'] != observed['newIp'] or observed['oldSubnetId'] != observed['subnetId']), 'IP_NETWORK_DRIFT')
         require(not observed['releaseNetwork'] or request.get('releaseNetwork') is True, 'IP_RELEASE_CONSENT_REQUIRED')
         secure_directory(folder.parent, create=True)
         folder.mkdir(mode=0o700)
         save(folder / 'intent.json', {'jobId': job, 'expected': expected, 'automaticRetry': False})
-        require(ip_observation(api, profile, expected['newIp']) == expected, 'IP_NETWORK_DRIFT')
+        require(ip_observation(api, profile, expected['newIp'], request.get('newSubnetId',expected.get('subnetId'))) == expected, 'IP_NETWORK_DRIFT')
         node_id = observed['nodeUuid']
         vif = observed['oldVif']
         if vif:
@@ -839,10 +848,10 @@ def batch_ip_request(request, api, receipt_root):
             writes = True
             if not ip_manage(api, profile):
                 return {'ok': False, 'jobStatus': 'unknown', 'writesStarted': True, 'reason': 'IP_MANAGE_NOT_CONFIRMED'}
-        latest = ip_observation(api, profile, expected['newIp'])
+        latest = ip_observation(api, profile, expected['newIp'], request.get('newSubnetId',expected.get('subnetId')))
         require(ip_network_released(api, latest, observed), 'IP_NETWORK_DRIFT')
         result = {'ok': True, 'writesStarted': writes, 'jobId': job, 'expected': expected,
-                  'nodeUuid': node_id, 'ip': observed['newIp']}
+                  'nodeUuid': node_id, 'ip': observed['newIp'], 'subnetId':observed['subnetId']}
         save(folder / 'result.json', result)
         return result
     except RegistrationError as error:
@@ -869,7 +878,7 @@ def ip_network_released(api, latest, expected):
     return (latest['nodeUuid'] == expected['nodeUuid']
             and latest['state'] == ('manageable' if expected['state'] == 'available' else expected['state'])
             and not latest['networkAttached']
-            and all(latest[k] == expected[k] for k in ('physicalPortId', 'subnetCidr', 'gatewayIp', 'allocationPools'))
+            and all(latest[k] == expected[k] for k in ('physicalPortId', 'subnetId', 'subnetCidr', 'gatewayIp', 'allocationPools'))
             and (not expected['oldVif'] or api.get_port(expected['oldVif'], missing=True) is None))
 
 

@@ -188,7 +188,40 @@ class FakeOpenStack:
             return all(any(x.get('ip_address')==v[0].split('=',1)[1] for x in p.get('fixed_ips',[])) if k=='fixed_ips' else p.get(k)==v for k,v in query.items())
         return self._call('network_ports',lambda:[port_view(p) for p in self.network_port_data.values() if matches(p)],**query)
     def get_network(self,network): return self._call('get_network',lambda:self.network_data[network],network)
-    def get_subnet(self,subnet): return self._call('get_subnet',lambda:self.subnet_data[subnet],subnet)
+    def fleet_vif_ids(self):
+        return {vif for vifs in self.vifs.values() for vif in vifs}
+
+    def update_subnet_settings(self, subnet, changes, revision):
+        def update():
+            row=self.subnet_data[subnet]
+            if row['revision_number']!=revision:
+                raise ApiFailure('conflict','update_subnet_settings',write=True,outcome='rejected')
+            row.update(deepcopy(changes))
+            row['revision_number']+=1
+        return self._call('update_subnet_settings',update,subnet,changes,revision)
+
+    def network_subnets(self, **query):
+        return self._call('network_subnets',lambda:[s for s in self.subnet_data.values() if all(s.get(k)==v for k,v in query.items())],**query)
+
+    def create_subnet(self, **attrs):
+        def create():
+            from uuid import uuid4
+            subnet = dict(attrs,id=str(uuid4()),revision_number=0)
+            self.network_data[attrs['network_id']].setdefault('subnets',[]).append(subnet['id'])
+            self.subnet_data[subnet['id']] = subnet
+            return subnet
+        return self._call('create_subnet',create,**attrs)
+
+    def delete_subnet(self, subnet, *, revision=None):
+        def delete():
+            row=self.subnet_data[subnet]
+            if revision is not None and revision != row['revision_number']:
+                raise ApiFailure('conflict','delete_subnet',write=True,outcome='rejected')
+            self.network_data[row['network_id']]['subnets'].remove(subnet)
+            del self.subnet_data[subnet]
+        return self._call('delete_subnet',delete,subnet)
+
+    def get_subnet(self,subnet,*,missing=False): return self._call('get_subnet',lambda:self.subnet_data.get(subnet) if missing else self.subnet_data[subnet],subnet)
     def create_network_port(self,**attrs):
         def create():
             import uuid

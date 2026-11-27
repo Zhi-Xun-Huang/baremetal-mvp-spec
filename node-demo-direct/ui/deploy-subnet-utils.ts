@@ -231,3 +231,177 @@ export function hasDigestMismatchIssue(errors?: DeploySubnetPoolIssue[] | null):
   if (!Array.isArray(errors)) return false
   return errors.some(issue => isDigestMismatchText(issue.code, issue.message))
 }
+
+export function ipv4ToString(num: number): string {
+  const n = num >>> 0
+  return `${(n >>> 24) & 255}.${(n >>> 16) & 255}.${(n >>> 8) & 255}.${n & 255}`
+}
+
+export interface ParsedIpv4Cidr {
+  network: number
+  broadcast: number
+  prefix: number
+  mask: number
+  netmask: string
+  firstHost: number
+  lastHost: number
+  canonical: string
+}
+
+const RFC1918_RANGES: Array<{ start: number; end: number }> = [
+  { start: 0x0a000000, end: 0x0affffff }, // 10.0.0.0/8
+  { start: 0xac100000, end: 0xac1fffff }, // 172.16.0.0/12
+  { start: 0xc0a80000, end: 0xc0a8ffff }, // 192.168.0.0/16
+]
+
+export function isRfc1918Range(start: number, end: number): boolean {
+  const s = start >>> 0
+  const e = end >>> 0
+  return RFC1918_RANGES.some(r => s >= r.start && e <= r.end)
+}
+
+export function parseIpv4Cidr(raw: string): { parsed: ParsedIpv4Cidr | null; error: string } {
+  const value = raw.trim()
+  if (!value) return { parsed: null, error: '請填寫子網 CIDR，例如 10.20.30.0/24' }
+  const slashIdx = value.indexOf('/')
+  if (slashIdx <= 0 || slashIdx !== value.lastIndexOf('/')) {
+    return { parsed: null, error: 'CIDR 格式不正確，請使用 IPv4/前綴（例如 10.20.30.0/24）' }
+  }
+  const ipPart = value.slice(0, slashIdx)
+  const prefixPart = value.slice(slashIdx + 1)
+  const ipNum = parseIpv4(ipPart)
+  if (ipNum === null) {
+    return { parsed: null, error: 'CIDR 格式不正確，請使用 IPv4/前綴（例如 10.20.30.0/24）' }
+  }
+  if (!/^(?:[1-9]\d?)$/.test(prefixPart)) {
+    return { parsed: null, error: '子網前綴長度須介於 /8 至 /30' }
+  }
+  const prefix = Number(prefixPart)
+  if (!Number.isInteger(prefix) || prefix < 8 || prefix > 30) {
+    return { parsed: null, error: '子網前綴長度須介於 /8 至 /30' }
+  }
+  const mask = (0xffffffff << (32 - prefix)) >>> 0
+  const network = (ipNum & mask) >>> 0
+  if (network !== (ipNum >>> 0)) {
+    return { parsed: null, error: 'CIDR 必須填寫網路位址（不可含主機位元）' }
+  }
+  const hostMask = (~mask) >>> 0
+  const broadcast = (network | hostMask) >>> 0
+  if (!isRfc1918Range(network, broadcast)) {
+    return { parsed: null, error: 'CIDR 必須屬於 RFC1918 私有 IPv4 網段（10/8、172.16/12、192.168/16）' }
+  }
+  return {
+    parsed: {
+      network,
+      broadcast,
+      prefix,
+      mask,
+      netmask: ipv4ToString(mask),
+      firstHost: (network + 1) >>> 0,
+      lastHost: (broadcast - 1) >>> 0,
+      canonical: `${ipv4ToString(network)}/${prefix}`,
+    },
+    error: '',
+  }
+}
+
+export function isIpv4InCidr(ip: string, cidr: string): boolean {
+  const ipNum = parseIpv4(ip)
+  if (ipNum === null) return false
+  const { parsed } = parseIpv4Cidr(cidr)
+  if (!parsed) return false
+  const u = ipNum >>> 0
+  return u >= parsed.firstHost && u <= parsed.lastHost
+}
+
+export function findSubnetForIp<T extends { cidr: string }>(ip: string, subnets: T[]): T | null {
+  if (!ip.trim() || !subnets.length) return null
+  for (const sub of subnets) {
+    if (isIpv4InCidr(ip, sub.cidr)) return sub
+  }
+  return null
+}
+
+export function formatSubnetPoolsText(pools: DeploySubnetPool[]): string {
+  if (!pools.length) return '—'
+  return pools.map(p => `${p.start} – ${p.end}`).join(', ')
+}
+
+export interface CreateSubnetDraftValidation {
+  valid: boolean
+  nameError: string
+  cidrError: string
+  poolsGlobalError: string
+  poolRowErrors: string[][]
+  gatewayError: string
+  dnsGlobalError: string
+  dnsRowErrors: string[]
+}
+
+export function validateCreateSubnetDrafts(
+  name: string,
+  cidr: string,
+  pools: DeploySubnetPool[],
+  gateway: string,
+  dns: string[],
+  maxDns = 3,
+): CreateSubnetDraftValidation {
+  const trimmedName = name.trim()
+  const nameError = !trimmedName
+    ? '請填寫子網名稱'
+    : trimmedName.length > 64 || /[\r\n\t]/.test(trimmedName)
+      ? '子網名稱長度須為 1 至 64 字且不可含控制字元'
+      : ''
+
+  const { parsed, error: cidrError } = parseIpv4Cidr(cidr)
+  const poolBase = validatePoolDrafts(pools, 4)
+  const poolRowErrors = poolBase.rowErrors.map(errs => [...errs])
+  const parsedPools: Array<{ start: number; end: number }> = []
+
+  if (parsed) {
+    pools.forEach((pool, idx) => {
+      const s = parseIpv4(pool.start)
+      const e = parseIpv4(pool.end)
+      if (s !== null && e !== null && s <= e) {
+        const su = s >>> 0
+        const eu = e >>> 0
+        if (su < parsed.firstHost || eu > parsed.lastHost) {
+          poolRowErrors[idx]!.push('分配範圍必須落在所填 CIDR 的可用主機範圍內')
+        } else {
+          parsedPools.push({ start: su, end: eu })
+        }
+      }
+    })
+  }
+
+  let gatewayError = ''
+  const gwTrim = gateway.trim()
+  if (gwTrim) {
+    const gwNum = parseIpv4(gwTrim)
+    if (gwNum === null) {
+      gatewayError = '閘道 IP 格式不正確'
+    } else if (parsed) {
+      const gwu = gwNum >>> 0
+      if (gwu < parsed.firstHost || gwu > parsed.lastHost) {
+        gatewayError = '閘道 IP 必須落在所填 CIDR 的可用主機範圍內'
+      } else if (parsedPools.some(p => gwu >= p.start && gwu <= p.end)) {
+        gatewayError = '閘道 IP 不可落在分配範圍內'
+      }
+    }
+  }
+
+  const dnsValidation = validateDnsDrafts(dns, 4, maxDns)
+  const poolsValid = !poolBase.globalError && poolRowErrors.every(errs => errs.length === 0)
+  const valid = !nameError && !cidrError && poolsValid && !gatewayError && dnsValidation.valid
+
+  return {
+    valid,
+    nameError,
+    cidrError,
+    poolsGlobalError: poolBase.globalError,
+    poolRowErrors,
+    gatewayError,
+    dnsGlobalError: dnsValidation.globalError,
+    dnsRowErrors: dnsValidation.rowErrors,
+  }
+}

@@ -23,7 +23,7 @@ class BatchIpWorkerTests(unittest.TestCase):
         self.profile = dict(nodeUuid=node, nodeName='synthetic-ip-node', registeredNode=True, inventoryOnly=False,
                             bmcAddress='https://10.81.1.10', redfishSystemId='/redfish/v1/Systems/SYN',
                             bootInterface='ipxe', mac='02:00:00:00:81:01', ip='10.81.0.15',
-                            subnet='syn-subnet', network='syn-net', project='syn-project')
+                            subnet='00000000-0000-4000-8000-000000000081', network='syn-net', project='syn-project')
         p = self.profile
         self.api = FakeOpenStack(
             nodes=[dict(id=node, name=p['nodeName'], provision_state='available', power_state='power off',
@@ -34,7 +34,7 @@ class BatchIpWorkerTests(unittest.TestCase):
             network_ports=[dict(id=self.vif, network_id=p['network'], project_id=p['project'], mac_address=p['mac'],
                                 binding_vnic_type='baremetal', device_id=node,
                                 fixed_ips=[dict(subnet_id=p['subnet'], ip_address=p['ip'])])],
-            subnets=[dict(id=p['subnet'], network_id=p['network'], cidr='10.81.0.0/24', gateway_ip='10.81.0.1',
+            subnets=[dict(id=p['subnet'], ip_version=4, network_id=p['network'], cidr='10.81.0.0/24', gateway_ip='10.81.0.1',
                           allocation_pools=[dict(start='10.81.0.10', end='10.81.0.200')])],
             networks=[{'id': p['network'], 'project_id': p['project'], 'port_security_enabled': False,
                        'provider:network_type': 'flat', 'provider:physical_network': 'physnet1'}],
@@ -52,6 +52,16 @@ class BatchIpWorkerTests(unittest.TestCase):
     def execute(self, expected=None):
         return self.invoke('set_ip', jobId=self.job, expected=expected or self.preview()['observation'],
                            authorized=True, exclusiveWindow=True, releaseNetwork=True)
+
+    def test_cross_subnet_auto_match_and_release(self):
+        target=str(uuid.uuid4())
+        ip='10.82.0.15'
+        self.api.subnet_data[target]=dict(id=target,network_id=self.profile['network'],ip_version=4,
+            cidr='10.82.0.0/24',gateway_ip=None,allocation_pools=[dict(start=ip,end=ip)])
+        observed=self.preview(ip)['observation']
+        self.assertEqual(observed['subnetId'],target)
+        self.assertEqual(self.invoke('ip-preview',newIp=ip,newSubnetId=target)['observation'],observed)
+        self.assertEqual(self.execute(observed)['subnetId'],target)
 
     def mutations(self):
         return [call['op'] for call in self.api.calls if call['write']]
@@ -147,7 +157,7 @@ class BatchIpWorkerTests(unittest.TestCase):
         self.assertTrue(self.preview(self.profile['ip'])['ok'])
         conflict = str(uuid.uuid4())
         port = dict(self.api.network_port_data[self.vif], id=conflict,
-                    fixed_ips=[dict(subnet_id='syn-subnet', ip_address=self.new_ip)])
+                    fixed_ips=[dict(subnet_id='00000000-0000-4000-8000-000000000081', ip_address=self.new_ip)])
         self.api.network_port_data[conflict] = port
         self.assertEqual(self.preview()['reason'], 'IP_IN_USE_BY_PORT')
         self.assertEqual(self.mutations(), [])

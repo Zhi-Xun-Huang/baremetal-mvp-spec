@@ -177,7 +177,7 @@ export class Controller {
     const metadata = this.store.get('asset', { customer: '', site: '', rack: '', owner: '', notes: '' })
     const machine = { ...structuredClone(this.baseMachine), enrolled: this.store.get('enrolled', false), metadata }
     machine.bmcAddress=managementAddress(this.profile)
-    machine.deploymentIp=this.profile.ip;machine.pxeMac=this.profile.mac
+    machine.deploymentIp=this.profile.ip;machine.subnetId=this.profile.subnet;machine.pxeMac=this.profile.mac
     if (snapshot) Object.assign(machine, {
       provisionState: snapshot.node.provision_state, powerState: snapshot.node.power_state,
       lastError: snapshot.node.last_error, raidInterface: snapshot.node.raid_interface,

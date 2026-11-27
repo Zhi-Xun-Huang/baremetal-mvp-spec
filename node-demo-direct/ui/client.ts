@@ -51,12 +51,30 @@ export interface DeploySubnetInfo {
   dnsNameservers: string[]
   ipVersion: number
   allocationPools: DeploySubnetPool[]
+  isPrimary?: boolean
 }
 
 export interface DeploySubnetUsage {
   poolSize: number
   used: number
   free: number
+}
+
+export interface DeploySubnetSummary {
+  id: string
+  name: string
+  cidr: string
+  netmask: string
+  gatewayIp: string | null
+  dnsNameservers: string[]
+  ipVersion: number
+  allocationPools: DeploySubnetPool[]
+  usage: DeploySubnetUsage
+  machineCount: number
+  portCount: number
+  isPrimary: boolean
+  deletable: boolean
+  deleteBlockReason: string | null
 }
 
 export interface DeploySubnetPortMachine {
@@ -66,6 +84,7 @@ export interface DeploySubnetPortMachine {
 
 export interface DeploySubnetPort {
   ip: string
+  subnetId?: string
   portId: string
   deviceOwner: string
   deviceId: string
@@ -81,6 +100,8 @@ export interface DeploySubnetMachine {
   nodeUuid: string
   nodeName: string
   deployIp: string | null
+  subnetId?: string
+  inSelectedSubnet?: boolean
   bmcAddress: string | null
   deployIpInPool: boolean
 }
@@ -95,6 +116,8 @@ export interface DeploySubnetConfigDrive {
 }
 
 export interface DeploySubnetResponse {
+  primarySubnetId?: string
+  subnets?: DeploySubnetSummary[]
   subnet: DeploySubnetInfo
   poolsDigest: string
   usage: DeploySubnetUsage
@@ -105,11 +128,42 @@ export interface DeploySubnetResponse {
 }
 
 export interface DeploySubnetPoolsRequest {
+  subnetId?: string
   pools: DeploySubnetPool[]
   gatewayIp?: string | null
   dnsNameservers?: string[]
   expectedPoolsDigest: string
   confirmed: true
+}
+
+export interface DeploySubnetCreateRequest {
+  name: string
+  cidr: string
+  pools: DeploySubnetPool[]
+  gatewayIp?: string | null
+  dnsNameservers?: string[]
+  confirmed?: boolean
+}
+
+export interface DeploySubnetCreateResult {
+  ok: boolean
+  errors: DeploySubnetPoolIssue[]
+  warnings: DeploySubnetPoolIssue[]
+  subnet?: DeploySubnetInfo
+  netmask?: string
+  usage: DeploySubnetUsage
+  poolsDigest?: string
+}
+
+export interface DeploySubnetDeleteRequest {
+  expectedCidr: string
+  confirmed: true
+}
+
+export interface DeploySubnetDeleteResult {
+  ok: boolean
+  errors: DeploySubnetPoolIssue[]
+  warnings: DeploySubnetPoolIssue[]
 }
 
 export interface DeploySubnetPoolIssue {
@@ -148,6 +202,7 @@ export interface DeploySubnetPoolsApplyResponse extends DeploySubnetPoolsPreview
 
 export interface DeploySubnetPortDeleteRequest {
   expectedIp: string
+  subnetId?: string
   confirmed: true
 }
 
@@ -281,11 +336,29 @@ export const demoApi = {
   glanceImages: () => request<GlanceImageListResponse>('/images/glance'),
   approveGlanceImage: (input: ApproveGlanceImageRequest) => request<GlanceImageItem>('/images/approve', 'POST', input),
   revokeGlanceImage: (id: string) => request<unknown>('/images/' + encodeURIComponent(id) + '/revoke', 'POST', {}),
-  deploySubnet: () => networkRequest<DeploySubnetResponse>('/network/deploy-subnet', 'GET', undefined, '無法讀取部署網路狀態，請稍後重試。'),
+  deploySubnet: (subnetId?: string) =>
+    networkRequest<DeploySubnetResponse>(
+      '/network/deploy-subnet' + (subnetId ? '?subnetId=' + encodeURIComponent(subnetId) : ''),
+      'GET',
+      undefined,
+      '無法讀取部署網路狀態，請稍後重試。',
+    ),
   previewDeploySubnetPools: (input: DeploySubnetPoolsRequest) =>
     networkRequest<DeploySubnetPoolsPreviewResponse>('/network/deploy-subnet/pools/preview', 'POST', input, '無法預覽部署網路變更，請稍後重試。', true),
   applyDeploySubnetPools: (input: DeploySubnetPoolsRequest) =>
     networkRequest<DeploySubnetPoolsApplyResponse>('/network/deploy-subnet/pools', 'POST', input, '無法更新部署網路設定，請查看目前狀態後再試。', true),
+  previewCreateDeploySubnet: (input: Omit<DeploySubnetCreateRequest, 'confirmed'>) =>
+    networkRequest<DeploySubnetCreateResult>('/network/deploy-subnet/subnets/preview', 'POST', input, '無法預覽新增部署子網，請稍後重試。', true),
+  createDeploySubnet: (input: DeploySubnetCreateRequest & { confirmed: true }) =>
+    networkRequest<DeploySubnetCreateResult>('/network/deploy-subnet/subnets', 'POST', input, '無法建立部署子網，請查看目前狀態後再試。', true),
+  deleteDeploySubnet: (subnetId: string, input: DeploySubnetDeleteRequest) =>
+    networkRequest<DeploySubnetDeleteResult>(
+      '/network/deploy-subnet/subnets/' + encodeURIComponent(subnetId) + '/delete',
+      'POST',
+      input,
+      '無法刪除部署子網，請查看目前狀態後再試。',
+      true,
+    ),
   deleteDeploySubnetPort: (portId: string, input: DeploySubnetPortDeleteRequest) =>
     networkRequest<DeploySubnetPortDeleteResponse>(
       '/network/deploy-subnet/ports/' + encodeURIComponent(portId) + '/delete',

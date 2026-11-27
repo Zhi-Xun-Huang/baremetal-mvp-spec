@@ -32,10 +32,31 @@ class DeploySubnetTests(unittest.TestCase):
             req.update(expectedPoolsDigest=self.view['poolsDigest'],pools=[pool(11,16)])
         return run({**req,**kw},api=self.api,engine=None,emit=lambda _:None)
 
+    def test_secondary_lifecycle(self):
+        from fake_openstack import FakeOpenStack
+        self.api=FakeOpenStack(networks=[dict(id='net',subnets=['s'])],subnets=[self.subnet])
+        attrs=dict(profile=dict(network='net',subnet='s',project='owner'),cidr='10.1.0.0/24',
+                   name='secondary',pools=[dict(start='10.1.0.20',end='10.1.0.30')])
+        self.assertTrue(self.call('create-preview',**attrs)['result']['ok'])
+        result=self.call('create',**attrs)['result']
+        self.assertTrue(result['ok'],result)
+        sid=result['subnet']['id']
+        self.assertEqual(self.api.subnet_data[sid]['service_types'],['aidc:baremetal-static'])
+        self.assertEqual(self.call('create-preview',**dict(attrs,name='other'))['result']['errors'][0]['code'],'OVERLAPPING_SUBNET_CIDR')
+        view=self.call('read',subnetId=sid)['view']
+        self.assertEqual([s['id'] for s in view['subnets']],['s',sid])
+        self.assertFalse(view['machines'][0]['inSelectedSubnet'])
+        updated=self.call('update',subnetId=sid,expectedPoolsDigest=view['poolsDigest'],
+                          pools=attrs['pools'],dnsNameservers=['10.1.0.1'])['result']
+        self.assertTrue(updated['ok'],updated)
+        self.assertEqual(self.api.subnet_data[sid]['dns_nameservers'],['10.1.0.1'])
+        self.assertEqual(self.call('subnet-delete',subnetId='s',expectedCidr=self.subnet['cidr'])['result']['errors'][0]['code'],'PRIMARY_SUBNET_PROTECTED')
+        self.assertTrue(self.call('subnet-delete',subnetId=sid,expectedCidr=attrs['cidr'])['result']['ok'])
+
     def test_network_and_machine_projection(self):
         self.api.network_ports.assert_called_once_with(network_id='net')
         self.assertEqual(self.view['usage'],dict(poolSize=11,used=2,free=9))
-        self.assertEqual([p['machine'] and p['machine']['nodeName'] for p in self.view['ports']],['A','A',None,None])
+        self.assertEqual([p['machine'] and p['machine']['nodeName'] for p in self.view['ports']],['A','A',None])
         self.assertEqual(self.view['subnet']['dnsNameservers'],['192.0.2.2'])
         self.assertTrue(self.view['machines'][0]['deployIpInPool'])
 

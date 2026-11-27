@@ -28,8 +28,8 @@
 | 身分 | 適用範圍 |
 |---|---|
 | `daily` | Demo 專案的 application credential。一般節點讀取、電源、一般屬性及 Glance 映像查詢。 |
-| `network` | 選配，由 provisioning network 所屬專案提供 application credential，負責 Neutron network/subnet 讀取及 port 查詢、建立、刪除。未配置時相應操作回到 daily，其實際可見範圍仍由 Keystone 決定。 |
-| `onboard` | 依操作重新取得 system-scoped session。節點建立／刪除、涉及佈建網路的狀態轉換、VIF attach／detach、更新受限的電源策略；子網 allocation pools、DNS、gateway 寫入及跨節點 VIF 關聯核對也走此路徑。清理 port 前要能核對不同專案可能持有的關聯。 |
+| `network` | 選配，由 provisioning network 所屬專案提供 application credential，負責 Neutron network/subnet 清單與設定讀寫（含次要子網建立、更新、刪除）及 port 查詢、建立、刪除（Neutron 2025.1 SRBAC 對 `system_scope=all` 隱藏專案子網，故子網讀寫走專案憑證）。未配置時相應操作回到 daily，其實際可見範圍仍由 Keystone 決定。 |
+| `onboard` | 依操作重新取得 system-scoped session。節點建立／刪除、涉及佈建網路的狀態轉換、VIF attach／detach、更新受限的電源策略，以及跨節點 VIF 關聯核對（清理 port 或刪除次要子網前核對不同專案可能持有的關聯）走此路徑。 |
 
 ## IPA 回報與跑測映像
 
@@ -57,5 +57,5 @@
 
 - **批次**：`batch-*.mjs` 依動作預檢，凍結各成員與摘要，確認後保留節點，再依並行度逐台派發；入場與建立子工作前都可因狀態漂移而停止。`batch-auto-deploy.mjs` 可代已結束的輪次開新輪，串接準備、盤點與核定磁碟、擦除、按需重新盤點、選配設定 IP、網路準備及部署。交付仍經第 7 步。
 - **GPU 跑測**：單一入口按起始狀態選 available、manageable 或已部署的 active。active 先保存原系統資訊及 VIF，收尾時核對同一份備份，按需執行 `hold-reattach-vif` 並 adopt 回原系統。Level 0 啟動手動環境，待操作者收尾；Level 1～4 依所選級別執行 DCGM，從逐項報告判讀結果。工作完成與 GPU 通過是兩個獨立欄位。
-- **映像與 ConfigDrive**：`image-approvals.mjs` 將操作者核准與 Glance 識別、映像雜湊關聯，部署前重新核對。`configdrive.mjs` 驗證節點身分與內容，版本可選用、重用及在符合條件時清理。部署計畫綁定版本與 SHA。`deploy-subnet.mjs` 在 Neutron 寫入且讀回成功後保存 gateway、DNS 等預設值，供後續產生 ConfigDrive；既存版本與已開機 OS 不會因這次修改即時更新。
+- **映像、多子網與 ConfigDrive**：`image-approvals.mjs` 將操作者核准與 Glance 識別、映像雜湊關聯，部署前重新核對。`configdrive.mjs` 驗證節點身分與內容，版本可選用、重用及在符合條件時清理。部署計畫綁定版本與 SHA。同一 flat 佈建網路下支援多個 IPv4 L3 子網：新建次要子網標記 `service_types=['aidc:baremetal-static']`，避免 Ironic 動態建立無固定 IP 的 IPA 清洗／盤點 port 時誤抽次要子網，同時保留部署 VIF 靜態固定 IP 的 DHCP。`deploy-subnet.mjs` 依 `subnetId` 分別維護各子網回讀核實的 netmask、gateway、DNS 預設值，供單機與混合網段批次產生各自對應的 ConfigDrive；既存版本與已開機 OS 不會因後續修改即時更新。
 - **KVM**：`kvm-proxy.mjs` 由伺服器建立 BMC session；瀏覽器持短效單次 ticket，以 WebSocket 傳送 RFB。後續連線固定比對建立 session 時的憑證指紋。相同操作者與節點可重用閒置 session 最長 15 分鐘，BMC session token 留在後端。

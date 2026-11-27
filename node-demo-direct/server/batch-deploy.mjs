@@ -71,7 +71,10 @@ function captureDeployment(input, fleet, { ipaBaseline = currentIpa } = {}) {
   })
   let rendered
   try {
-    rendered = renderBatchConfigDrives({ templateUserData: input.template, nodes: members, namingRule: input.namingRule, defaults:fleet.deploySubnet?.defaults() })
+    // Members stay digest-stable; only the renderer sees each node's own subnet network.
+    const nodes = members.map(member => ({ ...member,
+      networkDefaults: fleet.deploySubnet?.defaultsFor(fleet.controllers.get(member.nodeUuid)?.profile.subnet) }))
+    rendered = renderBatchConfigDrives({ templateUserData: input.template, nodes, namingRule: input.namingRule, defaults:fleet.deploySubnet?.defaults() })
   } catch {
     throw batchError(400, 'BATCH_CONFIGDRIVE_INVALID', 'ConfigDrive 範本或命名設定無效')
   }

@@ -300,10 +300,18 @@ export function createApi(controller, {
     const imageRoute=path==='/demo-api/images/glance'||path==='/demo-api/images/approve'||Boolean(imageRevoke)
     const subnetPath='/demo-api/network/deploy-subnet'
     const deletePort=/^\/demo-api\/network\/deploy-subnet\/ports\/([\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12})\/delete$/i.exec(path)
-    const subnetRoute=!!deletePort || [subnetPath,subnetPath+'/pools',subnetPath+'/pools/preview'].includes(path)
+    const deleteSubnet=/^\/demo-api\/network\/deploy-subnet\/subnets\/([\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12})\/delete$/i.exec(path)
+    const subnetRoute=!!deletePort || !!deleteSubnet ||
+      [subnetPath,subnetPath+'/pools',subnetPath+'/pools/preview',subnetPath+'/subnets',subnetPath+'/subnets/preview'].includes(path)
     if (subnetRoute && !controller.deploySubnet) return send(404,{error:'部署子網服務無法使用'})
     if (req.method==='GET' && path===subnetPath) {
-      try { return send(200,await controller.deploySubnet.invoke('read')) }
+      let query
+      try { query=new URL(req.url,'http://localhost').searchParams } catch { return send(400,{error:'查詢參數無效'}) }
+      const subnetId=query.get('subnetId')
+      if ([...query.keys()].some(k=>k!=='subnetId') || query.getAll('subnetId').length>1 ||
+          (subnetId!==null && !/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(subnetId)))
+        return send(400,{error:'子網識別碼格式不符'})
+      try { return send(200,await controller.deploySubnet.invoke('read',{...(subnetId?{subnetId}:{})})) }
       catch { return send(502,{error:'無法讀取部署子網'}) }
     }
     const imageError=error=>send(error instanceof ImageApprovalError?error.status:500,
@@ -374,7 +382,16 @@ export function createApi(controller, {
           const result=await controller.deploySubnet.deletePort(deletePort[1],value,sessionUser??'local')
           return send(result.ok?200:409,result)
         }
+        if (deleteSubnet) {
+          const result=await controller.deploySubnet.deleteSubnet(deleteSubnet[1],value,sessionUser??'local')
+          return send(result.ok?200:409,result)
+        }
         if (path===subnetPath) return send(405,{error:'此端點只支援讀取'})
+        if (path===subnetPath+'/subnets' || path===subnetPath+'/subnets/preview') {
+          const write=path===subnetPath+'/subnets'
+          const result=await controller.deploySubnet.createSubnet(value,sessionUser??'local',write)
+          return send(!write?200:result.ok?201:409,result)
+        }
         const write=path===subnetPath+'/pools'
         const result=await controller.deploySubnet.check(value,sessionUser??'local',write)
         return send(write && !result.ok?409:200,result)

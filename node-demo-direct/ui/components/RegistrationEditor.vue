@@ -1,17 +1,47 @@
 <script setup lang="ts">
-import {onMounted,onBeforeUnmount,ref,watch} from 'vue'
+import {computed,onMounted,onBeforeUnmount,ref,watch} from 'vue'
 import {tr} from '../i18n'
 import {registrationApi} from '../onboarding-client'
-import {demoApi} from '../client'
+import {demoApi, type DeploySubnetSummary} from '../client'
+import {findSubnetForIp, formatSubnetPoolsText, isIpv4InCidr, normalizePoolList} from '../deploy-subnet-utils'
 import type {EnrollmentIdentity} from '../../contracts/onboarding'
 const props=defineProps<{pending?:boolean}>()
 const emit=defineEmits<{cancel:[];saved:[]}>()
 const input=ref<EnrollmentIdentity>({displayName:'',nodeName:'',bmcAddress:'',redfishSystemId:'',bootInterface:'ipxe',mac:'',ip:'',verifyCa:true}),loaded=ref(false),username=ref(''),password=ref(''),error=ref(''),busy=ref(false)
+const availableSubnets=ref<DeploySubnetSummary[]>([])
 const currentBoot=ref('ipxe')
 const plan=ref<{id:string;confirmation:string;expiresAt:string}>(),sent=ref(false)
 let active=true
+const selectedSubnet=computed<DeploySubnetSummary|null>(()=>availableSubnets.value.find(s=>s.id===input.value.subnetId)??availableSubnets.value[0]??null)
 watch(input,()=>{if(!sent.value){plan.value=undefined}},{deep:true})
-onMounted(async()=>{busy.value=true;try{const r=await registrationApi.read();if(active){currentBoot.value=r.bootInterface??'redfish-virtual-media';input.value={...r,bootInterface:'ipxe'};loaded.value=true}}catch(e){if(active)error.value=e instanceof Error?tr(e.message):tr('讀取失敗')}finally{busy.value=false}})
+watch(()=>input.value.ip,val=>{
+  if(availableSubnets.value.length>1&&val){
+    const matched=findSubnetForIp(val,availableSubnets.value)
+    if(matched&&matched.id!==input.value.subnetId)input.value.subnetId=matched.id
+  }
+})
+onMounted(async()=>{
+  busy.value=true
+  try{
+    const [r,subRes]=await Promise.all([
+      registrationApi.read(),
+      demoApi.deploySubnet().catch(()=>null),
+    ])
+    if(!active)return
+    if(subRes&&typeof subRes==='object'){
+      const list=Array.isArray(subRes.subnets)&&subRes.subnets.length
+        ?subRes.subnets
+        :subRes.subnet
+          ?[{...subRes.subnet,netmask:subRes.configDrive?.netmask??'',allocationPools:normalizePoolList(subRes.subnet.allocationPools),usage:subRes.usage??{poolSize:0,used:0,free:0},machineCount:subRes.machines?.length??0,portCount:subRes.ports?.length??0,isPrimary:true,deletable:false,deleteBlockReason:null}]
+          :[]
+      availableSubnets.value=list
+    }
+    currentBoot.value=r.bootInterface??'redfish-virtual-media'
+    const fallbackSubnet=r.subnetId||subRes?.primarySubnetId||availableSubnets.value[0]?.id||undefined
+    input.value={...r,bootInterface:'ipxe',...(fallbackSubnet?{subnetId:fallbackSubnet}:{})}
+    loaded.value=true
+  }catch(e){if(active)error.value=e instanceof Error?tr(e.message):tr('讀取失敗')}finally{busy.value=false}
+})
 onBeforeUnmount(()=>{active=false;username.value='';password.value=''})
 // Same basic form rules as NodeOnboarding.vue; the server validates again.
 function ipv4(value:string):boolean{
@@ -25,12 +55,17 @@ function validBmcAddress(value:string):boolean{
   }catch{return false}
 }
 function normalized(value:EnrollmentIdentity):EnrollmentIdentity{
-  return {...value,bmcAddress:value.bmcAddress.trim(),mac:value.mac.trim().toLowerCase(),ip:value.ip.trim()}
+  const trimmedSubnet=value.subnetId?.trim()
+  const base:EnrollmentIdentity={...value,bmcAddress:value.bmcAddress.trim(),mac:value.mac.trim().toLowerCase(),ip:value.ip.trim()}
+  if(trimmedSubnet)base.subnetId=trimmedSubnet
+  else delete base.subnetId
+  return base
 }
 function validate(value:EnrollmentIdentity):string{
   if(!validBmcAddress(value.bmcAddress))return tr('BMC 位址請使用 HTTPS 與 IPv4 位址，不要附加帳密或其他路徑。')
   if(!/^[0-9a-f]{2}(:[0-9a-f]{2}){5}$/.test(value.mac))return tr('請填寫完整網卡 MAC，例如六組以冒號分隔的十六進位數字。')
   if(!ipv4(value.ip))return tr('請填寫此機器預定使用的 IPv4 位址。')
+  if(selectedSubnet.value?.cidr&&!isIpv4InCidr(value.ip,selectedSubnet.value.cidr))return tr('預定部署 IP 不在所選部署子網 CIDR 內。')
   return ''
 }
 async function prepare(){
@@ -71,7 +106,25 @@ async function resolve(){busy.value=true;error.value='';try{await registrationAp
         <div v-if="currentBoot!=='ipxe'" class="field-help" data-testid="registration-boot-legacy">{{ tr('目前 Ironic 設定為 ')+currentBoot+tr('；儲存時會改為固定的 iPXE。') }}</div>
       </el-form-item>
       <el-form-item :label="tr('部署網卡 MAC（expected MAC）')"><el-input v-model="input.mac" autocomplete="off" data-testid="registration-mac" /></el-form-item>
-      <el-form-item :label="tr('預定部署 IPv4（Neutron 固定 IP）')"><el-input v-model="input.ip" autocomplete="off" data-testid="registration-ip" /></el-form-item>
+      <el-form-item v-if="availableSubnets.length" :label="tr('部署子網')">
+        <el-select v-model="input.subnetId" style="width: 100%" data-testid="registration-subnet">
+          <el-option
+            v-for="sub in availableSubnets"
+            :key="sub.id"
+            :value="sub.id"
+            :label="`${sub.name} (${sub.cidr})`"
+          />
+        </el-select>
+      </el-form-item>
+      <el-form-item :label="tr('預定部署 IPv4（Neutron 固定 IP）')">
+        <el-input v-model="input.ip" autocomplete="off" data-testid="registration-ip" />
+        <div v-if="selectedSubnet" class="field-help mono" data-testid="registration-subnet-hint">
+          {{ tr('子網 CIDR：{cidr} · 分配範圍：{pools}', {
+            cidr: selectedSubnet.cidr,
+            pools: formatSubnetPoolsText(selectedSubnet.allocationPools),
+          }) }}
+        </div>
+      </el-form-item>
       <el-checkbox v-model="input.verifyCa">{{ tr('驗證 BMC HTTPS 憑證') }}</el-checkbox>
       <p>{{ tr('帳密留白保留原值；更換時請同時填寫。變更 BMC 位址、MAC 或部署 IP 後，原盤點與磁碟核定失效，需重新盤點並重新核定磁碟。節點名稱不在此更換。') }}</p>
       <el-form-item :label="tr('BMC 帳號')"><el-input v-model="username" autocomplete="off" /></el-form-item>

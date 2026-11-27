@@ -28,6 +28,16 @@ const unavailable = () => batchError(404, 'BATCH_NOT_FOUND', '找不到指定全
 const actionFor = stage => stage === 'reinspect' ? 'inspect' : stage
 const iso = time => new Date(time).toISOString()
 const identity = ({ ip, registrationRevision, ...profile }) => batchDigest(profile)
+// batch_ip may move a member to its expected subnet; compare identity against the original one.
+const identityAt = (profile, member) => identity(member.originalSubnetId === undefined ? profile
+  : { ...profile, subnet: member.originalSubnetId })
+const expectedSubnet = member => member.expectedSubnetId ?? member.originalSubnetId
+// The IP stage runs when either the address or the deployment subnet changes.
+const ipChanges = member => member.originalIp !== member.expectedIp ||
+  (member.expectedSubnetId !== undefined && member.expectedSubnetId !== member.originalSubnetId)
+const ipMember = member => ({ nodeUuid: member.nodeUuid, ip: member.expectedIp,
+  ...(member.expectedSubnetId !== undefined && member.expectedSubnetId !== member.originalSubnetId ? { subnetId: member.expectedSubnetId } : {}) })
+const networkFor = (fleet, member, c) => fleet.deploySubnet?.defaultsFor(member.expectedSubnetId ?? c?.profile.subnet)
 const pairs = disks => disks.map(({ wwn, serial }) => [wwn, serial]).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
 const imageFor = (c, id) => {
   const catalog = c.store.get('catalog')
@@ -41,16 +51,18 @@ function parse(input, fleet) {
   const invalid = () => { throw batchError(400, 'BATCH_INPUT_INVALID', '請核對全自動部署的機器、儲存目標與 IP') }
   if (!only(input, ['imageId', 'template', 'namingRule', 'concurrency', 'members']) || !Array.isArray(input.members)) invalid()
   const members = input.members.map(member => {
-    if (!only(member, ['nodeUuid', 'storageMode', 'storageTarget', 'hostname', 'ip'])
+    if (!only(member, ['nodeUuid', 'storageMode', 'storageTarget', 'hostname', 'ip', 'subnetId'])
         || !['direct', 'raid1'].includes(member.storageMode)
-        || (member.ip !== undefined && normalizeBatchIPv4(member.ip) !== member.ip)) invalid()
-    const { storageMode, ip, ...deployment } = member
+        || (member.ip !== undefined && normalizeBatchIPv4(member.ip) !== member.ip)
+        || (member.subnetId !== undefined && !uuid(member.subnetId))) invalid()
+    const { storageMode, ip, subnetId, ...deployment } = member
     return deployment
   })
   const { members: parsed, ...rest } = parseBatchPlan({ ...input, members }, actionsFor(fleet).requireId('deploy'))
   return { ...rest, members: parsed.map((member, index) => ({ ...member,
     storageMode: input.members[index].storageMode,
     ...(input.members[index].ip === undefined ? {} : { ip: input.members[index].ip }),
+    ...(input.members[index].subnetId === undefined ? {} : { subnetId: input.members[index].subnetId.toLowerCase() }),
   })) }
 }
 
@@ -109,9 +121,12 @@ function controllerWithKv(controller, get) {
 }
 
 function autoStageGuard(member, stage, c, plan, binding, ipJobId, networkDefaults) {
-  const ip = stage === 'ready' || stage === 'deploy' ? member.expectedIp : member.originalIp
+  const moved = stage === 'ready' || stage === 'deploy'
+  const ip = moved ? member.expectedIp : member.originalIp
+  const subnet = moved ? expectedSubnet(member) : member.originalSubnetId
   if (!c || c.profile.nodeUuid !== member.nodeUuid || c.store.cycleNumber() !== member.cycleNumber
-      || identity(c.profile) !== member.identityHash || c.profile.ip !== ip
+      || identityAt(c.profile, member) !== member.identityHash || c.profile.ip !== ip
+      || (subnet !== undefined && c.profile.subnet !== subnet)
       || (c.profile.registrationRevision ?? null) !== (ipJobId ?? member.registrationRevision)) return drift()
   const node = c.store.get('snapshot')?.node
   if (stage === 'prepare' && (!member.prepareRequired || !canPrepareAvailable(node) ||
@@ -170,7 +185,12 @@ export class BatchAutoDeploy {
     await this.fleet.batchRefresh(ids)
     // Image reads are synthetic in tests and use the same catalogue as native deploy.
     await Promise.allSettled(ids.map(id => this.fleet.controllers.get(id)?.refreshImages()))
-    const changes = request.members.filter(m => m.ip !== undefined && m.ip !== this.fleet.controllers.get(m.nodeUuid)?.profile.ip)
+    const changes = request.members.flatMap(m => {
+      const profile = this.fleet.controllers.get(m.nodeUuid)?.profile
+      const moved = m.subnetId !== undefined && m.subnetId !== profile?.subnet
+      if ((m.ip === undefined || m.ip === profile?.ip) && !moved) return []
+      return [{ nodeUuid: m.nodeUuid, ip: m.ip ?? profile?.ip, ...(moved ? { subnetId: m.subnetId } : {}) }]
+    })
     return observeBatchIp(changes, this.fleet)
   }
 
@@ -243,6 +263,8 @@ export class BatchAutoDeploy {
       const initialNetwork = observed?.observation
       const ipNetwork = projectIpObservation(initialNetwork)
       const expectedIp = selected.ip ?? profile.ip
+      // The worker may place a new IP on another subnet even when none was named.
+      const expectedSubnetId = selected.subnetId ?? initialNetwork?.subnetId ?? profile.subnet
       if (!normalizeBatchIPv4(expectedIp) || !normalizeBatchMac(profile.mac) ||
           request.members.some(m => m.nodeUuid !== nodeUuid &&
             (m.ip ?? this.fleet.controllers.get(m.nodeUuid)?.profile.ip) === expectedIp))
@@ -251,18 +273,22 @@ export class BatchAutoDeploy {
         expectedCycleNumber, startCycleRequired, cycleNumber: expectedCycleNumber + Number(startCycleRequired),
         identityHash: identity(profile), registrationRevision: profile.registrationRevision ?? null,
         initialProvisionState: node?.provision_state ?? null, initialPowerState: node?.power_state ?? null, prepareRequired,
-        originalIp: profile.ip, expectedIp, storageMode: selected.storageMode, storageTarget: target,
+        originalIp: profile.ip, expectedIp,
+        ...(profile.subnet === undefined ? {} : { originalSubnetId: profile.subnet, expectedSubnetId }),
+        storageMode: selected.storageMode, storageTarget: target,
         disks: inventoryApproved ? structuredClone(disks) : [], image, imageHash: batchDigest(image),
         // Confirmation still rejects any replacement of the initial attachment.
         ...(initialNetwork?.oldVif ? { initialIpVif: initialNetwork.oldVif } : {}),
         ipNetworkHash: ipNetwork ? batchDigest(ipNetwork) : null,
         releaseNetwork: ipNetwork?.releaseNetwork === true }
-      const hash = configDrive(request.template, member, this.fleet.deploySubnet?.defaults())
+      const hash = configDrive(request.template, member, networkFor(this.fleet, member, c))
       if (!hash) add('BATCH_CONFIGDRIVE_INVALID', '無法產生部署 ConfigDrive')
       frozen.push({ ...member, configDriveSha256: hash })
       return { ...row, eligible: !reasons.length, reasons, provisionState: member.initialProvisionState,
         powerState: member.initialPowerState, diskCount: member.disks.length, prepareRequired, startCycleRequired,
-        originalIp: member.originalIp, expectedIp, releaseNetwork: member.releaseNetwork }
+        originalIp: member.originalIp, expectedIp,
+        ...(member.originalSubnetId === undefined ? {} : { originalSubnetId: member.originalSubnetId, expectedSubnetId }),
+        releaseNetwork: member.releaseNetwork }
     })
     return { eligible: nodes.every(row => row.eligible), nodes, members: frozen }
   }
@@ -440,9 +466,9 @@ export class BatchAutoDeploy {
   }
 
   checkMember(row, stage, nodeUuid, fleet = this.fleet) {
-    const member = row.plan.members.find(m => m.nodeUuid === nodeUuid)
-    return autoStageGuard(member, stage, fleet.controllers.get(nodeUuid), { ...row.plan, template: row.request.template },
-      row.state.inventory[nodeUuid], row.state.ipJobs[nodeUuid], fleet.deploySubnet?.defaults())
+    const member = row.plan.members.find(m => m.nodeUuid === nodeUuid), c = fleet.controllers.get(nodeUuid)
+    return autoStageGuard(member, stage, c, { ...row.plan, template: row.request.template },
+      row.state.inventory[nodeUuid], row.state.ipJobs[nodeUuid], networkFor(fleet, member, c))
   }
 
   exclude(row, stage, nodeUuid, reason) {
@@ -461,7 +487,7 @@ export class BatchAutoDeploy {
     const nativeMembers = selected.map(m => {
       if (stage === 'erase') return { nodeUuid: m.nodeUuid, storageMode: m.storageMode,
         ...(m.storageMode === 'raid1' ? { storageTarget: m.storageTarget } : {}) }
-      if (stage === 'ip') return { nodeUuid: m.nodeUuid, ip: m.expectedIp }
+      if (stage === 'ip') return ipMember(m)
       if (stage === 'deploy') return { nodeUuid: m.nodeUuid, storageTarget: m.storageTarget, hostname: m.hostname }
       return { nodeUuid: m.nodeUuid }
     })
@@ -484,6 +510,7 @@ export class BatchAutoDeploy {
             member.ip !== frozen.expectedIp || member.storageMode !== frozen.storageMode ||
             batchDigest(member.storageTarget) !== batchDigest(frozen.storageTarget)
           if (stage === 'ip') return member.newIp !== frozen.expectedIp || member.oldIp !== frozen.originalIp ||
+            (member.subnetId ?? frozen.originalSubnetId) !== expectedSubnet(frozen) ||
             member.releaseNetwork !== frozen.releaseNetwork || member.networkHash !== frozen.ipNetworkHash
           return false
         })
@@ -517,7 +544,7 @@ export class BatchAutoDeploy {
     if (stage === 'prepare' || stage === 'ip') {
       const excluded = new Set(row.state.excluded.map(m => m.nodeUuid))
       const unchanged = row.plan.members.filter(m => !excluded.has(m.nodeUuid) &&
-        (stage === 'prepare' ? !m.prepareRequired : m.originalIp === m.expectedIp))
+        (stage === 'prepare' ? !m.prepareRequired : !ipChanges(m)))
       if (unchanged.length) {
         row.state.steps.push({ stage, status: 'skipped', batchId: null })
         row.state.index++
@@ -565,7 +592,7 @@ export class BatchAutoDeploy {
     await Promise.allSettled(remainingIds.map(id => this.fleet.controllers.get(id)?.refreshImages()))
     // Read IP observations outside the database transaction; capture and native
     // confirmation recheck their binding against the synchronous current state.
-    const ipMembers = row.plan.members.filter(m => m.originalIp !== m.expectedIp).map(m => ({ nodeUuid:m.nodeUuid, ip:m.expectedIp }))
+    const ipMembers = row.plan.members.filter(ipChanges).map(ipMember)
     const observations = ['erase','reinspect'].includes(step.stage) && ipMembers.length
       ? await observeBatchIp(ipMembers, this.nativeFleet) : undefined
     if (this.stopped) return
@@ -621,7 +648,7 @@ export class BatchAutoDeploy {
         }
         let next = candidates
         if (stages[row.state.index] === 'ip') {
-          const changes = candidates.filter(m => m.originalIp !== m.expectedIp)
+          const changes = candidates.filter(ipChanges)
           if (changes.length) next = changes
           else {
             row.state.steps.push({ stage: 'ip', status: 'skipped', batchId: null })

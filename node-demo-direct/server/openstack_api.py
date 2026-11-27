@@ -11,7 +11,7 @@ OPERATIONS = {
     'get_node': False, 'find_node': False, 'nodes': False, 'ports': False,
     'port_groups': False, 'list_node_vifs': False, 'validate_node': False,
     'get_driver': False, 'get_port': False, 'network_ports': False,
-    'get_network': False, 'get_subnet': False, 'get_image': False, 'list_images': False,
+    'network_subnets': False, 'create_subnet': True, 'delete_subnet': True, 'get_network': False, 'get_subnet': False, 'get_image': False, 'list_images': False,
     'create_node': True, 'delete_node': True, 'create_port': True,
     'patch_node': True, 'patch_port': True, 'set_node_provision_state': True,
     'set_node_power_state': True, 'unset_node_maintenance': True,
@@ -31,7 +31,7 @@ ONBOARD = frozenset(('create_node', 'delete_node', 'get_driver',
 # Neutron port/subnet work on the provisioning network needs its owner project's member role
 # (Neutron 2025.1 SRBAC hides project-owned subnets from system-scoped tokens with 404).
 # Uses the `network` credential (with PUT /v2.0/subnets/* access rule) when configured.
-NETWORK = frozenset(('get_port', 'network_ports', 'get_network', 'get_subnet', 'create_network_port', 'delete_network_port', 'update_subnet_settings'))
+NETWORK = frozenset(('network_subnets','create_subnet','delete_subnet','get_port', 'network_ports', 'get_network', 'get_subnet', 'create_network_port', 'delete_network_port', 'update_subnet_settings'))
 PHASES = {
     'get_node':'baremetal.node.show','find_node':'baremetal.node.show','nodes':'baremetal.node.list',
     'ports':'baremetal.port.list','port_groups':'baremetal.port.list','list_node_vifs':'baremetal.node.vif.list',
@@ -41,7 +41,7 @@ PHASES = {
     'set_node_provision_state':'baremetal.node.set','set_node_power_state':'baremetal.node.power',
     'unset_node_maintenance':'baremetal.node.maintenance.unset','set_node_raid_config':'baremetal.node.set',
     'attach_vif_to_node':'baremetal.node.vif.attach','detach_vif_from_node':'baremetal.node.vif.detach',
-    'get_port':'port.show','network_ports':'port.list','get_network':'network.show','get_subnet':'subnet.show',
+    'network_subnets':'subnet.list','create_subnet':'subnet.create','delete_subnet':'subnet.delete','get_port':'port.show','network_ports':'port.list','get_network':'network.show','get_subnet':'subnet.show',
     'create_network_port':'port.create','delete_network_port':'port.delete','update_subnet_settings':'subnet.set','get_image':'image.show','list_images':'image.list',
     'fleet_vif_nodes':'baremetal.node.list','fleet_vifs':'baremetal.node.vif.list',
 }
@@ -56,7 +56,7 @@ class ApiFailure(RuntimeError):
         # The HTTP status code alone carries no credential and tells 403 from 409/412.
         self.status = status if isinstance(status, int) else None
         self.outcome = outcome or ('unknown' if write else 'failed')
-        service='neutron' if op in NETWORK or op=='update_subnet_settings' else 'glance' if op=='get_image' else 'ironic'
+        service='neutron' if op in NETWORK else 'glance' if op=='get_image' else 'ironic'
         self.context = {'phase': service+'.'+PHASES.get(op,'operation'), 'writeRequested': write,
                         'timeout': kind == 'timeout', 'outcome': self.outcome, 'httpStatus': self.status}
 
@@ -198,7 +198,7 @@ class OpenStackApi:
             if raw_response:
                 result.raise_for_status()
                 return None
-            if OPERATIONS[op] and op not in ('create_port','create_network_port'):
+            if OPERATIONS[op] and op not in ('create_port','create_network_port','create_subnet'):
                 # SDK often returns a full Node including driver_info secrets.
                 # C2 persists submit results: a mutation ACK must carry no Node.
                 return None
@@ -359,8 +359,18 @@ class OpenStackApi:
     def get_network(self, network):
         return self._invoke('get_network', 'network', 'get_network', network)
 
-    def get_subnet(self, subnet):
-        return self._invoke('get_subnet', 'network', 'get_subnet', subnet)
+    def network_subnets(self, **query):
+        return self._invoke('network_subnets', 'network', 'subnets', many=True, **query)
+
+    def create_subnet(self, **attrs):
+        return plain(self._invoke('create_subnet', 'network', 'create_subnet', **attrs))
+
+    def delete_subnet(self, subnet, *, revision=None):
+        kwargs = {'if_revision': revision} if revision is not None else {}
+        return self._invoke('delete_subnet','network','delete_subnet',subnet,ignore_missing=False,**kwargs)
+
+    def get_subnet(self, subnet, *, missing=False):
+        return self._invoke('get_subnet', 'network', 'get_subnet', subnet, missing=missing)
 
     def update_subnet_settings(self, subnet, changes, revision):
         if not changes or set(changes) - {'allocation_pools','dns_nameservers','gateway_ip'}:

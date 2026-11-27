@@ -20,7 +20,7 @@ export interface BatchPreflightResponse {
   nodes: BatchPreflightNode[]
 }
 export interface BatchNamingRule { prefix?: string; startIndex?: number; padWidth?: number }
-export interface BatchNodeInput { nodeUuid: string; ip: string; mac: string; hostname?: string; nodeName?: string }
+export interface BatchNodeInput { nodeUuid: string; ip: string; mac: string; hostname?: string; nodeName?: string; networkDefaults?: { netmask?: string; gateway?: string | null; dns?: string[]; mtu?: number } }
 // Private generator output. API plans expose only hostname, sha256 and sizeBytes.
 export interface BatchConfigDriveItem { nodeUuid: string; hostname: string; text: string; sha256: string; sizeBytes: number }
 export interface BatchConfigDriveResult { ok: boolean; errors: string[]; warnings: string[]; items: BatchConfigDriveItem[] | null }
@@ -115,18 +115,18 @@ export interface BatchErasePlan {
 }
 export type BatchErasePlanResponse = {eligible:false; nodes:BatchErasePreflightNode[]; plan:null}
   | {eligible:true; nodes:BatchErasePreflightNode[]; plan:BatchErasePlan};
-export interface BatchIpRequestMember { nodeUuid: string; ip: string }
+export interface BatchIpRequestMember { nodeUuid: string; ip: string; subnetId?: string }
 export type BatchIpPreflightRequest = { nodeUuids: string[] } | { members: BatchIpRequestMember[] };
 export interface BatchIpPreflightNode {
   nodeUuid: string; eligible: boolean; reasons: BatchPreflightIssue[]; warnings: BatchPreflightIssue[];
-  currentIp: string|null; networkAttached: boolean; subnetCidr: string|null; gatewayIp: string|null;
+  currentIp: string|null; currentSubnetId?: string|null; subnetId?: string|null; networkAttached: boolean; subnetCidr: string|null; gatewayIp: string|null;
   allocationPools: Array<{ start: string; end: string }>; provisionState: string|null; unchanged: boolean;
 }
 export interface BatchIpPreflightResponse { eligible: boolean; nodes: BatchIpPreflightNode[] }
 export interface BatchIpPlanRequest { members: BatchIpRequestMember[]; concurrency?: number }
 export interface BatchIpMember {
   nodeUuid: string; nodeName: string; cycleNumber: number; profileHash: string; snapshotHash: string;
-  oldIp: string; newIp: string; releaseNetwork: boolean; unchanged: boolean; networkHash: string;
+  oldIp: string; newIp: string; oldSubnetId?: string; subnetId?: string; releaseNetwork: boolean; unchanged: boolean; networkHash: string;
   warnings: BatchPreflightIssue[];
 }
 export interface BatchIpPlan {
@@ -174,17 +174,18 @@ export interface BatchAcceptResponse { results: BatchLocalResult[] }
 export interface BatchCycleResponse { results: BatchLocalResult[] }
 export interface BatchConfirmResponse { batchId: string }
 export interface BatchAutoDeployRequest extends Omit<BatchPlanRequest, 'members'> {
-  members: Array<BatchPlanRequest['members'][number] & { storageMode: StorageMode; ip?: string }>;
+  members: Array<BatchPlanRequest['members'][number] & { storageMode: StorageMode; ip?: string; subnetId?: string }>;
 }
 export interface BatchAutoDeployPreflightNode extends BatchInspectPreflightNode {
   provisionState?: string|null; powerState?: string|null; diskCount?: number;
-  originalIp?: string; expectedIp?: string; releaseNetwork?: boolean; prepareRequired?: boolean;
+  originalIp?: string; expectedIp?: string; originalSubnetId?: string; expectedSubnetId?: string; releaseNetwork?: boolean; prepareRequired?: boolean;
   startCycleRequired: boolean;
 }
 export interface BatchAutoDeployPreflightResponse { eligible: boolean; nodes: BatchAutoDeployPreflightNode[] }
 export interface BatchAutoDeployMember {
   nodeUuid: string; nodeName: string; hostname: string; mac: string; cycleNumber: number;
   identityHash: string; registrationRevision: string|null; originalIp: string; expectedIp: string;
+  originalSubnetId?: string; expectedSubnetId?: string;
   initialProvisionState: 'available'|'manageable'; initialPowerState: 'power off'; prepareRequired: boolean;
   startCycleRequired: boolean; expectedCycleNumber: number;
   storageMode: StorageMode; storageTarget: StorageTarget; releaseNetwork: boolean; ipNetworkHash: string|null;
@@ -280,17 +281,32 @@ export interface ApprovalDisk { wwn: string; serial: string; model: string; tran
 
 export interface DeploySubnetPool { start:string; end:string }
 export interface DeploySubnetUsage { poolSize:number; used:number; free:number }
+export interface DeploySubnetSummary {
+  id:string; name:string; cidr:string; netmask:string; gatewayIp:string|null; dnsNameservers:string[];
+  ipVersion:number; allocationPools:DeploySubnetPool[]; usage:DeploySubnetUsage;
+  machineCount:number; portCount:number; isPrimary:boolean; deletable:boolean; deleteBlockReason:string|null;
+}
 export interface DeploySubnetView {
+  primarySubnetId?:string
+  subnets?:DeploySubnetSummary[]
   configDrive:{gateway:string|null;dns:string[];netmask:string;source:'database'|'environment'}
   warnings:DeploySubnetIssue[]
-  subnet:{id:string; name:string; cidr:string; gatewayIp:string|null; dnsNameservers:string[]; ipVersion:number; allocationPools:DeploySubnetPool[]}
+  subnet:{id:string; name:string; cidr:string; gatewayIp:string|null; dnsNameservers:string[]; ipVersion:number; allocationPools:DeploySubnetPool[]; isPrimary?:boolean}
   poolsDigest:string
   usage:DeploySubnetUsage
-  ports:{ip:string; portId:string; deviceOwner:string; deviceId:string; name:string; status:string; machine:{nodeUuid:string;nodeName:string}|null; inPool:boolean; deletable:boolean; deleteBlockReason:string|null}[]
-  machines:{nodeUuid:string;nodeName:string;deployIp:string;bmcAddress:string;deployIpInPool:boolean}[]
+  ports:{ip:string; subnetId?:string; portId:string; deviceOwner:string; deviceId:string; name:string; status:string; machine:{nodeUuid:string;nodeName:string}|null; inPool:boolean; deletable:boolean; deleteBlockReason:string|null}[]
+  machines:{nodeUuid:string;nodeName:string;deployIp:string;subnetId?:string;inSelectedSubnet?:boolean;bmcAddress:string;deployIpInPool:boolean}[]
 }
-export interface DeploySubnetPoolsRequest { pools?:DeploySubnetPool[]; gatewayIp?:string; dnsNameservers?:string[]; expectedPoolsDigest:string; confirmed:boolean }
-export interface DeploySubnetPortDeleteRequest { expectedIp:string; confirmed:true }
+export interface DeploySubnetPoolsRequest { subnetId?:string; pools?:DeploySubnetPool[]; gatewayIp?:string|null; dnsNameservers?:string[]; expectedPoolsDigest:string; confirmed:boolean }
+export interface DeploySubnetCreateRequest { name:string; cidr:string; pools:DeploySubnetPool[]; gatewayIp?:string|null; dnsNameservers?:string[]; confirmed?:boolean }
+export interface DeploySubnetCreateResult {
+  ok:boolean; errors:DeploySubnetIssue[]; warnings:DeploySubnetIssue[];
+  subnet?:DeploySubnetView['subnet']; netmask?:string; usage:DeploySubnetUsage; poolsDigest?:string;
+  verifiedNetwork?:{gateway:string|null;dns:string[];netmask:string}
+}
+export interface DeploySubnetDeleteRequest { expectedCidr:string; confirmed:true }
+export interface DeploySubnetDeleteResult { ok:boolean; errors:DeploySubnetIssue[]; warnings:DeploySubnetIssue[] }
+export interface DeploySubnetPortDeleteRequest { expectedIp:string; subnetId?:string; confirmed:true }
 export interface DeploySubnetPortDeleteResult { ok:boolean; errors:DeploySubnetIssue[]; warnings:DeploySubnetIssue[] }
 export interface DeploySubnetIssue { code:string; message:string; ips?:string[] }
 export interface DeploySubnetSettings { pools:DeploySubnetPool[]; gatewayIp:string|null; dnsNameservers:string[] }
@@ -335,7 +351,7 @@ export interface DemoState {
   machine: {
     id: string; name: string; vendor: string; model: string; serial: string;
     managementIp: string; mac: string; bmcUrl: string; cpu: string; cpuThreads: number | null;
-    bmcAddress?: string | null; bmcMac?: string | null; deploymentIp?: string; pxeMac?: string;
+    bmcAddress?: string | null; bmcMac?: string | null; deploymentIp?: string; subnetId?: string; pxeMac?: string;
     memoryGiB: number | null; gpus: string[]; disks: Disk[]; provisionState: string;
     gpuDetails?: GpuDetail[];
     powerState: string; lastError: string | null; raidInterface: string; disablePowerOff: boolean;

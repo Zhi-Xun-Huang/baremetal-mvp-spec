@@ -373,3 +373,22 @@ test('batch list shows confirmed batches newest first with a default template an
   assert.deepEqual(listed.map(batch => batch.batchId), [batchId])
   assert.equal(JSON.stringify(listed).includes(input.template), false)
 })
+
+test('T163 mixed-subnet batch_deploy renders each ConfigDrive with its node subnet and keeps members digest-clean', t => {
+  const { fleet, nodes, input } = readyRig(t)
+  const secondary = 'bbbbbbbb-0000-4000-8000-00000000000b'
+  fleet.store.set(fleet.deploySubnet.networkKey, { gateway: '10.0.0.254', dns: ['10.0.0.4'], netmask: '255.255.254.0' })
+  fleet.store.set('deploySubnetObserved:' + secondary, { gateway: '10.0.8.1', dns: ['10.0.8.53'], netmask: '255.255.255.128' })
+  nodes[0].profile.subnet = fleet.deploySubnet.primarySubnetId
+  nodes[1].profile.subnet = secondary
+  const { plan } = fleet.batchPlan(input, 'operator')
+  assert.ok(plan.members.every(member => !('networkDefaults' in member)))
+  const drives = fleet.batchDatabase().plan(plan.id).plan.configDrives
+  const network = id => JSON.parse(drives.find(drive => drive.nodeUuid === id).text).network_data
+  const [first, second] = nodes.map(node => network(node.profile.nodeUuid))
+  assert.equal(first.networks[0].netmask, '255.255.254.0')
+  assert.equal(first.networks[0].routes[0].gateway, '10.0.0.254')
+  assert.equal(second.networks[0].netmask, '255.255.255.128')
+  assert.equal(second.networks[0].routes[0].gateway, '10.0.8.1')
+  assert.deepEqual(second.services, [{ type: 'dns', address: '10.0.8.53' }])
+})

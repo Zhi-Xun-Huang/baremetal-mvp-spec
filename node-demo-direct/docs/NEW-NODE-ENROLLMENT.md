@@ -11,7 +11,7 @@
    - 點選「**新增機器入庫**」，填寫顯示名稱、Ironic 節點名稱、HTTPS BMC IPv4 位址、Redfish System 路徑、BMC 帳號與密碼、部署網卡 MAC 與預定部署 IPv4。
    - **開機方式**：平台固定採用 `ipxe`（iPXE 網路開機）。
    - **TLS 憑證驗證**：預設驗證 BMC 憑證；僅在 BMC 使用自簽憑證時明確勾選「略過 CA 驗證」。
-   - **預定部署 IP**：入庫當下僅記錄於節點 profile，不會立即建立 Neutron Port 或寫入作業系統。
+   - **部署子網與預定部署 IP**：可選取目標部署子網（預設為主佈建子網）並填寫位於該子網內的預定部署 IPv4；入庫當下僅記錄於節點 profile，不會立即建立 Neutron Port 或寫入作業系統。
 3. **準備與確認入庫計畫**：
    - 按「**準備入庫計畫**」，核對名稱、MAC、BMC 位址與開機映像基準後，勾選「只建立 Ironic 節點與網卡」並送出。
    - 後端透過 OpenStack SDK 建立新 UUID 節點與實體 Ironic Port，寫入服務基準的 `deploy_kernel` / `deploy_ramdisk`；**不會**自動開機、`manage`、`clean`、建 RAID 或部署 OS。
@@ -38,7 +38,7 @@
 - **編輯入庫設定**：
   - 可修正顯示名稱、Redfish System ID、HTTPS 憑證驗證、BMC 帳密（留白代表維持原密碼，不會回讀舊密碼），以及 BMC 位址、部署網卡 MAC 與預定部署 IP（Ironic 節點名稱不可更換）。
   - 開啟編輯視窗時會即時讀取 Ironic 目前設定；若曾透過 CLI 修正，須於視窗中核對並儲存才會同步至平台 profile。
-  - **機器身分變更保護**：修改 MAC、預定部署 IP、BMC 位址或 Redfish System ID 視為機器身分變更——若節點仍掛有 VIF、已完成擦除／儲存配置或處於 `available`／`active`，會拒絕變更身分欄位；變更成功後，原有的盤點報告、磁碟核定與已存 ConfigDrive 均會失效，須重新盤點與核定。
+  - **機器身分變更保護**：修改 MAC、部署子網、預定部署 IP、BMC 位址或 Redfish System ID 視為機器身分變更——若節點仍掛有 VIF、已完成擦除／儲存配置或處於 `available`／`active`，會拒絕變更身分欄位；變更成功後，原有的盤點報告、磁碟核定與已存 ConfigDrive 均會失效，須重新盤點與核定。
   - 後端更新時先修改 Ironic Port 位址、再以 `add` / `replace` JSON Patch 更新節點 `driver_info`（寫入前重讀比對 digest，每步先存 receipt）。
 - **刪除機器**：
   - 僅刪除 Ironic 節點與其 Ironic Port 登錄；不刪除 Neutron Port、不開關機、不擦除硬碟。
