@@ -129,6 +129,7 @@ export interface DeploySubnetResponse {
 
 export interface DeploySubnetPoolsRequest {
   subnetId?: string
+  name?: string
   pools: DeploySubnetPool[]
   gatewayIp?: string | null
   dnsNameservers?: string[]
@@ -173,6 +174,7 @@ export interface DeploySubnetPoolIssue {
 }
 
 export interface DeploySubnetPreviewSnapshot {
+  name?: string
   pools: DeploySubnetPool[]
   gatewayIp?: string | null
   dnsNameservers?: string[]
@@ -181,6 +183,7 @@ export interface DeploySubnetPreviewSnapshot {
 export type DeploySubnetBeforeAfter = DeploySubnetPool[] | DeploySubnetPreviewSnapshot
 
 export interface DeploySubnetPreviewSettings {
+  name?: string
   gatewayIp: string | null
   dnsNameservers: string[]
 }

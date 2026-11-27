@@ -150,6 +150,8 @@ export function arraysEqual(a: string[], b: string[]): boolean {
 }
 
 export interface NormalizedPreviewSide {
+  hasName: boolean
+  name: string
   pools: DeploySubnetPool[]
   hasGateway: boolean
   gatewayIp: string | null
@@ -159,8 +161,10 @@ export interface NormalizedPreviewSide {
 
 export function normalizePreviewSnapshot(value: unknown, settings?: unknown): NormalizedPreviewSide {
   const extra = settings && typeof settings === 'object' ? (settings as Record<string, unknown>) : null
+  const extraHasName = Boolean(extra && 'name' in extra)
   const extraHasGateway = Boolean(extra && 'gatewayIp' in extra)
   const extraHasDns = Boolean(extra && 'dnsNameservers' in extra)
+  const extraName = extra && typeof extra.name === 'string' ? extra.name : ''
   const extraGateway = extra && typeof extra.gatewayIp === 'string' && extra.gatewayIp.trim() ? extra.gatewayIp : null
   const extraDns = extra && Array.isArray(extra.dnsNameservers)
     ? extra.dnsNameservers.filter((item): item is string => typeof item === 'string')
@@ -168,6 +172,8 @@ export function normalizePreviewSnapshot(value: unknown, settings?: unknown): No
 
   if (Array.isArray(value)) {
     return {
+      hasName: extraHasName,
+      name: extraHasName ? extraName : '',
       pools: normalizePoolList(value),
       hasGateway: extraHasGateway,
       gatewayIp: extraHasGateway ? extraGateway : null,
@@ -177,8 +183,12 @@ export function normalizePreviewSnapshot(value: unknown, settings?: unknown): No
   }
   if (value && typeof value === 'object') {
     const obj = value as Record<string, unknown>
+    const hasName = 'name' in obj || extraHasName
     const hasGateway = 'gatewayIp' in obj || extraHasGateway
     const hasDns = 'dnsNameservers' in obj || extraHasDns
+    const name = 'name' in obj
+      ? (typeof obj.name === 'string' ? obj.name : '')
+      : extraName
     const gatewayIp = 'gatewayIp' in obj
       ? (typeof obj.gatewayIp === 'string' && obj.gatewayIp.trim() ? obj.gatewayIp : null)
       : extraGateway
@@ -186,6 +196,8 @@ export function normalizePreviewSnapshot(value: unknown, settings?: unknown): No
       ? obj.dnsNameservers.filter((item): item is string => typeof item === 'string')
       : extraDns
     return {
+      hasName,
+      name,
       pools: normalizePoolList(obj),
       hasGateway,
       gatewayIp,
@@ -194,6 +206,8 @@ export function normalizePreviewSnapshot(value: unknown, settings?: unknown): No
     }
   }
   return {
+    hasName: extraHasName,
+    name: extraHasName ? extraName : '',
     pools: [],
     hasGateway: extraHasGateway,
     gatewayIp: extraHasGateway ? extraGateway : null,
@@ -338,6 +352,23 @@ export interface CreateSubnetDraftValidation {
   dnsRowErrors: string[]
 }
 
+export function validateSubnetNameDraft(raw: string, originalName = ''): string {
+  const trimmed = raw.trim()
+  if (!trimmed) {
+    return originalName.trim() || raw !== originalName ? '請填寫子網名稱' : ''
+  }
+  for (let i = 0; i < raw.length; i++) {
+    const code = raw.charCodeAt(i)
+    if (code < 32 || code === 127) {
+      return '子網名稱長度須為 1 至 64 字且不可含控制字元'
+    }
+  }
+  if (trimmed.length > 64) {
+    return '子網名稱長度須為 1 至 64 字且不可含控制字元'
+  }
+  return ''
+}
+
 export function validateCreateSubnetDrafts(
   name: string,
   cidr: string,
@@ -346,12 +377,7 @@ export function validateCreateSubnetDrafts(
   dns: string[],
   maxDns = 3,
 ): CreateSubnetDraftValidation {
-  const trimmedName = name.trim()
-  const nameError = !trimmedName
-    ? '請填寫子網名稱'
-    : trimmedName.length > 64 || /[\r\n\t]/.test(trimmedName)
-      ? '子網名稱長度須為 1 至 64 字且不可含控制字元'
-      : ''
+  const nameError = validateSubnetNameDraft(name, 'required')
 
   const { parsed, error: cidrError } = parseIpv4Cidr(cidr)
   const poolBase = validatePoolDrafts(pools, 4)

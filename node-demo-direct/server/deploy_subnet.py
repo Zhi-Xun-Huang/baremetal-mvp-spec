@@ -120,7 +120,7 @@ def observe(api, profile, machines, *, selected_subnet_id=None, show_delete=Fals
     if subnet['ip_version'] != 4 or any(a not in cidr or b not in cidr or a > b for a,b in ranges):
         raise ValueError('Invalid IPv4 deployment subnet')
     pools = wire(ranges)
-    digest = hashlib.sha256(json.dumps([subnet['id'], pools, subnet['gateway_ip'], subnet['dns_nameservers']], sort_keys=True).encode()).hexdigest()
+    digest = hashlib.sha256(json.dumps([subnet['id'], subnet.get('name') or '', pools, subnet['gateway_ip'], subnet['dns_nameservers']], sort_keys=True).encode()).hexdigest()
     vifs = vif_ids(api) if show_delete else None
     ports, local_ports = [], []
     all_ports = api.network_ports(network_id=profile['network'])
@@ -184,10 +184,19 @@ def validate(view, ports, request):
         result['errors'].append(dict(code=code, message=message, **detail))
     if request.get('expectedPoolsDigest') != view['poolsDigest']:
         issue('POOLS_DIGEST_CHANGED', '分配範圍已變更，請重新讀取')
+    name = subnet['name']
+    if 'name' in request:
+        raw_name = request.get('name')
+        if not isinstance(raw_name, str) or not 1 <= len(raw_name.strip()) <= 64 or any(ord(c) < 32 or ord(c) == 127 for c in raw_name):
+            issue('INVALID_SUBNET_NAME', '子網名稱長度須為 1 至 64 字且不可含控制字元')
+        else:
+            name = raw_name.strip()
+            if any(s['id'] != subnet['id'] and s['name'].casefold() == name.casefold() for s in view.get('subnets', [])):
+                issue('DUPLICATE_SUBNET_NAME', '子網名稱已存在於佈建網路')
     gw=request.get('gatewayIp',subnet['gatewayIp'])
     dns=request.get('dnsNameservers',subnet['dnsNameservers'])
-    result.update(beforeSettings=dict(gatewayIp=subnet['gatewayIp'],dnsNameservers=subnet['dnsNameservers']),
-                  afterSettings=dict(gatewayIp=gw,dnsNameservers=dns))
+    result.update(beforeSettings=dict(name=subnet['name'],gatewayIp=subnet['gatewayIp'],dnsNameservers=subnet['dnsNameservers']),
+                  afterSettings=dict(name=name,gatewayIp=gw,dnsNameservers=dns))
     try:
         if not isinstance(dns,list) or len(dns)>3:
             raise ValueError
@@ -327,9 +336,10 @@ def handle(api, profile, request, update_settings):
     if type(revision) is not int:
         return failed('SUBNET_REVISION_UNAVAILABLE','無法核對子網版本')
     try:
-        desired={'allocation_pools':result['after'],'gateway_ip':result['afterSettings']['gatewayIp'],
-                 'dns_nameservers':result['afterSettings']['dnsNameservers']}
-        before={'allocation_pools':result['before'],'gateway_ip':view['subnet']['gatewayIp'],'dns_nameservers':view['subnet']['dnsNameservers']}
+        desired={'name':result['afterSettings']['name'],'allocation_pools':result['after'],
+                 'gateway_ip':result['afterSettings']['gatewayIp'],'dns_nameservers':result['afterSettings']['dnsNameservers']}
+        before={'name':view['subnet']['name'],'allocation_pools':result['before'],
+                'gateway_ip':view['subnet']['gatewayIp'],'dns_nameservers':view['subnet']['dnsNameservers']}
         changes={k:v for k,v in desired.items() if before[k]!=v}
         if changes:
             update_settings(changes, revision)

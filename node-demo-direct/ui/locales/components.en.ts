@@ -1238,6 +1238,7 @@ const componentsEn: Record<string, string> = {
   '預定部署 IP 不在所選部署子網 CIDR 內。': 'Planned deployment IP is outside the selected deployment subnet CIDR.',
   '新 IP 與指定的部署子網不符': 'New IP does not match the selected deployment subnet',
   '部署子網尚未同步，請先到部署網路分頁讀取子網': 'Deployment subnet not synced yet; open the Deploy Network tab first',
+  '子網名稱已存在於佈建網路': 'Subnet name already exists on the provisioning network',
 }
 
 export default componentsEn

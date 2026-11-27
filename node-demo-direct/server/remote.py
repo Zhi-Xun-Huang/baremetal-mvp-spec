@@ -126,7 +126,7 @@ def api_call(kind,*args,timeout=90,write=False,missing=False,pass_fds=()):
         require(write and len(args)==5 and _PROFILE and (args[2]==_PROFILE['subnet'] or any(
                     s['id']==args[2] and s['network_id']==_PROFILE['network'] and s['ip_version']==4
                     for s in api_required().network_subnets(network_id=_PROFILE['network'])))
-                and isinstance(args[3],dict) and args[3] and not set(args[3])-{'allocation_pools','dns_nameservers','gateway_ip'}
+                and isinstance(args[3],dict) and args[3] and not set(args[3])-{'name','allocation_pools','dns_nameservers','gateway_ip'}
                 and type(args[4]) is int, 'UNSUPPORTED_API_OPERATION')
         WRITES=True
         return api_required().update_subnet_settings(args[2], args[3], args[4])

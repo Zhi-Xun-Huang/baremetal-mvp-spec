@@ -94,6 +94,10 @@ test('pool/settings writes target the selected subnet and a verified write beats
   await service.invoke('read')
   const input={subnetId:B,pools:[{start:'198.51.100.10',end:'198.51.100.20'}],expectedPoolsDigest:'v1',confirmed:true}
   assert.equal((await service.check({...input,subnetId:'bad'},'tester',true)).errors[0].code,'INVALID_REQUEST')
+  assert.equal((await service.check({...input,name:123},'tester',true)).errors[0].code,'INVALID_REQUEST')
+  const renamed=await service.check({...input,name:'rack-b-v2'},'tester',false)
+  assert.equal(renamed.ok,true)
+  assert.equal(calls.at(-1).payload.name,'rack-b-v2')
   const result=await service.check(input,'tester',true)
   assert.equal(result.ok,true)
   assert.equal(result.verifiedNetwork,undefined)
@@ -104,7 +108,7 @@ test('pool/settings writes target the selected subnet and a verified write beats
   await service.invoke('read')
   assert.equal(service.defaultsFor(B).gateway,'198.51.100.2','a later read does not override the verified write')
   const audit=db.prepare('SELECT subnet_id,result FROM deploy_subnet_audit ORDER BY id').all()
-  assert.deepEqual(audit.map(r=>[r.subnet_id,r.result]),[['invalid','INVALID_REQUEST'],[B,'verified']])
+  assert.deepEqual(audit.map(r=>[r.subnet_id,r.result]),[['invalid','INVALID_REQUEST'],[B,'INVALID_REQUEST'],[B,'verified']])
   // Without subnetId the primary key is written, as before.
   await service.check({...input,subnetId:undefined},'tester',true)
   assert.equal(fleet.store.get(service.networkKey).gateway,'198.51.100.2')

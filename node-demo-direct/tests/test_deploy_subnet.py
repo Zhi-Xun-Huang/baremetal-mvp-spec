@@ -47,9 +47,17 @@ class DeploySubnetTests(unittest.TestCase):
         self.assertEqual([s['id'] for s in view['subnets']],['s',sid])
         self.assertFalse(view['machines'][0]['inSelectedSubnet'])
         updated=self.call('update',subnetId=sid,expectedPoolsDigest=view['poolsDigest'],
-                          pools=attrs['pools'],dnsNameservers=['10.1.0.1'])['result']
+                          name='secondary-renamed',pools=attrs['pools'],dnsNameservers=['10.1.0.1'])['result']
         self.assertTrue(updated['ok'],updated)
+        self.assertEqual(self.api.subnet_data[sid]['name'],'secondary-renamed')
         self.assertEqual(self.api.subnet_data[sid]['dns_nameservers'],['10.1.0.1'])
+        dup=self.call('preview',subnetId=sid,expectedPoolsDigest=updated['poolsDigest'],
+                      name='LAB',pools=attrs['pools'])['result']
+        self.assertEqual(dup['errors'][0]['code'],'DUPLICATE_SUBNET_NAME')
+        for bad_name in ['','   ','a'*65,'bad\x00name']:
+            bad=self.call('preview',subnetId=sid,expectedPoolsDigest=updated['poolsDigest'],
+                          name=bad_name,pools=attrs['pools'])['result']
+            self.assertEqual(bad['errors'][0]['code'],'INVALID_SUBNET_NAME')
         self.assertEqual(self.call('subnet-delete',subnetId='s',expectedCidr=self.subnet['cidr'])['result']['errors'][0]['code'],'PRIMARY_SUBNET_PROTECTED')
         self.assertTrue(self.call('subnet-delete',subnetId=sid,expectedCidr=attrs['cidr'])['result']['ok'])
 

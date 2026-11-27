@@ -300,15 +300,24 @@ async function setupMultiSubnetApi(page: Page) {
       return
     }
     if (path === 'network/deploy-subnet/pools/preview' || path === 'network/deploy-subnet/pools') {
-      const payload = (body ?? {}) as { pools?: Array<{ start: string; end: string }> }
+      const payload = (body ?? {}) as { subnetId?: string; name?: string; pools?: Array<{ start: string; end: string }> }
+      const current = subnets.find(s => s.id === (payload.subnetId ?? SUBNET_PRIMARY_ID))
+      if (path === 'network/deploy-subnet/pools' && current && typeof payload.name === 'string' && payload.name.trim()) {
+        subnets = subnets.map(s => (s.id === current.id ? { ...s, name: payload.name!.trim() } : s))
+      }
+      const hasName = typeof payload.name === 'string'
       await route.fulfill({
         status: 200,
         json: {
           ok: true,
           errors: [],
           warnings: [],
-          before: payload.pools ?? [],
-          after: payload.pools ?? [],
+          before: hasName ? { name: current?.name ?? '', pools: payload.pools ?? [] } : (payload.pools ?? []),
+          after: hasName ? { name: payload.name ?? '', pools: payload.pools ?? [] } : (payload.pools ?? []),
+          ...(hasName ? {
+            beforeSettings: { name: current?.name ?? '', gatewayIp: current?.gatewayIp ?? null, dnsNameservers: current?.dnsNameservers ?? [] },
+            afterSettings: { name: payload.name ?? '', gatewayIp: current?.gatewayIp ?? null, dnsNameservers: current?.dnsNameservers ?? [] },
+          } : {}),
           usage: { poolSize: 41, used: 0, free: 41 },
           poolsDigest: 'digest-updated',
         },
@@ -466,12 +475,20 @@ test.describe('T164 Multi-Subnet UI Workflows', () => {
       confirmed: true,
     })
 
-    // Editing this secondary subnet passes subnetId in preview request
+    // Editing this secondary subnet renames it and passes subnetId + name in preview & apply requests
     await page.getByTestId('deploy-subnet-edit-open').click()
+    await expect(page.getByTestId('subnet-name-input')).toHaveValue('tenant-b-subnet')
+    await page.getByTestId('subnet-name-input').fill('tenant-b-renamed')
     await page.getByTestId('deploy-subnet-preview').click()
+    await expect(page.getByTestId('preview-before-name')).toContainText('tenant-b-subnet')
+    await expect(page.getByTestId('preview-after-name')).toContainText('tenant-b-renamed')
     const editPreviewReq = requests.filter(r => r.path === 'network/deploy-subnet/pools/preview').at(-1)
-    expect((editPreviewReq?.body as { subnetId?: string })?.subnetId).toBe(SUBNET_NEW_ID)
-    await page.getByTestId('deploy-subnet-cancel').click()
+    expect((editPreviewReq?.body as { subnetId?: string; name?: string })?.subnetId).toBe(SUBNET_NEW_ID)
+    expect((editPreviewReq?.body as { subnetId?: string; name?: string })?.name).toBe('tenant-b-renamed')
+    await page.getByTestId('deploy-subnet-confirm-checkbox').click()
+    await page.getByTestId('deploy-subnet-submit').click()
+    await expect(page.getByTestId('deploy-subnet-edit-dialog')).not.toBeVisible()
+    await expect(page.getByTestId('subnet-name')).toHaveText('tenant-b-renamed')
 
     // Delete unused secondary subnet -> switches back to primary
     await expect(page.getByTestId('deploy-subnet-delete-open')).toBeEnabled()

@@ -297,7 +297,7 @@ export interface DeploySubnetView {
   ports:{ip:string; subnetId?:string; portId:string; deviceOwner:string; deviceId:string; name:string; status:string; machine:{nodeUuid:string;nodeName:string}|null; inPool:boolean; deletable:boolean; deleteBlockReason:string|null}[]
   machines:{nodeUuid:string;nodeName:string;deployIp:string;subnetId?:string;inSelectedSubnet?:boolean;bmcAddress:string;deployIpInPool:boolean}[]
 }
-export interface DeploySubnetPoolsRequest { subnetId?:string; pools?:DeploySubnetPool[]; gatewayIp?:string|null; dnsNameservers?:string[]; expectedPoolsDigest:string; confirmed:boolean }
+export interface DeploySubnetPoolsRequest { subnetId?:string; name?:string; pools?:DeploySubnetPool[]; gatewayIp?:string|null; dnsNameservers?:string[]; expectedPoolsDigest:string; confirmed:boolean }
 export interface DeploySubnetCreateRequest { name:string; cidr:string; pools:DeploySubnetPool[]; gatewayIp?:string|null; dnsNameservers?:string[]; confirmed?:boolean }
 export interface DeploySubnetCreateResult {
   ok:boolean; errors:DeploySubnetIssue[]; warnings:DeploySubnetIssue[];
@@ -309,9 +309,9 @@ export interface DeploySubnetDeleteResult { ok:boolean; errors:DeploySubnetIssue
 export interface DeploySubnetPortDeleteRequest { expectedIp:string; subnetId?:string; confirmed:true }
 export interface DeploySubnetPortDeleteResult { ok:boolean; errors:DeploySubnetIssue[]; warnings:DeploySubnetIssue[] }
 export interface DeploySubnetIssue { code:string; message:string; ips?:string[] }
-export interface DeploySubnetSettings { pools:DeploySubnetPool[]; gatewayIp:string|null; dnsNameservers:string[] }
+export interface DeploySubnetSettings { name?:string; pools:DeploySubnetPool[]; gatewayIp:string|null; dnsNameservers:string[] }
 export interface DeploySubnetPoolsResult {
-  beforeSettings?:{gatewayIp:string|null;dnsNameservers:string[]}; afterSettings?:{gatewayIp:string|null;dnsNameservers:string[]}
+  beforeSettings?:{name?:string;gatewayIp:string|null;dnsNameservers:string[]}; afterSettings?:{name?:string;gatewayIp:string|null;dnsNameservers:string[]}
   ok:boolean; errors:DeploySubnetIssue[]; warnings:DeploySubnetIssue[]; before:DeploySubnetPool[]|DeploySubnetSettings; after:DeploySubnetPool[]|DeploySubnetSettings; unchanged?:boolean
   usage:DeploySubnetUsage; poolsDigest?:string
 }

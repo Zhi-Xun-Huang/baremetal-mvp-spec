@@ -29,6 +29,7 @@ import {
   validateDnsDrafts,
   validateGatewayDraft,
   validatePoolDrafts,
+  validateSubnetNameDraft,
 } from '../deploy-subnet-utils'
 
 const MAX_DNS_SERVERS = 3
@@ -279,6 +280,8 @@ interface DraftDnsRow {
 let draftRowSeq = 0
 let dnsRowSeq = 0
 const editOpen = ref(false)
+const draftName = ref('')
+const initialName = ref('')
 const draftPools = ref<DraftPoolRow[]>([])
 const draftGateway = ref('')
 const draftDns = ref<DraftDnsRow[]>([])
@@ -294,6 +297,9 @@ const digestStale = ref(false)
 const confirmed = ref(false)
 
 const ipVersion = computed(() => data.value?.subnet.ipVersion ?? 4)
+const nameValidationError = computed(() =>
+  validateSubnetNameDraft(draftName.value, initialName.value),
+)
 const draftValidation = computed(() =>
   validatePoolDrafts(
     draftPools.value.map(row => ({ start: row.start, end: row.end })),
@@ -311,11 +317,15 @@ const dnsValidation = computed(() =>
   ),
 )
 const allDraftsValid = computed(() =>
-  draftValidation.value.valid && !gatewayValidationError.value && dnsValidation.value.valid,
+  !nameValidationError.value && draftValidation.value.valid && !gatewayValidationError.value && dnsValidation.value.valid,
 )
 
 const previewBefore = computed(() => normalizePreviewSnapshot(preview.value?.before, preview.value?.beforeSettings))
 const previewAfter = computed(() => normalizePreviewSnapshot(preview.value?.after, preview.value?.afterSettings))
+const previewNameChanged = computed(() =>
+  (previewBefore.value.hasName || previewAfter.value.hasName) && previewBefore.value.name !== previewAfter.value.name,
+)
+const showPreviewName = computed(() => previewNameChanged.value)
 const showPreviewGateway = computed(() => previewBefore.value.hasGateway || previewAfter.value.hasGateway)
 const showPreviewDns = computed(() => previewBefore.value.hasDns || previewAfter.value.hasDns)
 const previewGatewayChanged = computed(() =>
@@ -348,6 +358,8 @@ function invalidatePreview() {
 function openEditDialog() {
   if (!data.value || props.busy || loading.value) return
   const existing = data.value.subnet.allocationPools
+  initialName.value = data.value.subnet.name ?? ''
+  draftName.value = data.value.subnet.name ?? ''
   draftPools.value = existing.length
     ? existing.map(pool => ({ key: ++draftRowSeq, start: pool.start, end: pool.end }))
     : [{ key: ++draftRowSeq, start: '', end: '' }]
@@ -370,6 +382,8 @@ function closeEditDialog() {
 }
 
 function onEditDialogClosed() {
+  draftName.value = ''
+  initialName.value = ''
   draftPools.value = []
   draftGateway.value = ''
   draftDns.value = []
@@ -417,6 +431,11 @@ function buildUpdateRequest(): DeploySubnetPoolsRequest {
     pools: draftPools.value.map(row => ({ start: row.start.trim(), end: row.end.trim() })),
     expectedPoolsDigest: expectedPoolsDigest.value,
     confirmed: true,
+  }
+  const origName = initialName.value.trim()
+  const nextName = draftName.value.trim()
+  if (nextName !== origName) {
+    req.name = nextName
   }
   const origGateway = (initialGatewayIp.value ?? '').trim()
   const nextGateway = draftGateway.value.trim()
@@ -1247,6 +1266,26 @@ async function onConfirmDeleteSubnet() {
           </div>
         </el-alert>
 
+        <!-- Subnet Name -->
+        <div class="subnet-editor-section">
+          <div class="subnet-editor-head">
+            <label class="subnet-editor-label" for="subnet-name-field">{{ tr('子網名稱') }}</label>
+          </div>
+          <el-input
+            id="subnet-name-field"
+            v-model="draftName"
+            :placeholder="tr('例如 tenant-a-subnet')"
+            :aria-label="tr('子網名稱')"
+            maxlength="64"
+            :disabled="previewing || submitting"
+            data-testid="subnet-name-input"
+            @input="onDraftInput"
+          />
+          <div v-if="nameValidationError" class="subnet-inline-error" data-testid="subnet-name-error">
+            {{ tr(nameValidationError) }}
+          </div>
+        </div>
+
         <!-- Allocation Pools -->
         <div class="subnet-editor-section">
           <div class="subnet-editor-head">
@@ -1398,6 +1437,10 @@ async function onConfirmDeleteSubnet() {
           <div class="subnet-preview-diff">
             <div class="subnet-diff-card" data-testid="preview-before">
               <div class="subnet-diff-label">{{ tr('修改前') }}</div>
+              <div v-if="showPreviewName" class="subnet-diff-group" data-testid="preview-before-name">
+                <div class="subnet-diff-sublabel">{{ tr('子網名稱') }}</div>
+                <div class="subnet-diff-val mono">{{ previewBefore.name || '—' }}</div>
+              </div>
               <div class="subnet-diff-group">
                 <div class="subnet-diff-sublabel">{{ tr('分配範圍') }}</div>
                 <div class="subnet-pool-tags">
@@ -1425,6 +1468,15 @@ async function onConfirmDeleteSubnet() {
 
             <div class="subnet-diff-card is-after" data-testid="preview-after">
               <div class="subnet-diff-label">{{ tr('修改後') }}</div>
+              <div
+                v-if="showPreviewName"
+                class="subnet-diff-group"
+                :class="{ 'is-changed': previewNameChanged }"
+                data-testid="preview-after-name"
+              >
+                <div class="subnet-diff-sublabel">{{ tr('子網名稱') }}</div>
+                <div class="subnet-diff-val mono">{{ previewAfter.name || '—' }}</div>
+              </div>
               <div class="subnet-diff-group">
                 <div class="subnet-diff-sublabel">{{ tr('分配範圍') }}</div>
                 <div class="subnet-pool-tags">

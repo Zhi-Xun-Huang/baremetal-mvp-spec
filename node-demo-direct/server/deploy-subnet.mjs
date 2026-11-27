@@ -128,9 +128,10 @@ export class DeploySubnet {
         audit=this.db.prepare(`INSERT INTO deploy_subnet_audit(who,at,subnet_id,result)
           VALUES(?,?,?,'checking')`).run(who,new Date().toISOString(),targetSubnetId ?? 'invalid').lastInsertRowid
       }
-      if (Object.keys(body).some(k=>!['subnetId','pools','gatewayIp','dnsNameservers','expectedPoolsDigest','confirmed'].includes(k)) ||
+      if (Object.keys(body).some(k=>!['subnetId','name','pools','gatewayIp','dnsNameservers','expectedPoolsDigest','confirmed'].includes(k)) ||
           !targetSubnetId ||
-          !['pools','gatewayIp','dnsNameservers'].some(k=>Object.hasOwn(body,k)) || typeof body.expectedPoolsDigest!=='string' ||
+          (Object.hasOwn(body,'name') && typeof body.name!=='string') ||
+          !['name','pools','gatewayIp','dnsNameservers'].some(k=>Object.hasOwn(body,k)) || typeof body.expectedPoolsDigest!=='string' ||
           (write && body.confirmed!==true)) {
         result=reject(issue('INVALID_REQUEST','請核對分配範圍、版本與確認欄位'))
       } else {
@@ -162,7 +163,7 @@ export class DeploySubnet {
           // Keep the HTTP status Neutron returned (e.g. SUBNET_UPDATE_REJECTED:403); it holds no secret.
           auditResult(result),audit)
     }
-    if (('gatewayIp' in body || 'dnsNameservers' in body) && result.beforeSettings) {
+    if (('name' in body || 'gatewayIp' in body || 'dnsNameservers' in body) && result.beforeSettings) {
       return {...result,before:{pools:result.before,...result.beforeSettings},after:{pools:result.after,...result.afterSettings}}
     }
     return result
