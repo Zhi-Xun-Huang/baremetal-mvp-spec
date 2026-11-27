@@ -41,7 +41,7 @@ class DeploySubnetTests(unittest.TestCase):
         result=self.call('create',**attrs)['result']
         self.assertTrue(result['ok'],result)
         sid=result['subnet']['id']
-        self.assertEqual(self.api.subnet_data[sid]['service_types'],['compute:aidc-static'])
+        self.assertEqual(self.api.subnet_data[sid]['service_types'],['compute:aidc-static','network:distributed'])
         self.assertEqual(self.call('create-preview',**dict(attrs,name='other'))['result']['errors'][0]['code'],'OVERLAPPING_SUBNET_CIDR')
         view=self.call('read',subnetId=sid)['view']
         self.assertEqual([s['id'] for s in view['subnets']],['s',sid])

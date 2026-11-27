@@ -7,6 +7,7 @@ from urllib.parse import urlsplit
 from openstack_api import ApiFailure
 
 STATIC_SERVICE_TYPE = 'compute:aidc-static'
+STATIC_SERVICE_TYPES = [STATIC_SERVICE_TYPE, 'network:distributed']
 
 
 def address(value):
@@ -289,10 +290,11 @@ def create(api,profile,req,view):
     try:
         created=api.create_subnet(name=name,network_id=profile['network'],project_id=profile['project'],ip_version=4,
             cidr=str(network),allocation_pools=subnet['allocationPools'],gateway_ip=gw,dns_nameservers=dns,
-            enable_dhcp=True,service_types=[STATIC_SERVICE_TYPE])
+            enable_dhcp=True,service_types=list(STATIC_SERVICE_TYPES))
         latest,_,_=observe(api,profile,req['machines'],selected_subnet_id=created['id'])
         actual=api.get_subnet(created['id'])
-        if (actual.get('service_types')==[STATIC_SERVICE_TYPE]
+        if (set(actual.get('service_types') or ())==set(STATIC_SERVICE_TYPES)
+                and len(actual.get('service_types') or ())==len(STATIC_SERVICE_TYPES)
                 and actual.get('enable_dhcp',actual.get('is_dhcp_enabled')) is True
                 and actual.get('project_id')==profile['project']
                 and all(latest['subnet'][k]==v for k,v in subnet.items())):
