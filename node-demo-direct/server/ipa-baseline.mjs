@@ -10,19 +10,21 @@
 export const currentIpa = Object.freeze({
   kernel:'abd94f54-82a4-4cbc-851e-8772e5deccb6',
   kernelSha512:'96c8545315ef81223a4279908e1464abc43931d9524e9d4156e6c106c2f9b7d66682ff005433cf33484f0530c76c9863514f2647b57a5e84a7ffb78327c81a7e',
-  // ironic-deploy-ramdisk-ubuntu-24.04-inventory-gpu-v035-report-upload-nvme-mpath-20261130-r5:
-  // r4 plus 16-byte Linux SCSI SATA model truncation match (EXSE4A0960GBRM2- vs EXSE4A0960GBRM2-00-DST061)
-  // and scoped leaf-to-root LVM thin-pool/thin/striped dmsetup remove teardown.
-  ramdisk:'8f8d52ed-3630-4766-8dea-d02cce6774b6',
-  ramdiskSha512:'a2b3291c6badf70dd5f27ce9fdd957f8da645919ffcdacaf31da875864c654ed68a6fa98d4200a3992f08bc581f3e20ad2002acf4982773d66997d27d6ec855d',
-  label:'IPA 0.3.5＋GPU 盤點＋報告上傳＋NVMe 多路徑＋SATA/LVM Thin（2026-11-30 r5）',
+  // ironic-deploy-ramdisk-ubuntu-24.04-inventory-gpu-v035-report-upload-nvme-mpath-20261130-r6:
+  // r5 plus holder-aware LVM open-count teardown (T170): a map's open count must equal its
+  // in-scope parent LVM maps (leaf 0), so thin-pool tmeta/tdata/tpool no longer stop as
+  // DM_OPEN_OR_UNKNOWN. Only aidc_storage/teardown.py changed; offline chroot-verified.
+  ramdisk:'88a4d307-17b8-4997-a79c-cd2a9d72d8d0',
+  ramdiskSha512:'15cd69c7adbd34ed9dbbd2d21a1d3b7f4c9024d810fae95590431f9de3471dd167263cb2bee20cd1feaec53cc9fe697e0dc0fa3d9280f20e667df1a1877a4fc9',
+  label:'IPA 0.3.5＋GPU 盤點＋報告上傳＋NVMe 多路徑＋SATA/LVM Thin（2026-11-30 r6）',
   raidTargetBindingVersion:'aidc-os-raid-target/v1',
-  revision:'ipa-v035-sata-thin-r5-20261130-8f8d52ed',
+  revision:'ipa-v035-lvm-open-r6-20261130-88a4d307',
 })
 
 // Ramdisks this project published and assigned before. A node still carrying
 // one of them is moved to `currentIpa`; any other value stops for the operator.
 export const previousRamdisks = Object.freeze([
+  '8f8d52ed-3630-4766-8dea-d02cce6774b6', // SATA/LVM thin r5 (2026-11-30; thin-pool lower maps blocked as DM_OPEN_OR_UNKNOWN)
   '70406ef3-caee-4ef5-a163-34c66fa14dd2', // NVMe multipath r4 (2026-11-05; >16-char SATA model & LVM thin-pool blocked)
   'cf5e2931-e24a-4bab-9917-831987a4b66b', // NVMe multipath r3 (2026-11-05; 130-controller list blocked)
   '7bfe3c5f-a989-4f29-a581-55e714c79d4b', // NVMe multipath r2 (2026-11-05; dual-port NMIC still blocked)
