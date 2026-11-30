@@ -39,6 +39,55 @@ class Safety(unittest.TestCase):
         clean_vif_patch=patch.object(remote,'release_recycle_vif')
         self.clean_vif=clean_vif_patch.start()
         self.addCleanup(clean_vif_patch.stop)
+    def test_mixed_erase_evidence(self):
+        from contextlib import ExitStack
+        from copy import deepcopy
+
+        sata, nvme = 'ata_sanitize_block_erase', 'nvme_format_user_data_erase'
+        self.p['disks'] += [dict(d, transport='sata', model='Synthetic SATA', serial='SATA-'+str(i), wwn='0xsynthetic'+str(i))
+                            for i, d in enumerate(self.p['disks'])]
+        results = []
+        for disk in reversed(self.p['disks']):
+            ata = disk['transport'] == 'sata'
+            evidence = dict(status='SD0', last_success=True) if ata else dict(command_exit=0)
+            results.append(dict(wwn=disk['wwn'], method=sata if ata else nvme, status='completed',
+                                evidence=dict(evidence, partition_check='empty', signature_check='empty')))
+        cases = [
+            (0, 'last_success', False), (0, 'last_success', None), (0, 'status', 'SD2'),
+            (0, 'evidence', results[2]['evidence']), (2, 'command_exit', None),
+            (2, 'command_exit', False), (2, 'command_exit', 1), (2, 'method', 'unknown'),
+            (2, 'method', None), (1, 'signature_check', 'present'), (0, 'evidence', []),
+            (0, 'row', dict(results[2], wwn=results[0]['wwn'])),
+            (2, 'row', dict(results[0], wwn=results[2]['wwn'])),
+        ]
+        for case in [None, *cases]:
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as folder, ExitStack() as stack:
+                rows = deepcopy(results)
+                if case:
+                    i, key, value = case
+                    if key == 'row':
+                        rows[i] = value
+                    else:
+                        target = rows[i] if key in ('method', 'evidence') else rows[i]['evidence']
+                        if value is None:
+                            del target[key]
+                        else:
+                            target[key] = value
+                report = dict(node_uuid=self.p['nodeUuid'], run_id='synthetic', erase_executed=True,
+                              status='completed', results=rows)
+                stack.enter_context(patch.multiple(remote, BATCH=Path(folder), _REPORT_SOURCE=type('Source', (), {'read': lambda: None})()))
+                for name, value in [('manageable', self.n), ('set_clean_policy', None), ('api_call', None),
+                                    ('archive_inventory', (inventory(self.p), None)), ('uploaded_report', report)]:
+                    stack.enter_context(patch.object(remote, name, return_value=value))
+                path = Path(folder)/'disk-clean-report.json'
+                if case:
+                    with self.assertRaisesRegex(RuntimeError, '^ERASE_EVIDENCE_INCOMPLETE$'):
+                        remote.clean(self.p, True, inventory(self.p))
+                    self.assertFalse(path.exists())
+                else:
+                    remote.clean(self.p, True, inventory(self.p))
+                    self.assertEqual(json.loads(path.read_text()), report)
+
     def test_import_does_not_execute(self):
         self.assertFalse(remote.WRITES);self.assertIsNone(remote.BATCH)
     def test_storage_selection_binds_only_known_stable_identities(self):

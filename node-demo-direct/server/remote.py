@@ -1031,9 +1031,21 @@ def clean(p,erase=False,artifact=None,storage_mode='direct'):
             r=reports[0]
         require(r.get('erase_executed') is True and len(r.get('results',[]))==len(p['disks']),'ERASE_RESULT_NOT_COMPLETE')
         require({x.get('wwn') for x in r['results']}=={d['wwn'] for d in p['disks']},'ERASE_RESULT_DISKS_CHANGED')
-        require(all(x.get('status')=='completed' and x.get('evidence',{}).get('command_exit')==0
-                    and x['evidence'].get('partition_check')=='empty'
-                    and x['evidence'].get('signature_check')=='empty' for x in r['results']),'ERASE_EVIDENCE_INCOMPLETE')
+        transports = {disk['wwn']: disk.get('transport') for disk in p['disks']}
+        def erase_evidence_ok(row):
+            evidence = row.get('evidence')
+            if (row.get('status') != 'completed' or not isinstance(evidence, dict)
+                    or evidence.get('partition_check') != 'empty' or evidence.get('signature_check') != 'empty'):
+                return False
+            method = row.get('method')
+            transport = transports[row['wwn']]
+            if transport == 'sata' and method == 'ata_sanitize_block_erase':
+                return evidence.get('status') == 'SD0' and evidence.get('last_success') is True
+            if transport == 'nvme' and method == 'nvme_format_user_data_erase':
+                code = evidence.get('command_exit')
+                return type(code) is int and code == 0
+            return False
+        require(all(erase_evidence_ok(row) for row in r['results']), 'ERASE_EVIDENCE_INCOMPLETE')
         save(BATCH/'disk-clean-report.json',r)
         result['eraseReport']={'node_uuid':r['node_uuid'],'run_id':r['run_id'],'status':r['status'],
                               'erase_executed':True,'disk_count':len(p['disks']),'report_sha256':hashlib.sha256(json.dumps(r,sort_keys=True).encode()).hexdigest()}

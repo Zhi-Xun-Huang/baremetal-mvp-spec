@@ -610,6 +610,7 @@ class RoundTwo(unittest.TestCase):
         report['run_id']=upload['runs']['erase']['runId'] if erase and 'inventory' in upload['runs']['erase']['tokens'] else upload['runs']['inspect']['runId']
         er={'node_uuid':p['nodeUuid'],'run_id':upload['runs']['erase']['runId'],
             'status':'completed','erase_executed':True,'results':[{'wwn':d['wwn'],'status':'completed',
+            'method':'nvme_format_user_data_erase',  # test_remote.profile() disks are NVMe (T174)
             'evidence':{'command_exit':0,'partition_check':'empty','signature_check':'empty'}} for d in p['disks']]}
         source=source_factory(report,er,calls)
         def main(request):
