@@ -1,7 +1,7 @@
 from copy import deepcopy
 import unittest
 from aidc_storage.core import Blocked
-from aidc_storage.teardown import plan_teardown
+from aidc_storage.teardown import is_supported_lvm_uuid, parse_lvm_dm_table, plan_teardown
 
 
 VG = 'AAAAAA-AAAA-AAAA-AAAA-AAAA-AAAA-AAAAAA'
@@ -23,6 +23,59 @@ def fixture():
 
 
 class TeardownTests(unittest.TestCase):
+    def test_cinder_pool(self):
+        snapshot = fixture()
+        disk, _, _, template = snapshot['devices']
+        disks = [dict(disk, kname=f'nvme{i}n1', path=f'/dev/nvme{i}n1', majmin=f'259:{i}',
+                      holders=[]) for i in range(4)]
+        paths = [d['path'] for d in disks]
+        rows = disks.copy()
+        layout = [('linear', 'tmeta', disks[:1]), ('striped', 'tdata', disks),
+                  ('thin-pool', 'tpool', [4, 5]), ('linear', 'pool', [6]),
+                  ('thin', '', [6]), ('thin', '', [6])]
+        for i, (target, suffix, parents) in enumerate(layout):
+            parents = [rows[p] if isinstance(p, int) else p for p in parents]
+            name = f'dm-{i}'
+            for parent in parents:
+                parent['holders'].append(name)
+            dm = dict(template['dm'], name=f'cinder--volumes-lv{i}', targets=[target],
+                      uuid='LVM-' + VG.replace('-', '') + str(i)*32 + ('-'+suffix if suffix else ''),
+                      table_deps=[p['majmin'] for p in parents])
+            rows.append(dict(template, dm=dm, kname=name, path='/dev/'+name, majmin=f'253:{i}',
+                             parents=[p['kname'] for p in parents], holders=[]))
+        snapshot['devices'] = rows
+        snapshot['vgs'][0].update(pv_paths=paths, pv_count=4)
+        order = [a['kname'] for a in plan_teardown(snapshot, paths)['actions']]
+        self.assertEqual(order, ['dm-3','dm-4','dm-5','dm-2','dm-0','dm-1'])
+        with self.assertRaises(Blocked):
+            plan_teardown(snapshot, paths[:-1])
+        for key, value in [('mountpoints', ['/data']), ('open_count', 1)]:
+            bad = deepcopy(snapshot)
+            leaf = bad['devices'][-1]
+            (leaf['dm'] if key == 'open_count' else leaf)[key] = value
+            with self.assertRaises(Blocked):
+                plan_teardown(bad, paths)
+
+    def test_dm_table(self):
+        rows = {'8:0':dict(kind='disk',size_bytes=4096), '8:1':dict(kind='disk',size_bytes=4096),
+                '253:0':dict(kind='lvm'), '253:1':dict(kind='lvm')}
+        for table, deps in [('linear 8:0 0',['8:0']), ('striped 2 4 8:0 4 8:1 4',['8:0','8:1']),
+                            ('thin-pool 253:1 253:0 128 0',['253:0','253:1']),
+                            ('thin 253:0 12 8:1',['253:0','8:1'])]:
+            self.assertEqual(parse_lvm_dm_table(['0 8 '+table],4096,rows),
+                             dict(targets=[table.split()[0]],table_deps=deps))
+        for table in ['linear 8:0 1','striped 2 4 8:0 5 8:1 0','thin 8:0 1',
+                      'thin-pool 253:1 8:0 128','thin 253:0 bad','thin 253:0 2 8:9',
+                      'thin-pool 253:0 253:0 128','striped 3 1 8:1 0','linear 8:0',
+                      'crypt x','snapshot x','raid x','cache x']:
+            with self.subTest(table=table), self.assertRaises(Blocked):
+                parse_lvm_dm_table(['0 8 '+table],4096,rows)
+        for line, reason in [('1 8 linear 8:0 0','HOLE_OR_OVERLAP'),('0 7 linear 8:0 0','SIZE_MISMATCH')]:
+            with self.assertRaisesRegex(Blocked,reason):
+                parse_lvm_dm_table([line],4096,rows)
+        for suffix in ['-real','-cow','-thin','-tmeta-extra']:
+            self.assertFalse(is_supported_lvm_uuid('LVM-'+'a'*64+suffix))
+
     def test_exact_unmounted_linear_lvm_deactivation_only(self):
         snapshot = fixture()
         original = deepcopy(snapshot)
@@ -73,7 +126,7 @@ class TeardownTests(unittest.TestCase):
 
     def test_unknown_crypt_thin_raid_multipath_not_torn_down(self):
         for kind, target in [('crypt', 'crypt'), ('mpath', 'multipath'), ('raid1', 'raid'),
-                             ('lvm', 'thin'), ('lvm', 'snapshot'), ('lvm', 'striped')]:
+                             ('lvm', 'cache'), ('lvm', 'snapshot'), ('lvm', 'raid')]:
             snapshot = fixture()
             snapshot['devices'][-1]['kind'] = kind
             snapshot['devices'][-1]['dm']['targets'] = [target]

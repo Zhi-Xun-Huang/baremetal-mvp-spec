@@ -11,6 +11,18 @@ import uuid
 from aidc_storage.core import (Blocked, ansible_handoff, compile_plan, digest,
                                os_raid_config, simulate, stamp, verify_current)
 from aidc_storage.demo import inputs, erase_inputs
+from aidc_storage.core import sata_model_matches
+
+
+class SataModelTests(unittest.TestCase):
+    def test_identify_and_inventory(self):
+        model = 'EXSE4A0960GBRM2-00-DST061'
+        for a,b in [(model, model[:16]), (model, model), ('  short  ', 'short'),
+                    ('123456789012345 more', '123456789012345')]:
+            self.assertTrue(sata_model_matches(a,b))
+        for a,b in [(model,model[:8]), (model,model[:15]+'X'), ('short','sho'),
+                    ('',' '), (None,model), (model,True), (42,42)]:
+            self.assertFalse(sata_model_matches(a,b))
 
 NOW = datetime(2030, 1, 2, 3, 4, 5, tzinfo=timezone.utc)
 

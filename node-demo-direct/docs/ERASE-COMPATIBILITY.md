@@ -22,7 +22,7 @@ IPA 的 `aidc_disk_clean` 在送出 `NVMe Format` 或 `ATA Sanitize` 之前，�
 | **單埠／雙埠拓樸** | 雙埠企業級 NVMe（`CMIC` 多控制器）在 Linux 原生 multipath 下，裝置路徑位於 `/sys/devices/virtual/nvme-subsystem/...` | `NVME_TOPOLOGY_UNKNOWN` |
 | **Namespace 共享屬性** | 出廠預設為可共享（`NMIC=1`）的 namespace | `SHARED_NAMESPACE_NOT_ALLOWED` |
 | **子系統控制器** | 同一 NVMe 子系統在本機看到兩個以上控制器 | `OTHER_OR_UNKNOWN_SUBSYSTEM_CONTROLLER` |
-| **SATA 安全狀態** | 不支援 Sanitize、處於 BIOS 凍結（`frozen`）或設有安全密碼 | `SATA_IDENTITY_CAPABILITY_OR_STATE_BLOCKED` |
+| **SATA 安全狀態** | 不支援所需 Sanitize、Sanitize 已凍結（SD1），或 ATA Security 已啟用或鎖定 | `SATA_IDENTITY_CAPABILITY_OR_STATE_BLOCKED` |
 | **連接拓樸** | 經由 RAID 卡、HBA 虛擬化或未受支援的擴充路徑呈現為虛擬碟 | `SATA_TOPOLOGY_UNSUPPORTED`、`DISK_PATH_UNSUPPORTED` |
 | **既有儲存堆疊** | 仍存在啟用中的 LVM、md RAID、掛載點、swap 或 holders | `ACTIVE_STORAGE_STACK`、`MOUNTED`、`HAS_HOLDERS`、`ACTIVE_SWAP` |
 | **韌體回報一致性** | 識別欄位空白、格式不符，或前後兩次查詢結果不一致 | `NVME_CONTROLLER_IDENTITY_MISMATCH`、`NVME_CONTROLLER_CHANGED_DURING_SCOPE_QUERY` |
@@ -52,4 +52,5 @@ IPA 的 `aidc_disk_clean` 在送出 `NVMe Format` 或 `ATA Sanitize` 之前，�
 ## 4. 目前仍維持阻擋的邊界情境
 
 - 可共享 namespace（`NMIC≠0`）若在本機同時看得到兩個以上控制器（例如雙埠同時接在同一台主機）、已啟用 SR-IOV VF（`sriov_numvfs > 0`），或有任何次要虛擬控制器在線，一律拒絕擦除。
-- SATA 硬碟若處於 BIOS `frozen` 狀態，目前不會自動執行休眠喚醒解除凍結，會直接回報 `SATA_IDENTITY_CAPABILITY_OR_STATE_BLOCKED` 交由操作員處理。
+- ATA Security 的 `frozen` 限制傳統 Security Erase。ATA Sanitize Block Erase 另行核對 Sanitize 狀態（SD0）、支援能力及 Security 是否啟用或鎖定。
+- SATA 型號比對接受完整 IDENTIFY 型號，或 Linux SCSI MODEL 的前 16 字元（去除兩端空白）。例如 `EXSE4A0960GBRM2-00-DST061` 可對應 `EXSE4A0960GBRM2-`。WWN、序號及容量仍須核對。

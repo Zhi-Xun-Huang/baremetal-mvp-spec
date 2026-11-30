@@ -22,6 +22,14 @@ class Blocked(ValueError):
     """Invalid/ambiguous input; do not retry with a weaker policy."""
 
 
+def sata_model_matches(identify_model, inventory_model):
+    if not isinstance(identify_model, str) or not isinstance(inventory_model, str):
+        return False
+    ident, inv = identify_model.strip(), inventory_model.strip()
+    return bool(ident and inv) and (ident == inv or
+            (len(ident) > 16 and len(inv) <= 16 and ident[:16].strip() == inv))
+
+
 def require(condition, message):
     if not condition:
         raise Blocked(message)

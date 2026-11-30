@@ -62,6 +62,20 @@ def sdk_patch_value(text):
     try:return json.loads(text)
     except (ValueError,TypeError):return text
 
+def audited_codes():
+    # The storage-kit's audited fixed reason vocabulary; nothing else may name a failure.
+    try:from aidc_storage.diagnostics import FIXED_CODES
+    except Exception:return frozenset()
+    return FIXED_CODES
+
+_CLEAN_STOPPED=re.compile(r'\bAIDC disk-clean stopped:\s*([A-Z][A-Z0-9_]{1,63})\b')
+
+def clean_stop_code(raw):
+    """Only an audited FIXED_CODES literal leaves provider last_error; never its text."""
+    if not isinstance(raw,str):return None
+    m=_CLEAN_STOPPED.search(raw)
+    return m.group(1) if m and m.group(1) in audited_codes() else None
+
 def wait_state(node_id, expected, *, deadline_s, submit, name, power=False):
     global _STEP_SEQ,_LAST_STEP
     require(_ENGINE is not None, 'JOB_ENGINE_REQUIRED')
@@ -80,6 +94,11 @@ def wait_state(node_id, expected, *, deadline_s, submit, name, power=False):
         raw=n.get('last_error')
         known=bool(raw) and _RECOVERED_ERROR is not None and raw==_RECOVERED_ERROR
         observed['last_error']='RECOVERED' if known else 'PRESENT' if raw else None
+        # IPA's aidc_disk_clean stops with 'AIDC disk-clean stopped: <CODE>; ...'. Keep
+        # only that validated literal; the raw provider text stays in memory here.
+        if name=='clean' and not power and not known:
+            code=clean_stop_code(raw)
+            if code:observed['clean_reason']=code
         return observed
     def failure_error(n):
         return n.get('last_error') not in (None,'RECOVERED')
@@ -96,7 +115,12 @@ def wait_state(node_id, expected, *, deadline_s, submit, name, power=False):
             if failure_error(n) and seen_target[0]:return 'failed:CLI_WRITE_RESULT_UNCERTAIN'
             return False
         if failure_error(n) or (str(state).endswith('failed') or state=='error'):
-            return 'failed:DEPLOY_FAILED_RETAIN_OS_AND_EVIDENCE' if expected=='active' else 'failed:CLI_WRITE_RESULT_UNCERTAIN'
+            if expected=='active':return 'failed:DEPLOY_FAILED_RETAIN_OS_AND_EVIDENCE'
+            # A clean that Ironic reports failed is deterministic, not an uncertain write.
+            if name=='clean':
+                code=n.get('clean_reason')
+                return 'failed:'+(code if code in audited_codes() else 'CLEAN_STEP_FAILED')
+            return 'failed:CLI_WRITE_RESULT_UNCERTAIN'
         return False
     last_state=[None]
     def on_poll(observed):
@@ -113,6 +137,10 @@ def wait_state(node_id, expected, *, deadline_s, submit, name, power=False):
             outcome='rejected' if result.get('writeApplied') is False or result.get('reason')=='OPENSTACK_WRITE_REJECTED' else result.get('outcome','unknown'))
         if expected=='active':
             failure.args=('DEPLOY_FAILED_RETAIN_OS_AND_EVIDENCE' if result.get('outcome')=='failed' else 'DEPLOY_STATUS_WAIT_TIMEOUT_NO_RETRY',)
+        elif name=='clean' and not power and failure.outcome=='failed':
+            # Timeout/unknown/rejected keep CLI_WRITE_RESULT_UNCERTAIN; only a seen failure is named.
+            code=result.get('reason')
+            failure.args=(code if code in audited_codes() else 'CLEAN_STEP_FAILED',)
         raise failure
     # I3 completes await; lifecycle readback verification follows engine done.
     require(done(read()) is True,'DEPLOYMENT_STATE_DRIFTED' if expected=='active' else 'LIVE_STATE_DRIFTED')
@@ -886,6 +914,48 @@ def archive_inventory(p,run_id,started):
             continue
     raise RuntimeError('MATCHING_FRESH_INVENTORY_ARCHIVE_NOT_FOUND')
 
+def failed_erase_report(p,erase_run):
+    """Best-effort read of the uploaded aidc-disk-clean/v1 checkpoint; never raises."""
+    if _REPORT_SOURCE is None or not callable(getattr(_REPORT_SOURCE,'read',None)):return None
+    try:
+        r=_REPORT_SOURCE.read(p['nodeUuid'],erase_run,'erase')
+        if isinstance(r,dict) and isinstance(r.get('report'),dict):
+            from aidc_storage.core import digest
+            r=r['report'] if r.get('sha256')==digest(r['report']) else None
+    except Exception:
+        return None  # Missing, unverified or mismatched: fall back to the Ironic code.
+    if (isinstance(r,dict) and r.get('node_uuid')==p['nodeUuid'] and r.get('run_id')==erase_run
+            and r.get('schema_version')=='aidc-disk-clean/v1'):
+        return r
+    return None
+
+def explain_erase_failure(p,erase_run,failure):
+    codes=audited_codes()
+    report=failed_erase_report(p,erase_run)
+    if report is not None:
+        reason=report.get('reason') if report.get('reason') in codes else None
+        if BATCH is not None and not (BATCH/'disk-clean-failed-report.json').exists():
+            save(BATCH/'disk-clean-failed-report.json',report)
+        stage=report.get('diagnostic_stage')
+        stage=stage if isinstance(stage,str) and re.fullmatch(r'[a-z0-9-]{1,32}',stage) else None
+        plan=report.get('plan');members=plan.get('members') if isinstance(plan,dict) else None
+        members=members.get('data') if isinstance(members,dict) else None
+        index=report.get('probe_index');disk=None
+        if type(index) is int and isinstance(members,list) and 1<=index<=len(members) and isinstance(members[index-1],dict):
+            # Display only the trusted profile entry for a WWN the plan named.
+            disk=next((d for d in p['disks'] if d['wwn']==members[index-1].get('wwn')),None)
+        detail=[x for x in (reason,('階段 '+stage+('#%d'%index if type(index) is int else '')) if stage else None,
+                            ' '.join(str(v) for v in (disk.get('model'),disk['wwn']) if v) if disk else None) if x]
+        text='；'.join(detail)
+        if report.get('status')=='blocked-before-mutation' and report.get('erase_executed') is False:
+            event('磁碟擦除於寫入前安全阻擋（%s）；尚未對任何磁碟執行寫入，排除原因後可重新執行擦除。'%(text or '原因未分類'),'error')
+        else:
+            event('磁碟擦除中途停止（%s）；部分磁碟可能已開始寫入，請先核對保留報告，切勿直接重試。'%(text or '原因未分類'),'error')
+        if reason:failure.args=(reason,)
+        return
+    if failure.args and failure.args[0] in codes:
+        event('Ironic 清洗步驟回報擦除阻擋（%s）；請檢視報告與硬碟狀態。'%failure.args[0],'error')
+
 def clean(p,erase=False,artifact=None,storage_mode='direct'):
     require(not erase or storage_mode=='direct','REMOVE_OWNED_RAID_BEFORE_FULL_ERASE')
     # Validate the complete upload binding before any cleanup/policy write.
@@ -930,8 +1000,13 @@ def clean(p,erase=False,artifact=None,storage_mode='direct'):
     if _REPORT_UPLOAD:_CLEAN_STEPS[str(step_path)]=steps
     started=time.time()
     event('送出全機 %d 顆已核定磁碟擦除；完成後重新採集盤點。'%len(p['disks']) if erase else '啟動 IPA，開始硬體盤點。')
-    api_call('ironic','baremetal','node','clean',p['nodeUuid'],'--clean-steps',str(step_path),
-        '--wait','57600' if erase else '1800',timeout=57660 if erase else 1860,write=True)
+    try:
+        api_call('ironic','baremetal','node','clean',p['nodeUuid'],'--clean-steps',str(step_path),
+            '--wait','57600' if erase else '1800',timeout=57660 if erase else 1860,write=True)
+    except CliFailure as failure:
+        # Only a failure Ironic reported; a timeout/unknown write stays uncertain.
+        if erase and getattr(failure,'outcome',None)=='failed':explain_erase_failure(p,erase_run,failure)
+        raise
     manageable(p,storage_mode)
     artifact,path=archive_inventory(p,run,started)
     result={'inventory':artifact}

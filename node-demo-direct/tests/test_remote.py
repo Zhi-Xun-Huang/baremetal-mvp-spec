@@ -1037,4 +1037,126 @@ class ApprovedNewNode(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError,'NEW_NODE_BMC_IDENTITY_CHANGED'):remote.main({'profile':p,'action':'erase'})
             cli.assert_not_called()
 
+class CleanFailedReasonTests(unittest.TestCase):
+    """T167: a deterministic Ironic `clean failed` names an audited reason, never raw last_error.
+    Real remote.run + real JobEngine (fake clock) + FakeOpenStack, as in test_w14_integration."""
+    SATA='SATA_IDENTITY_CAPABILITY_OR_STATE_BLOCKED'
+    def harness(self,erase=True):
+        import test_w14_integration as w14  # lazy: that module imports this one
+        h=w14.Harness(erase=erase);self.addCleanup(h.stack.close)
+        return h
+    def fail_clean(self,h,last_error,*,stuck=False):
+        api=h.api;original=api.set_node_provision_state
+        def set_state(node_id,target,**kw):
+            value=original(node_id,target,**kw)
+            if target=='clean':
+                api.node_data[node_id].update(**({'provision_state':'clean wait','target_provision_state':'manageable','last_error':None} if stuck
+                    else {'provision_state':'clean failed','target_provision_state':None,'last_error':last_error}))
+            return value
+        api.set_node_provision_state=set_state
+    def source(self,report=None,error=None):
+        class Source:
+            def __init__(s):s.reads=[]
+            def read(s,node,run,kind):
+                s.reads.append(kind)
+                if error is not None:raise error
+                return {'report':report,'sha256':digest(report)} if report is not None and kind=='erase' else None
+        return Source()
+    def persisted(self,h):
+        # Every SQLite row and run file the engine wrote (C2 secret boundary).
+        import sqlite3
+        conn=sqlite3.connect(h.runs_dir/'jobengine.sqlite')
+        try:
+            tables=[r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")]
+            rows=[repr(row) for t in tables for row in conn.execute('SELECT * FROM '+t)]
+        finally:conn.close()
+        files=[f.read_text(encoding='utf-8',errors='replace') for f in h.runs_dir.rglob('*') if f.is_file() and f.suffix=='.json']
+        return '\n'.join(rows+files)
+    def blocked_report(self,h,**change):
+        p=h.p;run=h.upload['runs']['erase']['runId']
+        r={'schema_version':'aidc-disk-clean/v1','node_uuid':p['nodeUuid'],'run_id':run,'status':'blocked-before-mutation',
+           'erase_executed':False,'storage_deactivated':False,'diagnostic_stage':'native-probe','probe_index':1,'reason':self.SATA,
+           'plan':{'members':{'data':[{'wwn':d['wwn'],'serial':d['serial'],'model':d['model']} for d in sorted(p['disks'],key=lambda d:d['wwn'])]}},
+           'inventory_before':{'node_uuid':p['nodeUuid']},'results':[]}
+        r.update(change);return r
+    def errors(self,h):
+        return [e['message'] for e in h.events if e['kind']=='error']
+
+    def test_blocked_before_mutation_report_names_reason_stage_and_disk(self):
+        h=self.harness();report=self.blocked_report(h);h.source=self.source(report)
+        secret='SYN-PROVIDER-SECRET-'+uuid.uuid4().hex
+        self.fail_clean(h,'Clean step deploy.aidc_disk_clean failed on node %s: AIDC disk-clean stopped: %s; inspect retained report; no automatic retry %s'
+                        %(h.p['nodeUuid'],self.SATA,secret))
+        result=h.run(seed=False)
+        self.assertIs(result['ok'],False);self.assertEqual(result['jobStatus'],'failed')
+        self.assertIs(result['quarantine'],False);self.assertEqual(result['reason'],self.SATA)
+        self.assertIs(result['writeApplied'],True);self.assertFalse(result['automatic_retry'])
+        self.assertEqual(len(h.clean_writes()),1,'never resubmits the clean')
+        saved=list(h.runs_dir.rglob('disk-clean-failed-report.json'))
+        self.assertEqual(len(saved),1)
+        self.assertEqual(json.loads(saved[0].read_text())['reason'],self.SATA)
+        self.assertFalse((saved[0].parent/'disk-clean-report.json').exists())
+        self.assertEqual(json.loads((saved[0].parent/'failed-or-uncertain.json').read_text())['reason'],self.SATA)
+        message=[m for m in self.errors(h) if '寫入前安全阻擋' in m]
+        self.assertEqual(len(message),1)
+        first=sorted(h.p['disks'],key=lambda d:d['wwn'])[0]
+        for part in (self.SATA,'native-probe',first['wwn'],first['model'],'尚未對任何磁碟執行寫入'):self.assertIn(part,message[0])
+        blob=self.persisted(h)+json.dumps(result,ensure_ascii=False)+json.dumps(h.events,ensure_ascii=False)
+        self.assertNotIn(secret,blob);self.assertNotIn('inspect retained report',blob)
+        self.assertNotIn('CLI_WRITE_RESULT_UNCERTAIN',result['reason'])
+
+    def test_partial_erase_report_warns_not_to_retry_and_untrusted_disk_is_not_shown(self):
+        h=self.harness()
+        report=self.blocked_report(h,status='failed-or-uncertain',erase_executed=True,reason='NATIVE_TIMEOUT_OR_UNCERTAIN',
+                                   diagnostic_stage='ERASE;rm -rf',plan={'members':{'data':[{'wwn':'eui.not-in-profile'}]}})
+        h.source=self.source(report)
+        self.fail_clean(h,'AIDC disk-clean stopped: NATIVE_TIMEOUT_OR_UNCERTAIN; inspect retained report')
+        result=h.run(seed=False)
+        self.assertEqual(result['reason'],'NATIVE_TIMEOUT_OR_UNCERTAIN');self.assertEqual(result['jobStatus'],'failed')
+        message=[m for m in self.errors(h) if '中途停止' in m]
+        self.assertEqual(len(message),1);self.assertIn('切勿直接重試',message[0])
+        self.assertNotIn('eui.not-in-profile',message[0]);self.assertNotIn('rm -rf',message[0])
+
+    def test_unreadable_report_falls_back_to_audited_last_error_code_without_persisting_text(self):
+        from report_source import ReportMismatch
+        code='SHARED_NAMESPACE_NOT_ALLOWED';secret='SYN-LEAK-'+uuid.uuid4().hex
+        for name,source in (('mismatch',lambda h:self.source(error=ReportMismatch('REPORT_CROSS_CHECK_UNAVAILABLE',h.p['nodeUuid'],'r','erase'))),
+                            ('missing',lambda h:self.source()),('wrong-schema',lambda h:self.source(self.blocked_report(h,schema_version='other/v1')))):
+            with self.subTest(name):
+                h=self.harness();h.source=source(h)
+                self.fail_clean(h,'Clean step failed: AIDC disk-clean stopped: %s; %s'%(code,secret))
+                result=h.run(seed=False)
+                self.assertEqual(result['reason'],code);self.assertEqual(result['jobStatus'],'failed')
+                self.assertIs(result['quarantine'],False)
+                self.assertEqual(list(h.runs_dir.rglob('disk-clean-failed-report.json')),[])
+                self.assertTrue(any('Ironic 清洗步驟回報擦除阻擋（%s）'%code in m for m in self.errors(h)))
+                blob=self.persisted(h)
+                self.assertNotIn(secret,blob);self.assertNotIn('AIDC disk-clean stopped',blob)
+                self.assertIn('"clean_reason": "%s"'%code,blob.replace('"clean_reason":"','"clean_reason": "'))
+                self.assertNotIn(secret,json.dumps(result)+json.dumps(h.events,ensure_ascii=False))
+
+    def test_generic_or_unaudited_last_error_is_clean_step_failed_and_never_leaks(self):
+        for erase,last_error in ((True,'PXE boot failed: secret token xyz'),(True,'AIDC disk-clean stopped: MADE_UP_CODE; secret token xyz'),
+                                 (False,'PXE boot failed: secret token xyz')):
+            with self.subTest(erase=erase,last_error=last_error):
+                h=self.harness(erase);h.source=self.source()
+                self.fail_clean(h,last_error)
+                result=h.run(seed=False)
+                self.assertIs(result['ok'],False);self.assertEqual(result['reason'],'CLEAN_STEP_FAILED')
+                self.assertEqual(result['jobStatus'],'failed');self.assertIs(result['quarantine'],False)
+                blob=self.persisted(h)+json.dumps(result)+json.dumps(h.events,ensure_ascii=False)
+                self.assertNotIn('secret token xyz',blob);self.assertNotIn('MADE_UP_CODE',blob)
+                self.assertFalse(any('擦除阻擋' in m for m in self.errors(h)))
+
+    def test_genuine_clean_poll_timeout_stays_uncertain_and_quarantined(self):
+        h=self.harness();report=self.blocked_report(h);source=self.source(report);h.source=source
+        self.fail_clean(h,None,stuck=True)
+        result=h.run(seed=False)
+        self.assertIs(result['ok'],False);self.assertEqual(result['reason'],'CLI_WRITE_RESULT_UNCERTAIN')
+        self.assertEqual(result['jobStatus'],'unknown');self.assertIs(result['quarantine'],True)
+        self.assertEqual(result['failure']['outcome'],'timeout')
+        self.assertNotIn('erase',source.reads,'an uncertain clean never reads the failure report')
+        self.assertEqual(list(h.runs_dir.rglob('disk-clean-failed-report.json')),[])
+        self.assertEqual(len(h.clean_writes()),1)
+
 if __name__=='__main__':unittest.main()

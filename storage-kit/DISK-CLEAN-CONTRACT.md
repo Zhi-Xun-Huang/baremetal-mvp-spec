@@ -46,9 +46,9 @@ Worker 只審查本檔與 storage-kit 的純合成 closure planner／測試；�
 
 ## 安全停用的狹窄範圍
 
-目前只有未掛載／無 swap／無程序開啟的 **linear LVM device-mapper**，且所有 backing/root/PV 都位於選定實體磁碟內，
+規劃器支援未掛載、無 swap、開啟計數為零的 LVM `linear`、`striped`、`thin-pool`、`thin` 映射。只有在所有底層裝置與 PV 都位於選定實體磁碟內，
 VG 無 missing PV、shared/foreign、未知欄位。執行 exact-name `dmsetup remove`，不用 force/deferred/retry，不刪 LVM metadata。
-不支援 active md、crypt、thin/cache/snapshot/multipath、跨範圍／缺盤 VG、已匯入 ZFS pool 或 Ceph/raw workload 的自動拆除。
+依 holder 順序先停用上層 LV，再停用 pool 和資料／中繼資料映射。active md、crypt、cache、傳統 snapshot、multipath、跨範圍／缺盤 VG、已匯入 ZFS pool 或使用中的 Ceph 裝置均會阻擋操作。
 未組裝的舊 filesystem／RAID／Ceph／ZFS／APFS 簽章不是拒絕硬體查詢的理由；native erase 不靠掛載／解密／FS parser。
 工具無法驗證的使用狀態拒絕，不能把無掛載或無 holders 說成已從叢集退役。
 

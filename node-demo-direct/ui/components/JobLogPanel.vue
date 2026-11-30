@@ -3,6 +3,7 @@
 // KVM tabs so both show the same latest job; it never triggers any action.
 import { computed } from 'vue'
 import { tr, locale } from '../i18n'
+import { getJobResultHelp } from '../erase-reason-help'
 import type { Job } from '../../contracts/demo-api'
 
 const props = withDefaults(defineProps<{ job: Job | null; osAccepted: boolean; compact?: boolean; embedded?: boolean; emptyText?: string }>(),
@@ -26,6 +27,10 @@ function fmtTime(value: string | null): string {
 
 const events = computed(() => (props.job ? [...props.job.events].reverse() : []))
 const deploymentBootPending = computed(() => props.job?.action === 'deploy' && props.job.status === 'completed' && !props.osAccepted)
+const resultHelp = computed(() => getJobResultHelp(props.job?.result, props.job?.status))
+const resultDescription = computed(() =>
+  resultHelp.value ? `${tr(resultHelp.value.summaryKey)} — ${tr(resultHelp.value.hintKey)}` : undefined,
+)
 </script>
 
 <template>
@@ -82,6 +87,7 @@ const deploymentBootPending = computed(() => props.job?.action === 'deploy' && p
       :closable="false"
       show-icon
       :title="tr('結果：{result}', { result: job.result })"
+      :description="resultDescription"
     />
   </section>
   <section v-else-if="emptyText" :class="{ 'panel-card': !embedded }" data-testid="job-log-empty">

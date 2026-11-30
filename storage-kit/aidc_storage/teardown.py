@@ -1,8 +1,8 @@
 """Pure, narrow deactivation planning. No command runner or device access.
 
-Only unmounted, unopened linear LVM maps fully backed by explicitly selected
+Only supported unmounted, unopened LVM maps fully backed by explicitly selected
 local physical disks may be deactivated. No metadata removal, force, global
-VG operation, crypt/multipath/thin/RAID/imported-pool teardown is inferred.
+VG operation, crypt/multipath/RAID/imported-pool teardown is inferred.
 """
 import re
 from .core import digest, require
@@ -15,6 +15,65 @@ def device_path(value):
 
 def devno(value):
     return isinstance(value, str) and re.fullmatch(r'(?:0|[1-9][0-9]*):(?:0|[1-9][0-9]*)', value)
+
+
+LVM_DM_UUID_RE = re.compile(r'^LVM-([A-Za-z0-9]{32})[A-Za-z0-9]{32}(?:-(?:tmeta|tdata|tpool|pool))?$')
+SUPPORTED_LVM_TARGETS = ('linear', 'striped', 'thin-pool', 'thin')
+
+
+def is_supported_lvm_uuid(value):
+    return isinstance(value, str) and LVM_DM_UUID_RE.fullmatch(value) is not None
+
+
+def parse_lvm_dm_table(lines, size_bytes, rows_by_majmin):
+    invalid = 'UNSUPPORTED_DM_TABLE'
+    bounds = 'DM_TABLE_EXTENT_OUT_OF_BOUNDS'
+    require(isinstance(lines, list) and lines and all(isinstance(line, str) for line in lines)
+            and type(size_bytes) is int and size_bytes > 0 and isinstance(rows_by_majmin, dict), invalid)
+    deps, targets = set(), set()
+    end = 0
+
+    def dependency(dev):
+        require(devno(dev), invalid)
+        row = rows_by_majmin.get(dev)
+        require(isinstance(row, dict), bounds)
+        deps.add(dev)
+        return row
+
+    def extent(dev, offset, length):
+        require(offset.isdecimal(), invalid)
+        capacity = dependency(dev).get('size_bytes')
+        require(type(capacity) is int and (int(offset) + length) * 512 <= capacity, bounds)
+
+    for line in lines:
+        parts = line.split()
+        require(len(parts) >= 4 and parts[0].isdecimal() and parts[1].isdecimal(), invalid)
+        start, size, target = int(parts[0]), int(parts[1]), parts[2]
+        require(start == end and size > 0, 'DM_TABLE_HOLE_OR_OVERLAP')
+        require(target in SUPPORTED_LVM_TARGETS, invalid)
+        if target == 'linear':
+            require(len(parts) == 5, invalid)
+            extent(parts[3], parts[4], size)
+        elif target == 'striped':
+            require(len(parts) >= 7 and parts[3].isdecimal() and parts[4].isdecimal(), invalid)
+            stripes, chunk = int(parts[3]), int(parts[4])
+            require(stripes >= 1 and chunk > 0 and len(parts) == 5 + 2 * stripes and size % stripes == 0, invalid)
+            for i in range(5, len(parts), 2):
+                extent(parts[i], parts[i+1], size // stripes)
+        elif target == 'thin-pool':
+            require(len(parts) >= 6 and devno(parts[3]) and devno(parts[4]) and parts[3] != parts[4]
+                    and parts[5].isdecimal() and int(parts[5]) > 0, invalid)
+            for dev in parts[3:5]:
+                require(dependency(dev).get('kind') == 'lvm', bounds)
+        else:
+            require(len(parts) in (5, 6) and parts[4].isdecimal(), invalid)
+            require(dependency(parts[3]).get('kind') == 'lvm', bounds)
+            if len(parts) == 6:
+                dependency(parts[5])
+        targets.add(target)
+        end += size
+    require(end * 512 == size_bytes, 'DM_TABLE_SIZE_MISMATCH')
+    return {'targets': sorted(targets), 'table_deps': sorted(deps)}
 
 
 def plan_teardown(snapshot, target_paths):
@@ -87,10 +146,10 @@ def plan_teardown(snapshot, target_paths):
                 and dm['open_count'] == 0, 'DM_OPEN_OR_UNKNOWN')
         require(isinstance(dm.get('name'), str)
                 and re.fullmatch(r'[A-Za-z0-9_+][A-Za-z0-9_.+-]*', dm['name']), 'UNSAFE_DM_NAME')
-        require(isinstance(dm.get('uuid'), str) and re.fullmatch(r'LVM-[A-Za-z0-9]{64}', dm['uuid']),
+        require(is_supported_lvm_uuid(dm.get('uuid')),
                 'NOT_A_SIMPLE_LVM_MAP')
         require(isinstance(dm.get('targets'), list) and bool(dm['targets'])
-                and all(t == 'linear' for t in dm['targets']), 'UNSUPPORTED_DM_TARGET')
+                and all(t in SUPPORTED_LVM_TARGETS for t in dm['targets']), 'UNSUPPORTED_DM_TARGET')
         require(set(dm.get('table_deps', [])) == {devices[p]['majmin'] for p in row['parents']},
                 'DM_TABLE_DEPENDENCY_MISMATCH')
         vg = row.get('vg_uuid')
