@@ -2,15 +2,15 @@
 // reports; it never triggers an operation. Flows read them back via store.read().
 import { DatabaseSync } from 'node:sqlite'
 import { createHash, randomBytes } from 'node:crypto'
-import { mkdirSync, writeFileSync, renameSync, readFileSync } from 'node:fs'
+import { mkdirSync, writeFileSync, renameSync, unlinkSync, readFileSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 
 export const REPORT_KINDS = Object.freeze(['inventory', 'diagnostic', 'preflight', 'erase', 'os_raid', 'burnin'])
 export const MAX_REPORT_BYTES = 512 * 1024
 export const TOKEN_TTL_MS = 2 * 60 * 60 * 1000
-// IPA publishes several checkpoints per run and kind (inspection → … → completed);
-// all are kept and read() returns the latest. Bounded per (node, run, kind).
-export const MAX_VERSIONS = 64
+// Keep the earliest checkpoints plus a rolling latest version per binding.
+// read() uses the newest sequence, including completion after the cap is reached.
+export const MAX_VERSIONS = 256
 const SEGMENT = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
 const SHA = /^[0-9a-f]{64}$/
 const PREFIX = '/ipa-reports/v1/'
@@ -80,16 +80,42 @@ export function createReportStore({ path, folder = dirname(path), now = () => Da
       if (report.node_uuid !== node || report.run_id !== run) { alert(node, run, kind, 'body_binding_mismatch'); return { status: 422, reason: 'body_binding_mismatch' } }
       const invalid = validate(kind, report)
       if (invalid) return { status: 422, reason: 'schema_invalid', detail: String(invalid).slice(0, 200) }
-      const count = db.prepare('SELECT COUNT(*) AS n FROM report_versions WHERE node=? AND run=? AND kind=?').get(node, run, kind).n
-      if (count >= MAX_VERSIONS) { alert(node, run, kind, 'too_many_versions'); return { status: 409, reason: 'too_many_versions' } }
+      const binding = [node, run, kind]
       const file = join(reportDir, node, run, kind + '-' + sha.slice(0, 16) + '.json')
-      mkdirSync(dirname(file), { recursive: true })
-      writeFileSync(file + '.tmp', body, { mode: 0o600 })
-      renameSync(file + '.tmp', file)
+      let replaced, count, written = false
+      db.exec('BEGIN IMMEDIATE')
       try {
-        db.prepare('INSERT INTO report_versions(node,run,kind,sha256,bytes,received_at,file) VALUES(?,?,?,?,?,?,?)').run(node, run, kind, sha, body.length, now(), file)
-      } catch {
-        return { status: 200, reason: 'duplicate', duplicate: true }  // a concurrent identical upload won
+        if (db.prepare('SELECT 1 FROM report_versions WHERE node=? AND run=? AND kind=? AND sha256=?').get(...binding, sha)) {
+          db.exec('COMMIT')
+          return { status: 200, reason: 'duplicate', duplicate: true }
+        }
+        count = db.prepare('SELECT COUNT(*) AS n FROM report_versions WHERE node=? AND run=? AND kind=?').get(...binding).n
+        if (count >= MAX_VERSIONS) {
+          replaced = db.prepare('SELECT seq,file FROM report_versions WHERE node=? AND run=? AND kind=? ORDER BY seq DESC LIMIT 1').get(...binding)
+        }
+        mkdirSync(dirname(file), { recursive: true })
+        writeFileSync(file + '.tmp', body, { mode: 0o600 })
+        renameSync(file + '.tmp', file)
+        written = true
+        if (replaced) db.prepare('DELETE FROM report_versions WHERE seq=?').run(replaced.seq)
+        db.prepare('INSERT INTO report_versions(node,run,kind,sha256,bytes,received_at,file) VALUES(?,?,?,?,?,?,?)').run(...binding, sha, body.length, now(), file)
+        if (replaced) db.prepare('INSERT INTO report_alerts(at,node,run,kind,reason) VALUES(?,?,?,?,?)').run(now(), ...binding, 'versions_rolled')
+        db.exec('COMMIT')
+      } catch (error) {
+        try { unlinkSync(written ? file : file + '.tmp') } catch {}
+        db.exec('ROLLBACK')
+        throw error
+      }
+      if (replaced) {
+        // A concurrent resend may already have reclaimed the displaced file.
+        db.exec('BEGIN IMMEDIATE')
+        try {
+          if (!db.prepare('SELECT 1 FROM report_versions WHERE file=?').get(replaced.file)) {
+            try { unlinkSync(replaced.file) } catch {}
+          }
+        } finally { db.exec('COMMIT') }
+        try { onAlert({ node, run, kind, reason: 'versions_rolled' }) } catch {}
+        return { status: 201, reason: 'stored_rolled', version: MAX_VERSIONS }
       }
       return { status: 201, reason: 'stored', version: count + 1 }
     },

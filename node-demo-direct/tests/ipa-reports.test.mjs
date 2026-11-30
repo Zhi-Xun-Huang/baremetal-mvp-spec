@@ -1,6 +1,7 @@
 import test from 'node:test'
+import { DatabaseSync } from 'node:sqlite'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, writeFileSync, readFileSync, statSync, existsSync } from 'node:fs'
+import { readdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync, statSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
@@ -68,9 +69,37 @@ test('versions per binding are bounded', () => {
   const t = setup()
   try {
     const { token } = t.store.issue({ node: NODE, run: RUN, kind: 'erase' })
-    for (let i = 0; i < MAX_VERSIONS; i++) assert.equal(upload(t.store, token, body({ i })).status, 201)
-    assert.equal(upload(t.store, token, body({ i: 'one-more' })).status, 409)
-    assert.equal(t.alerts.at(-1).reason, 'too_many_versions')
+    const db = new DatabaseSync(join(t.dir, 'reports.sqlite'), { readOnly: true })
+    try {
+      const rows = () => db.prepare('SELECT * FROM report_versions ORDER BY seq').all()
+      const files = () => readdirSync(join(t.dir, 'ipa-reports', NODE, RUN))
+      const rolled = { status: 201, reason: 'stored_rolled', version: MAX_VERSIONS }
+      for (let i = 0; i < MAX_VERSIONS; i++) assert.equal(upload(t.store, token, body({ i })).status, 201)
+      const original = rows()
+      const first = original.slice(0, -1)
+      let latest
+      for (let i = 0; i < 30; i++) {
+        latest = body({ i: MAX_VERSIONS + i, status: i === 29 ? 'completed' : 'deactivating' })
+        assert.deepEqual(upload(t.store, token, latest), rolled)
+      }
+      const current = rows()
+      assert.deepEqual(current.slice(0, -1), first)
+      assert.ok(current.at(-1).seq > original.at(-1).seq)
+      assert.equal(current.length, MAX_VERSIONS)
+      assert.equal(files().length, MAX_VERSIONS)
+      assert.deepEqual(t.store.read(NODE, RUN, 'erase').report, JSON.parse(latest))
+      assert.equal(t.store.alerts().filter(a => a.reason === 'versions_rolled').length, 30)
+      for (const i of [0, MAX_VERSIONS - 2]) assert.equal(upload(t.store, token, body({ i })).reason, 'duplicate')
+      const displaced = body({ i: MAX_VERSIONS - 1 })
+      assert.ok(!current.some(r => r.sha256 === sha(displaced)))
+      assert.deepEqual(upload(t.store, token, displaced), rolled)
+      assert.equal(t.store.read(NODE, RUN, 'erase').sha256, sha(displaced))
+      assert.equal(files().length, MAX_VERSIONS)
+      t.advance(3 * 60 * 60 * 1000)
+      assert.deepEqual(upload(t.store, token), {status: 410, reason: 'expired'})
+      t.store.revokeRun(NODE, RUN)
+      assert.deepEqual(upload(t.store, token), {status: 410, reason: 'revoked'})
+    } finally { db.close() }
   } finally { t.done() }
 })
 
