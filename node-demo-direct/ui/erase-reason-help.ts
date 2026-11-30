@@ -46,6 +46,11 @@ const BUSY_OR_MOUNTED: JobResultHelp = {
   hintKey: '請確認救援／盤點環境未掛載目標磁碟或開啟相關區塊裝置後再重試。',
 }
 
+const DM_OPEN_UNKNOWN: JobResultHelp = {
+  summaryKey: 'LVM 映射的開啟計數與上層映射數不符或無法確認（寫入前阻擋，尚未寫入任何磁碟）',
+  hintKey: '常見於 thin pool／cinder-volumes 等多層 LVM 結構。請確認 IPA 映像已更新至支援多層 LVM 停用的版本；若已是新版仍被阻擋，代表有未知程序或核心元件持有該映射，請核對保留的擦除報告（usage_latest）。不要手動執行 dmsetup remove --force，也不要直接重試。',
+}
+
 const CLEAN_FAILED: JobResultHelp = {
   summaryKey: 'Ironic 清洗步驟執行失敗（已確定停止）',
   hintKey: '請檢視上方工作日誌與 IPA 清洗紀錄以排除硬體、網路或映像問題後重試。',
@@ -83,7 +88,7 @@ export const JOB_RESULT_HELP_MAP: Readonly<Record<string, JobResultHelp>> = Obje
   MOUNTED_TARGET_OR_DESCENDANT: BUSY_OR_MOUNTED,
   HAS_HOLDERS: BUSY_OR_MOUNTED,
   DEVICE_OPEN_BY_PROCESS: BUSY_OR_MOUNTED,
-  DM_OPEN_OR_UNKNOWN: BUSY_OR_MOUNTED,
+  DM_OPEN_OR_UNKNOWN: DM_OPEN_UNKNOWN,
   ACTIVE_SWAP: BUSY_OR_MOUNTED,
   ACTIVE_OR_UNKNOWN_SWAP: BUSY_OR_MOUNTED,
   CLEAN_STEP_FAILED: CLEAN_FAILED,

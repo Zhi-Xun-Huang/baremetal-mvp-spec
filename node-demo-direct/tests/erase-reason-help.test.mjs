@@ -72,3 +72,24 @@ test('handles case/whitespace/detail suffixes and returns null for unknown, empt
   const withSuffix = getJobResultHelp('CLEAN_STEP_FAILED: disk sanitize returned error', 'failed')
   assert.equal(withSuffix?.summaryKey, 'Ironic 清洗步驟執行失敗（已確定停止）')
 })
+
+test('DM_OPEN_OR_UNKNOWN has its own explanation, distinct from BUSY_OR_MOUNTED', () => {
+  const dmOpen = getJobResultHelp('DM_OPEN_OR_UNKNOWN', 'failed')
+  const busy = getJobResultHelp('MOUNTED', 'failed')
+  assert.ok(dmOpen)
+  assert.ok(busy)
+  assert.notEqual(dmOpen.summaryKey, busy.summaryKey)
+  assert.notEqual(dmOpen.hintKey, busy.hintKey)
+  assert.equal(dmOpen.summaryKey, 'LVM 映射的開啟計數與上層映射數不符或無法確認（寫入前阻擋，尚未寫入任何磁碟）')
+  // Required semantics: blocked-before-mutation + nothing written (summary); multi-layer LVM,
+  // IPA update, check report, no force/no blind retry (hint).
+  for (const part of ['寫入前阻擋', '尚未寫入']) {
+    assert.ok(dmOpen.summaryKey.includes(part), `summaryKey should mention ${part}`)
+  }
+  for (const part of ['多層 LVM', 'IPA 映像已更新', 'usage_latest', 'dmsetup remove --force', '不要直接重試']) {
+    assert.ok(dmOpen.hintKey.includes(part), `hintKey should mention ${part}`)
+  }
+  for (const code of ['DEVICE_OPEN_BY_PROCESS', 'MOUNTED', 'MOUNTED_TARGET_OR_DESCENDANT', 'HAS_HOLDERS', 'ACTIVE_SWAP', 'ACTIVE_OR_UNKNOWN_SWAP']) {
+    assert.equal(JOB_RESULT_HELP_MAP[code]?.summaryKey, busy.summaryKey)
+  }
+})

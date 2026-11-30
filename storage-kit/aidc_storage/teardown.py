@@ -143,7 +143,8 @@ def plan_teardown(snapshot, target_paths):
             continue
         dm = row.get('dm')
         require(isinstance(dm, dict) and type(dm.get('open_count')) is int
-                and dm['open_count'] == 0, 'DM_OPEN_OR_UNKNOWN')
+                and dm['open_count'] == sum(devices[h]['kind'] == 'lvm' for h in row['holders']),
+                'DM_OPEN_OR_UNKNOWN')
         require(isinstance(dm.get('name'), str)
                 and re.fullmatch(r'[A-Za-z0-9_+][A-Za-z0-9_.+-]*', dm['name']), 'UNSAFE_DM_NAME')
         require(is_supported_lvm_uuid(dm.get('uuid')),

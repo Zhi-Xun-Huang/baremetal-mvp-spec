@@ -23,7 +23,7 @@ def fixture():
 
 
 class TeardownTests(unittest.TestCase):
-    def test_cinder_pool(self):
+    def cinder_pool(self):
         snapshot = fixture()
         disk, _, _, template = snapshot['devices']
         disks = [dict(disk, kname=f'nvme{i}n1', path=f'/dev/nvme{i}n1', majmin=f'259:{i}',
@@ -45,6 +45,12 @@ class TeardownTests(unittest.TestCase):
                              parents=[p['kname'] for p in parents], holders=[]))
         snapshot['devices'] = rows
         snapshot['vgs'][0].update(pv_paths=paths, pv_count=4)
+        for row, count in zip(rows[4:], (1, 1, 3, 0, 0, 0)):
+            row['dm']['open_count'] = count
+        return snapshot, paths
+
+    def test_cinder_pool(self):
+        snapshot, paths = self.cinder_pool()
         order = [a['kname'] for a in plan_teardown(snapshot, paths)['actions']]
         self.assertEqual(order, ['dm-3','dm-4','dm-5','dm-2','dm-0','dm-1'])
         with self.assertRaises(Blocked):
@@ -55,6 +61,38 @@ class TeardownTests(unittest.TestCase):
             (leaf['dm'] if key == 'open_count' else leaf)[key] = value
             with self.assertRaises(Blocked):
                 plan_teardown(bad, paths)
+
+    def test_replan_after_each_deactivation(self):
+        snapshot, paths = self.cinder_pool()
+        rows = {r['kname']: r for r in snapshot['devices']}
+        remaining = plan_teardown(snapshot, paths)['actions']
+        while remaining:
+            leaf = rows[remaining[0]['kname']]
+            self.assertEqual(leaf['holders'], [])
+            snapshot['devices'].remove(leaf)
+            for name in leaf['parents']:
+                parent = rows[name]
+                parent['holders'].remove(leaf['kname'])
+                if parent['kind'] == 'lvm':
+                    parent['dm']['open_count'] -= 1
+            remaining = remaining[1:]
+            self.assertEqual(plan_teardown(snapshot, paths)['actions'], remaining)
+
+    def test_unexplained_or_inconsistent_open_counts(self):
+        for name, count in [('dm-2', 4), ('dm-0', 0), ('dm-4', 1), ('dm-0', True), ('dm-5', None)]:
+            with self.subTest(name=name, count=count):
+                snapshot, paths = self.cinder_pool()
+                dm = next(r['dm'] for r in snapshot['devices'] if r['kname'] == name)
+                if count is None:
+                    del dm['open_count']
+                else:
+                    dm['open_count'] = count
+                with self.assertRaisesRegex(Blocked, 'DM_OPEN_OR_UNKNOWN'):
+                    plan_teardown(snapshot, paths)
+        snapshot = fixture()
+        snapshot['devices'][-1]['dm']['open_count'] = 1
+        with self.assertRaisesRegex(Blocked, 'DM_OPEN_OR_UNKNOWN'):
+            plan_teardown(snapshot, ['/dev/nvme0n1'])
 
     def test_dm_table(self):
         rows = {'8:0':dict(kind='disk',size_bytes=4096), '8:1':dict(kind='disk',size_bytes=4096),

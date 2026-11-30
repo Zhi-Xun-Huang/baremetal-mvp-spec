@@ -1256,6 +1256,8 @@ const componentsEn: Record<string, string> = {
   '請確認全機屬於同一 VG 的實體磁碟皆已納入核定清單且無缺盤。': 'Verify that all physical volumes belonging to the same VG are included in the approved disk list with no missing disks.',
   '目標磁碟或其延伸分割區仍被掛載、Swap 或程序開啟中（寫入前阻擋）': 'Target disk or its child partitions are still mounted, active as swap, or held open by a process (blocked before write)',
   '請確認救援／盤點環境未掛載目標磁碟或開啟相關區塊裝置後再重試。': 'Ensure the rescue/inspection environment has not mounted the target disk or held related block devices open, then retry.',
+  'LVM 映射的開啟計數與上層映射數不符或無法確認（寫入前阻擋，尚未寫入任何磁碟）': 'The LVM device-mapper open count does not match the expected number of parent maps, or could not be confirmed (blocked before write; nothing has been written yet)',
+  '常見於 thin pool／cinder-volumes 等多層 LVM 結構。請確認 IPA 映像已更新至支援多層 LVM 停用的版本；若已是新版仍被阻擋，代表有未知程序或核心元件持有該映射，請核對保留的擦除報告（usage_latest）。不要手動執行 dmsetup remove --force，也不要直接重試。': 'This is common with multi-layer LVM stacks such as thin pools or cinder-volumes. Confirm the IPA image has been updated to a version that supports multi-layer LVM teardown; if a current image still blocks, an unknown process or kernel component holds the map — check the retained erase report (usage_latest). Do not run dmsetup remove --force manually and do not retry blindly.',
   'Ironic 清洗步驟執行失敗（已確定停止）': 'Ironic clean step failed (confirmed stopped)',
   '請檢視上方工作日誌與 IPA 清洗紀錄以排除硬體、網路或映像問題後重試。': 'Review the job log above and IPA cleaning records to resolve hardware, network, or image issues before retrying.',
   '未收到與本次作業相符的最新 IPA 盤點報告': 'No matching fresh IPA inventory report was received for this operation',
