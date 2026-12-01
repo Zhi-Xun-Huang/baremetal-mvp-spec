@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { tr } from '../i18n'
 import { demoApi } from '../client'
+import { BATCH_REASON_LABELS as labels, formatIssue as formatIssueShared, formatResultError as formatResultErrorShared } from '../batch/labels'
 import type {
   BatchCyclePreflightNode,
   BatchCycleRequest,
@@ -22,50 +23,23 @@ const emit = defineEmits<{
   (e: 'select-node', nodeUuid: string): void
 }>()
 
-const BATCH_REASON_LABELS: Record<string, string> = {
-  CYCLE_CHANGED: '輪次已改變，請重新檢查',
-  CYCLE_NOT_READY: '尚未準備好開始新一輪',
-  BATCH_IN_PROGRESS: '批次進行中或待核對，其他寫入暫停',
-  BATCH_NODE_RESERVED: '批次仍保留這台機器，請等待批次結束或完成核對',
-  ADMINISTRATIVE_PENDING: '行政工作進行中',
-  NODE_NOT_FOUND: '找不到指定節點',
-  NODE_NOT_ENROLLED: '請先完成機器入庫',
-  INVENTORY_ONLY: '請先核定這台機器的儲存與部署設定',
-  HARDWARE_DISABLED: '操作服務尚未啟用',
-  JOB_UNKNOWN: '上次操作結果不明，請先逐台核對',
-  JOB_IN_PROGRESS: '本機正在受理或執行工作',
-  BURNIN_OPEN: '請先收尾 GPU 跑測',
-  CUSTOMER_HOLD: '客戶機圍欄中',
-  SNAPSHOT_REFRESH_REQUIRED: '需更新狀態',
-  SNAPSHOT_IDENTITY_MISMATCH: '節點快照身分不符',
-  DUPLICATE_NODE_UUID: '批次內有重複的節點 UUID',
-}
-
-function formatIssue(issue: BatchPreflightIssue): string {
+const BATCH_REASON_LABELS = labels
+// Cycle's preflight failure reasons and the CYCLE_CHANGED result carry
+// backend messages or a fixed literal; both render as before.
+const formatIssue = (issue: BatchPreflightIssue): string => {
   if (issue.code === 'CYCLE_NOT_READY' && issue.message) {
     return `${tr(issue.message)}（${issue.code}）`
   }
   if (issue.code === 'CYCLE_CHANGED') {
     return `${tr('輪次已改變，請重新檢查')}（CYCLE_CHANGED）`
   }
-  const known = BATCH_REASON_LABELS[issue.code]
-  if (known) return `${tr(known)}（${issue.code}）`
-  if (issue.message && issue.message !== issue.code) return `${tr(issue.message)}（${issue.code}）`
-  return issue.code
+  return formatIssueShared(issue, tr)
 }
-
-function formatResultError(res: BatchLocalResult): string {
+const formatResultError = (res: BatchLocalResult): string => {
   if (res.code === 'CYCLE_CHANGED') {
     return `${tr('輪次已改變，請重新檢查')}（CYCLE_CHANGED）`
   }
-  if (res.message) {
-    return res.code ? `${tr(res.message)}（${res.code}）` : tr(res.message)
-  }
-  const label = res.code ? BATCH_REASON_LABELS[res.code] : undefined
-  if (label) {
-    return `${tr(label)}（${res.code}）`
-  }
-  return res.code || tr('操作失敗')
+  return formatResultErrorShared(res, tr)
 }
 
 /* ---------- State ---------- */

@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { tr, locale } from '../i18n'
+import { BATCH_REASON_LABELS as labels, formatIssue as formatIssueShared } from '../batch/labels'
+import { formatResultError as safeErrorMessageShared, fmtTime as fmtTimeShared } from '../batch/format'
 import { demoApi, operationId, type DeploySubnetSummary } from '../client'
 import BatchConfigDriveTemplatePicker from './BatchConfigDriveTemplatePicker.vue'
 import { isPrivateV4, parseIpv4 } from '../ip-utils'
@@ -47,104 +49,11 @@ const emit = defineEmits<{
   (e: 'refresh-images'): void
 }>()
 
-const BATCH_REASON_LABELS: Record<string, string> = {
-  AUTO_DISKS_NOT_APPROVED: '請先核定這台機器的磁碟',
-  AUTO_DISKS_MISMATCH: '本次盤點與核定的磁碟 WWN、序號或顆數不符',
-  AUTO_REQUIRES_MANAGEABLE_OFF: '全自動部署需要 manageable 或 available、關機的機器；已部署的機器請先退役回收',
-  AUTO_IP_CONFLICT: '請核對部署 IP 與網卡，批次部署 IP 不可重複',
-  BATCH_NAMING_INVALID: '請核對主機命名規則或逐台主機名稱格式與唯一性',
-  BATCH_IMAGE_INCONSISTENT: '各節點映像基準不一致，請更新映像目錄',
-  BATCH_CONFIGDRIVE_INVALID: '無法產生部署 ConfigDrive',
-  BATCH_TEMPLATE_INVALID: '共用範本無效；請檢查 YAML、登入設定及密碼雜湊',
-  BATCH_STORAGE_TARGET_INVALID: '請選擇已核定的系統碟或 RAID1 成員',
-  BATCH_MEMBER_DRIFT: '節點、部署設定或核准內容已變更',
-  BATCH_PLAN_DRIFT: '全自動部署基準已變更，請重新準備',
-  BATCH_IN_PROGRESS: '已有批次或組合流程進行中',
-  BATCH_ACTION_DISABLED: '此批次動作目前未啟用',
-  BATCH_NODE_RESERVED: '批次仍保留這台機器，請等待批次結束或完成核對',
-  ADMINISTRATIVE_PENDING: '行政工作進行中',
-  NODE_NOT_FOUND: '找不到指定節點',
-  NODE_NOT_ENROLLED: '請先完成機器入庫',
-  INVENTORY_ONLY: '請先核定這台機器的儲存與部署設定',
-  HARDWARE_DISABLED: '操作服務尚未啟用',
-  JOB_UNKNOWN: '上次操作結果不明，請先逐台核對',
-  JOB_IN_PROGRESS: '本機正在受理或執行工作',
-  BURNIN_OPEN: '請先收尾 GPU 跑測',
-  CUSTOMER_HOLD: '客戶機圍欄中',
-  SNAPSHOT_REFRESH_REQUIRED: '需更新狀態',
-  SNAPSHOT_IDENTITY_MISMATCH: '節點快照身分不符',
-  INSPECT_STAGE_UNAVAILABLE: '目前狀態不可執行硬體盤點',
-  INSPECT_RETRY_SINGLE_NODE: '上次盤點未完成，請到單機頁重新嘗試',
-  ERASE_STAGE_UNAVAILABLE: '目前狀態不可執行擦除',
-  ERASE_DISKS_NOT_APPROVED: '請先到單機頁核定這台的磁碟',
-  ERASE_REQUIRES_MANAGEABLE_OFF: '擦除需要 manageable、關機且非 maintenance 的機器',
-  READY_STAGE_UNAVAILABLE: '目前狀態不可執行網路與部署準備',
-  DEPLOY_STAGE_UNAVAILABLE: '請在單機頁完成部署前步驟或處理原部署工作',
-  STORAGE_TARGET_UNAVAILABLE: '缺少可用的已核定儲存目標',
-  RAID_TOPOLOGY_UNSUPPORTED: '目前 IPA 不支援此 RAID1 部署拓撲',
-  IMAGE_CATALOG_UNAVAILABLE: '請先更新核准映像目錄',
-  IMAGE_NOT_APPROVED: '所選映像不在本機目前的核准目錄',
-  RAID_IMAGE_NOT_READY: '映像尚未核對 RAID1 開機需求',
-  BURNIN_NONE: '尚無自動 GPU 跑測判定',
-  BURNIN_MANUAL_ONLY: 'Level 0 手動模式沒有自動判定',
-  BURNIN_WARN: '最近一次 GPU 跑測有警告',
-  BURNIN_FAIL: '最近一次 GPU 跑測未通過',
-  BURNIN_INCOMPLETE: '最近一次 GPU 跑測判定不完整',
-  IP_REQUIRES_IDLE_NODE: '已部署或使用中的機器不能改部署 IP',
-  IP_PILOT_FIXED: '固定試點機的部署 IP 不可變更',
-  BATCH_DUPLICATE_IP: '同一批次不可使用重複的 IP',
-  IP_IN_USE_BY_NODE: '新 IP 已登記給另一台機器',
-  IP_IN_USE_BY_PORT: '新 IP 已由其他 Neutron port 使用',
-  IP_INVALID: '請輸入私有 IPv4 位址',
-  IP_OUTSIDE_SUBNET: '新 IP 不在此機器的子網內',
-  IP_SUBNET_MISMATCH: '新 IP 與指定的部署子網不符',
-  IP_SUBNET_UNKNOWN: '部署子網尚未同步，請先到部署網路分頁讀取子網',
-  IP_RESERVED_ADDRESS: '新 IP 是網路、廣播或閘道位址',
-  IP_OUTSIDE_ALLOCATION_POOL: '新 IP 不在可配置範圍內',
-  IP_SUBNET_UNAVAILABLE: '無法核對 Neutron 子網與可配置範圍',
-  IP_NETWORK_READ_FAILED: '無法核對部署 IP 與網路狀態',
-  DUPLICATE_NODE_UUID: '批次內有重複的節點 UUID',
-}
+const BATCH_REASON_LABELS = labels
 
-function translateIssueMessage(message: string): string {
-  const m = /^盤點將於 (\d+) 分鐘內過期，過期後這台會在入場時被擋下$/.exec(message)
-  if (m) {
-    return tr('盤點將於 {minutes} 分鐘內過期，過期後這台會在入場時被擋下', { minutes: m[1]! })
-  }
-  return tr(message)
-}
-
-function formatIssue(issue: BatchPreflightIssue): string {
-  if (issue.code.endsWith('_STAGE_UNAVAILABLE') && issue.message && issue.message !== issue.code) {
-    return `${tr(issue.message)}（${issue.code}）`
-  }
-  const known = BATCH_REASON_LABELS[issue.code]
-  if (known) return `${tr(known)}（${issue.code}）`
-  if (issue.message && issue.message !== issue.code) return `${translateIssueMessage(issue.message)}（${issue.code}）`
-  return issue.code
-}
-
-function safeErrorMessage(err: unknown): string {
-  if (err instanceof TypeError || err instanceof SyntaxError) {
-    return tr('操作未完成；無法連線或回應格式異常，請檢查目前狀態，不要重複送出。')
-  }
-  if (err instanceof Error) {
-    const msg = err.message
-    if (!msg || /^(Failed to fetch|NetworkError|Load failed|Unexpected token|JSON\.parse|AbortError)/i.test(msg)) {
-      return tr('操作未完成；無法連線或回應格式異常，請檢查目前狀態，不要重複送出。')
-    }
-    return tr(msg)
-  }
-  return tr('操作未完成；請查看目前狀態，不要重複送出。')
-}
-
-function fmtTime(value: string | null | undefined): string {
-  if (!value) return '—'
-  return new Date(value).toLocaleString(locale.value === 'en' ? 'en-US' : 'zh-TW', {
-    timeZone: 'Asia/Taipei',
-    hour12: false,
-  }) + ' (UTC+8)'
-}
+const formatIssue = (issue: BatchPreflightIssue) => formatIssueShared(issue, tr)
+const safeErrorMessage = (err: unknown) => safeErrorMessageShared(err, tr)
+const fmtTime = (value: string | null | undefined) => fmtTimeShared(value, tr, () => locale.value)
 
 function formatSize(sizeBytes: number): string {
   if (!Number.isFinite(sizeBytes) || sizeBytes <= 0) return ''

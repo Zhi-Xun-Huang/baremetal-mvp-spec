@@ -3,6 +3,8 @@ import { computed, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { tr, locale } from '../i18n'
 import { demoApi } from '../client'
+import { BATCH_REASON_LABELS as labels, formatIssue as formatIssueShared } from '../batch/labels'
+import { fmtTime as fmtTimeShared } from '../batch/format'
 import type {
   BatchDeployBatch,
   BatchMemberStatus,
@@ -429,114 +431,7 @@ function formatInspectMode(mode: 'first' | 'refresh' | undefined, restoreAvailab
   return tr('首次盤點')
 }
 
-const REASON_CODE_LABELS: Record<string, string> = {
-  // Batch recycle reason codes
-  BATCH_RECYCLE_FAILED: '退役回收失敗；請到單機頁查看',
-  RECYCLE_STAGE_UNAVAILABLE: '目前狀態不可執行退役回收',
-  RECYCLE_RETRY_SINGLE_NODE: '上次退役回收未完成，請到單機頁重新嘗試',
-  RECYCLE_DISKS_NOT_APPROVED: '請先到單機頁核定這台的磁碟',
-  RECYCLE_STORAGE_MODE_INVALID: '目前儲存模式無法核對',
-  // Batch IP reason codes
-  BATCH_IP_FAILED: '部署 IP 設定失敗；請到單機頁查看',
-  IP_REQUIRES_IDLE_NODE: '已部署或使用中的機器不能改部署 IP',
-  IP_PILOT_FIXED: '固定試點機的部署 IP 不可變更',
-  BATCH_DUPLICATE_IP: '同一批次不可使用重複的 IP',
-  IP_IN_USE_BY_NODE: '新 IP 已登記給另一台機器',
-  IP_IN_USE_BY_PORT: '新 IP 已由其他 Neutron port 使用',
-  IP_INVALID: '請輸入私有 IPv4 位址',
-  IP_OUTSIDE_SUBNET: '新 IP 不在此機器的子網內',
-  IP_RESERVED_ADDRESS: '新 IP 是網路、廣播或閘道位址',
-  IP_OUTSIDE_ALLOCATION_POOL: '新 IP 不在可配置範圍內',
-  IP_SUBNET_UNAVAILABLE: '無法核對 Neutron 子網與可配置範圍',
-  IP_OLD_PORT_IDENTITY_CHANGED: '無法證明舊 port 屬於這台機器',
-  IP_OLD_PORT_AMBIGUOUS: '舊 MAC 無法唯一對應已綁定的 port',
-  IP_VIF_DETACH_NOT_CONFIRMED: '解除舊 VIF 狀態未確認',
-  IP_PORT_DELETE_NOT_CONFIRMED: '刪除舊 port 狀態未確認',
-  IP_MANAGE_NOT_CONFIRMED: '轉為可管理狀態未確認',
-  IP_NETWORK_PARTIALLY_RELEASED: '舊網路已部分解除',
-  IP_NETWORK_READ_FAILED: '無法核對部署 IP 與網路狀態',
-  // Batch erase, prepare, ready, inspect & action codes
-  BATCH_ERASE_FAILED: '擦除失敗；請到單機頁查看',
-  ERASE_STAGE_UNAVAILABLE: '目前狀態不可執行擦除',
-  ERASE_RETRY_SINGLE_NODE: '上次擦除未完成，請到單機頁重新嘗試',
-  ERASE_DISKS_NOT_APPROVED: '請先到單機頁核定這台的磁碟',
-  ERASE_REQUIRES_MANAGEABLE_OFF: '擦除需要 manageable、關機且非 maintenance 的機器',
-  BATCH_DUPLICATE_BMC_SYSTEM: '同一批有多台機器指向相同的 BMC 系統',
-  BATCH_DUPLICATE_DISK_WWN: '同一批有多台機器的核定磁碟 WWN 重複',
-  BATCH_STORAGE_TARGET_INVALID: '所選儲存目標無效或不相容',
-  BATCH_PREPARE_FAILED: '回收失敗；請到單機頁查看',
-  PREPARE_STAGE_UNAVAILABLE: '目前狀態不可執行回收',
-  PREPARE_RETRY_SINGLE_NODE: '上次回收未完成，請到單機頁重新嘗試',
-  ACTIVE_OS_WILL_STOP: '這台目前是 active，回收會結束現有 OS',
-  POWER_ON_SHUTDOWN: '這台開機中，回收會先要求正常關機',
-  BATCH_STOPPED_BEFORE_EXECUTE: '批次已停止，這台未送出',
-  BATCH_READY_FAILED: '網路準備失敗；請到單機頁查看並重試',
-  READY_STAGE_UNAVAILABLE: '目前狀態不可執行網路與部署準備',
-  READY_RETRY_SINGLE_NODE: '上次網路準備未完成，請到單機頁重新嘗試',
-  INVENTORY_EXPIRING: '盤點快過期，請盡快送出；過期的機器會在入場時被擋下',
-  BATCH_INSPECT_FAILED: '盤點失敗；請到單機頁查看並重試',
-  BATCH_ACTION_DISABLED: '此批次動作目前未啟用',
-  INSPECT_STAGE_UNAVAILABLE: '目前狀態不可執行硬體盤點',
-  INSPECT_RETRY_SINGLE_NODE: '上次盤點未完成，請到單機頁重新嘗試',
-  BATCH_NODE_RESERVED: '批次仍保留這台機器，請等待批次結束或完成核對',
-  // Batch dispatch / store / recovery codes
-  BATCH_JOB_UNKNOWN: '單機部署工作結果不明（unknown）',
-  BATCH_JOB_FAILED_NO_WRITES: '單機部署失敗（未發生寫入）',
-  BATCH_JOB_FAILED_WRITES_UNCERTAIN: '單機部署失敗（寫入狀態需人工核對）',
-  BATCH_LOCAL_RESULT_UNCERTAIN: '本機派發結果未確認',
-  BATCH_DIGEST_MISMATCH: '批次計畫摘要不符',
-  BATCH_MEMBER_BLOCKED: '本機部署前檢查未通過',
-  BATCH_MEMBER_DRIFT: '本機部署基準已變更',
-  BATCH_CONFIGDRIVE_MISMATCH: '批次 ConfigDrive 內容與凍結摘要不符',
-  BATCH_DISPATCH_EXPIRED: '批次派發期限已過',
-  BATCH_HARDWARE_DISABLED: '操作服務已停用',
-  BATCH_MEMBER_MISSING: '找不到批次節點',
-  BATCH_LIVE_READ_FAILED: '無法取得節點最新狀態',
-  BATCH_CONFIGDRIVE_VERSIONS_FULL: '節點的 ConfigDrive 版本已達上限，請先刪除舊版本',
-  BATCH_CHILD_PLAN_MISMATCH: '子計畫與批次凍結值不符',
-  BATCH_JOB_BINDING_MISMATCH: '單機工作綁定與批次凍結值不符',
-  BATCH_CHILD_PRECHECK_FAILED: '單機部署前置檢查未通過',
-  BATCH_CANCELLED: '已取消（尚未開始派發）',
-  BATCH_RESTART_PAUSED: '服務曾重啟，批次已暫停自動派發',
-  BATCH_ADMISSION_INTERRUPTED: '派發入場時服務中斷',
-  BATCH_JOB_RESTART_UNKNOWN: '服務重啟時單機部署結果未確認',
-  BATCH_ADMISSION_NOT_STARTED: '服務中斷前尚未送出部署（未啟動）',
-  BATCH_JOB_STILL_UNRESOLVED: '單機部署工作尚未結束或仍待核對',
-  BATCH_RESUME_FAILED: '單機工作續等核對失敗',
-  BATCH_RECOVERY_READ_FAILED: '核對時讀取節點紀錄失敗',
-  BATCH_CLOSED_NOT_STARTED: '批次結案時尚未啟動，已取消',
-  // Preflight / node codes
-  ADMINISTRATIVE_PENDING: '行政工作進行中',
-  NODE_NOT_FOUND: '找不到指定節點',
-  NODE_NOT_ENROLLED: '請先完成機器入庫',
-  INVENTORY_ONLY: '請先核定這台機器的儲存與部署設定',
-  HARDWARE_DISABLED: '操作服務尚未啟用',
-  JOB_UNKNOWN: '上次操作結果不明，請先逐台核對',
-  JOB_IN_PROGRESS: '本機正在受理或執行工作',
-  BURNIN_OPEN: '請先收尾 GPU 跑測',
-  SNAPSHOT_REFRESH_REQUIRED: '需更新狀態',
-  SNAPSHOT_IDENTITY_MISMATCH: '節點快照身分不符',
-  NODE_NOT_READY: '需要閒置、關機且可部署的 available 節點',
-  INVENTORY_STALE: '請重新取得本機硬體盤點',
-  INVENTORY_IDENTITY_MISMATCH: '盤點報告不屬於這台機器',
-  DEPLOY_STAGE_UNAVAILABLE: '請在單機頁完成部署前步驟或處理原部署工作',
-  STORAGE_TARGET_UNAVAILABLE: '缺少可用的已核定儲存目標',
-  RAID_TOPOLOGY_UNSUPPORTED: '目前 IPA 不支援此 RAID1 部署拓撲',
-  IMAGE_CATALOG_UNAVAILABLE: '請先更新核准映像目錄',
-  IMAGE_NOT_APPROVED: '所選映像不在本機目前的核准目錄',
-  RAID_IMAGE_NOT_READY: '映像尚未核對 RAID1 開機需求',
-  BURNIN_NONE: '尚無自動 GPU 跑測判定',
-  BURNIN_MANUAL_ONLY: 'Level 0 手動模式沒有自動判定',
-  BURNIN_WARN: '最近一次 GPU 跑測有警告',
-  BURNIN_FAIL: '最近一次 GPU 跑測未通過',
-  BURNIN_INCOMPLETE: '最近一次 GPU 跑測判定不完整',
-  VIF_REQUIRED: '節點需要單一有效的部署 VIF',
-  NETWORK_IDENTITY_UNAVAILABLE: '本機缺少有效的固定 IP 或部署網卡 MAC',
-  DUPLICATE_NODE_UUID: '批次內有重複的節點 UUID',
-  DUPLICATE_FIXED_IP: '所選節點使用相同的固定 IP',
-  DUPLICATE_VIF: '所選節點使用相同的 VIF',
-  DUPLICATE_MAC: '所選節點使用相同的部署網卡 MAC',
-}
+const REASON_CODE_LABELS = labels
 
 function formatCode(code: string | null | undefined): string {
   if (!code) return ''
@@ -544,26 +439,7 @@ function formatCode(code: string | null | undefined): string {
   return known ? `${tr(known)}（${code}）` : code
 }
 
-function translateIssueMessage(message: string): string {
-  const m = /^盤點將於 (\d+) 分鐘內過期，過期後這台會在入場時被擋下$/.exec(message)
-  if (m) {
-    return tr('盤點將於 {minutes} 分鐘內過期，過期後這台會在入場時被擋下', { minutes: m[1]! })
-  }
-  return tr(message)
-}
-
-function formatIssue(issue: BatchPreflightIssue): string {
-  if (issue.code.endsWith('_STAGE_UNAVAILABLE') && issue.message && issue.message !== issue.code) {
-    return `${tr(issue.message)}（${issue.code}）`
-  }
-  const known = REASON_CODE_LABELS[issue.code]
-  if (issue.code === 'INVENTORY_EXPIRING' && issue.message && issue.message !== issue.code) {
-    return `${tr(known!)}：${translateIssueMessage(issue.message)}（${issue.code}）`
-  }
-  if (known) return `${tr(known)}（${issue.code}）`
-  if (issue.message && issue.message !== issue.code) return `${translateIssueMessage(issue.message)}（${issue.code}）`
-  return issue.code
-}
+const formatIssue = (issue: BatchPreflightIssue) => formatIssueShared(issue, tr)
 
 function formatMemberMessage(message: string): string {
   const m1 = /^部署 IP 已更新為 ([\d.]+)；請重新做網路準備$/.exec(message)
@@ -577,15 +453,7 @@ function formatMemberMessage(message: string): string {
   return tr(message)
 }
 
-function fmtTime(value: string | null | undefined): string {
-  if (!value) return '—'
-  const parsed = Date.parse(value)
-  if (!Number.isFinite(parsed)) return '—'
-  return new Date(parsed).toLocaleString(locale.value === 'en' ? 'en-US' : 'zh-TW', {
-    timeZone: 'Asia/Taipei',
-    hour12: false,
-  }) + ' (UTC+8)'
-}
+const fmtTime = (value: string | null | undefined) => fmtTimeShared(value, tr, () => locale.value)
 
 function actionStepLabel(action: BatchActionType): string {
   return tr(ACTION_LABELS[action] ?? action)

@@ -2,6 +2,8 @@
 import { computed, ref, watch } from 'vue'
 import { ElMessageBox } from 'element-plus'
 import { tr, locale } from '../i18n'
+import { batchStepHeading } from '../batch/labels'
+import { fmtTime as fmtTimeShared } from '../batch/format'
 import BatchProgressBoard from './BatchProgressBoard.vue'
 import type {
   BatchAutoDeployStage,
@@ -51,13 +53,7 @@ function machineName(nodeUuid: string): string {
   return props.assets.find(a => a.machine.id === nodeUuid)?.machine.name ?? nodeUuid
 }
 
-function fmtTime(value: string | null | undefined): string {
-  if (!value) return '—'
-  return new Date(value).toLocaleString(locale.value === 'en' ? 'en-US' : 'zh-TW', {
-    timeZone: 'Asia/Taipei',
-    hour12: false,
-  }) + ' (UTC+8)'
-}
+const fmtTime = (value: string | null | undefined) => fmtTimeShared(value, tr, () => locale.value)
 
 function stageLabel(stage: BatchAutoDeployStage | null): string {
   switch (stage) {
@@ -72,16 +68,11 @@ function stageLabel(stage: BatchAutoDeployStage | null): string {
   }
 }
 
+// Chain stage headings reuse the shared lifecycle step numbers (S1): prepare
+// is step 2, inspect/reinspect step 3, erase 4, ready 5, deploy 6; ip is not
+// a numbered lifecycle step.
 function stepHeading(stage: BatchAutoDeployStage): string {
-  switch (stage) {
-    case 'prepare': return tr('1. 回收至可管理')
-    case 'inspect': return tr('2. 盤點')
-    case 'erase': return tr('3. 擦除')
-    case 'reinspect': return tr('4. 重新盤點')
-    case 'ip': return tr('5. 設定 IP')
-    case 'ready': return tr('6. 網路準備')
-    case 'deploy': return tr('7. 部署')
-  }
+  return batchStepHeading(stage, tr)
 }
 
 function phaseLabel(phase: BatchAutoDeployStatus['phase']): string {
@@ -170,6 +161,9 @@ function memberStatusTagType(status: BatchMemberStatus | 'excluded'): 'success' 
   }
 }
 
+// Chain exclusions carry backend messages; render message-first as before
+// (no label lookup — chain codes are all table-covered but this card never
+// showed table labels, keep behavior unchanged).
 function formatIssue(issue: BatchPreflightIssue): string {
   const msg = issue.message ? tr(issue.message) : ''
   return msg ? `${msg}（${issue.code}）` : issue.code

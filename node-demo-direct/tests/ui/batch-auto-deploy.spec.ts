@@ -320,7 +320,7 @@ for(const [phase,label] of Object.entries({running:'執行中',completed:'已全
     await expect(cards).toHaveCount(7)
     expect(await cards.evaluateAll(elements=>elements.map(el=>el.getAttribute('data-testid'))))
       .toEqual(stepIds.map(stage=>'batch-auto-deploy-step-'+stage))
-    await expect(by(page,'step-prepare')).toContainText('1. 回收至可管理')
+    await expect(by(page,'step-prepare')).toContainText('第 2 步：回收至可管理')
     const statuses=['已略過','已完成','已完成','已略過','已略過',phase==='stopped'?'待核對或收尾':phase==='completed'||phase==='partial'?'已完成':'派發中',
       phase==='completed'||phase==='partial'?'已完成':'尚未開始']
     for(const [i,stage] of stepIds.entries())await expect(by(page,'step-'+stage)).toContainText(statuses[i]!)
@@ -409,6 +409,6 @@ test('English dark 390px shows all three steps and progress without untranslated
   await by(page,'confirm-release').click()
   await by(page,'confirm-submit').click()
   await expect(by(page,'chain')).not.toContainText(noHan)
-  await expect(by(page,'step-prepare')).toContainText('1. Return to Manageable')
+  await expect(by(page,'step-prepare')).toContainText('Step 2: Return to Manageable')
   await fits390(page,'chain')
 })

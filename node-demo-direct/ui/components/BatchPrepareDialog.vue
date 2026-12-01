@@ -2,6 +2,8 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { tr, locale } from '../i18n'
 import { demoApi, operationId } from '../client'
+import { BATCH_REASON_LABELS as labels, formatIssue as formatIssueShared } from '../batch/labels'
+import { fmtTime as fmtTimeShared } from '../batch/format'
 import type {
   BatchPreflightIssue,
   BatchPreparePlan,
@@ -23,52 +25,9 @@ const emit = defineEmits<{
   (e: 'select-node', nodeUuid: string): void
 }>()
 
-const BATCH_REASON_LABELS: Record<string, string> = {
-  BATCH_PREPARE_FAILED: '回收失敗；請到單機頁查看',
-  PREPARE_STAGE_UNAVAILABLE: '目前狀態不可執行回收',
-  PREPARE_RETRY_SINGLE_NODE: '上次回收未完成，請到單機頁重新嘗試',
-  ACTIVE_OS_WILL_STOP: '這台目前是 active，回收會結束現有 OS',
-  POWER_ON_SHUTDOWN: '這台開機中，回收會先要求正常關機',
-  BATCH_STOPPED_BEFORE_EXECUTE: '批次已停止，這台未送出',
-  BATCH_READY_FAILED: '網路準備失敗；請到單機頁查看並重試',
-  READY_STAGE_UNAVAILABLE: '目前狀態不可執行網路與部署準備',
-  READY_RETRY_SINGLE_NODE: '上次網路準備未完成，請到單機頁重新嘗試',
-  INVENTORY_EXPIRING: '盤點快過期，請盡快送出；過期的機器會在入場時被擋下',
-  BATCH_INSPECT_FAILED: '盤點失敗；請到單機頁查看並重試',
-  BATCH_ACTION_DISABLED: '此批次動作目前未啟用',
-  INSPECT_STAGE_UNAVAILABLE: '目前狀態不可執行硬體盤點',
-  INSPECT_RETRY_SINGLE_NODE: '上次盤點未完成，請到單機頁重新嘗試',
-  BATCH_NODE_RESERVED: '批次仍保留這台機器，請等待批次結束或完成核對',
-  ADMINISTRATIVE_PENDING: '行政工作進行中',
-  NODE_NOT_FOUND: '找不到指定節點',
-  NODE_NOT_ENROLLED: '請先完成機器入庫',
-  INVENTORY_ONLY: '請先核定這台機器的儲存與部署設定',
-  HARDWARE_DISABLED: '操作服務尚未啟用',
-  JOB_UNKNOWN: '上次操作結果不明，請先逐台核對',
-  JOB_IN_PROGRESS: '本機正在受理或執行工作',
-  BURNIN_OPEN: '請先收尾 GPU 跑測',
-  SNAPSHOT_REFRESH_REQUIRED: '需更新狀態',
-  SNAPSHOT_IDENTITY_MISMATCH: '節點快照身分不符',
-  DUPLICATE_NODE_UUID: '批次內有重複的節點 UUID',
-}
-
-function formatIssue(issue: BatchPreflightIssue): string {
-  if (issue.code.endsWith('_STAGE_UNAVAILABLE') && issue.message && issue.message !== issue.code) {
-    return `${tr(issue.message)}（${issue.code}）`
-  }
-  const known = BATCH_REASON_LABELS[issue.code]
-  if (known) return `${tr(known)}（${issue.code}）`
-  if (issue.message && issue.message !== issue.code) return `${tr(issue.message)}（${issue.code}）`
-  return issue.code
-}
-
-function fmtTime(value: string | null | undefined): string {
-  if (!value) return '—'
-  return new Date(value).toLocaleString(locale.value === 'en' ? 'en-US' : 'zh-TW', {
-    timeZone: 'Asia/Taipei',
-    hour12: false,
-  }) + ' (UTC+8)'
-}
+const BATCH_REASON_LABELS = labels
+const formatIssue = (issue: BatchPreflightIssue) => formatIssueShared(issue, tr)
+const fmtTime = (value: string | null | undefined) => fmtTimeShared(value, tr, () => locale.value)
 
 /* ---------- Selection State ---------- */
 const preflightNodes = ref<Map<string, BatchPreparePreflightNode>>(new Map())

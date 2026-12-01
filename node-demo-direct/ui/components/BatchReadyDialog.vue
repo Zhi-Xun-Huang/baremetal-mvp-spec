@@ -2,6 +2,8 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { tr, locale } from '../i18n'
 import { demoApi, operationId } from '../client'
+import { BATCH_REASON_LABELS as labels, formatIssue as formatIssueShared } from '../batch/labels'
+import { fmtTime as fmtTimeShared } from '../batch/format'
 import type {
   BatchPreflightIssue,
   BatchReadyPlan,
@@ -23,76 +25,9 @@ const emit = defineEmits<{
   (e: 'select-node', nodeUuid: string): void
 }>()
 
-const BATCH_REASON_LABELS: Record<string, string> = {
-  BATCH_READY_FAILED: '網路準備失敗；請到單機頁查看並重試',
-  READY_STAGE_UNAVAILABLE: '目前狀態不可執行網路與部署準備',
-  READY_RETRY_SINGLE_NODE: '上次網路準備未完成，請到單機頁重新嘗試',
-  INVENTORY_EXPIRING: '盤點快過期，請盡快送出；過期的機器會在入場時被擋下',
-  BATCH_INSPECT_FAILED: '盤點失敗；請到單機頁查看並重試',
-  BATCH_ACTION_DISABLED: '此批次動作目前未啟用',
-  INSPECT_STAGE_UNAVAILABLE: '目前狀態不可執行硬體盤點',
-  INSPECT_RETRY_SINGLE_NODE: '上次盤點未完成，請到單機頁重新嘗試',
-  BATCH_NODE_RESERVED: '批次仍保留這台機器，請等待批次結束或完成核對',
-  ADMINISTRATIVE_PENDING: '行政工作進行中',
-  NODE_NOT_FOUND: '找不到指定節點',
-  NODE_NOT_ENROLLED: '請先完成機器入庫',
-  INVENTORY_ONLY: '請先核定這台機器的儲存與部署設定',
-  HARDWARE_DISABLED: '操作服務尚未啟用',
-  JOB_UNKNOWN: '上次操作結果不明，請先逐台核對',
-  JOB_IN_PROGRESS: '本機正在受理或執行工作',
-  BURNIN_OPEN: '請先收尾 GPU 跑測',
-  SNAPSHOT_REFRESH_REQUIRED: '需更新狀態',
-  SNAPSHOT_IDENTITY_MISMATCH: '節點快照身分不符',
-  NODE_NOT_READY: '需要閒置、關機且可部署的 available 節點',
-  INVENTORY_STALE: '請重新取得本機硬體盤點',
-  INVENTORY_IDENTITY_MISMATCH: '盤點報告不屬於這台機器',
-  DEPLOY_STAGE_UNAVAILABLE: '請在單機頁完成部署前步驟或處理原部署工作',
-  STORAGE_TARGET_UNAVAILABLE: '缺少可用的已核定儲存目標',
-  RAID_TOPOLOGY_UNSUPPORTED: '目前 IPA 不支援此 RAID1 部署拓撲',
-  IMAGE_CATALOG_UNAVAILABLE: '請先更新核准映像目錄',
-  IMAGE_NOT_APPROVED: '所選映像不在本機目前的核准目錄',
-  RAID_IMAGE_NOT_READY: '映像尚未核對 RAID1 開機需求',
-  BURNIN_NONE: '尚無自動 GPU 跑測判定',
-  BURNIN_MANUAL_ONLY: 'Level 0 手動模式沒有自動判定',
-  BURNIN_WARN: '最近一次 GPU 跑測有警告',
-  BURNIN_FAIL: '最近一次 GPU 跑測未通過',
-  BURNIN_INCOMPLETE: '最近一次 GPU 跑測判定不完整',
-  VIF_REQUIRED: '節點需要單一有效的部署 VIF',
-  NETWORK_IDENTITY_UNAVAILABLE: '本機缺少有效的固定 IP 或部署網卡 MAC',
-  DUPLICATE_NODE_UUID: '批次內有重複的節點 UUID',
-  DUPLICATE_FIXED_IP: '所選節點使用相同的固定 IP',
-  DUPLICATE_VIF: '所選節點使用相同的 VIF',
-  DUPLICATE_MAC: '所選節點使用相同的部署網卡 MAC',
-}
-
-function translateIssueMessage(message: string): string {
-  const m = /^盤點將於 (\d+) 分鐘內過期，過期後這台會在入場時被擋下$/.exec(message)
-  if (m) {
-    return tr('盤點將於 {minutes} 分鐘內過期，過期後這台會在入場時被擋下', { minutes: m[1]! })
-  }
-  return tr(message)
-}
-
-function formatIssue(issue: BatchPreflightIssue): string {
-  if (issue.code.endsWith('_STAGE_UNAVAILABLE') && issue.message && issue.message !== issue.code) {
-    return `${tr(issue.message)}（${issue.code}）`
-  }
-  const known = BATCH_REASON_LABELS[issue.code]
-  if (issue.code === 'INVENTORY_EXPIRING' && issue.message && issue.message !== issue.code) {
-    return `${tr(known!)}：${translateIssueMessage(issue.message)}（${issue.code}）`
-  }
-  if (known) return `${tr(known)}（${issue.code}）`
-  if (issue.message && issue.message !== issue.code) return `${translateIssueMessage(issue.message)}（${issue.code}）`
-  return issue.code
-}
-
-function fmtTime(value: string | null | undefined): string {
-  if (!value) return '—'
-  return new Date(value).toLocaleString(locale.value === 'en' ? 'en-US' : 'zh-TW', {
-    timeZone: 'Asia/Taipei',
-    hour12: false,
-  }) + ' (UTC+8)'
-}
+const BATCH_REASON_LABELS = labels
+const formatIssue = (issue: BatchPreflightIssue) => formatIssueShared(issue, tr)
+const fmtTime = (value: string | null | undefined) => fmtTimeShared(value, tr, () => locale.value)
 
 /* ---------- Selection State ---------- */
 const preflightNodes = ref<Map<string, BatchReadyPreflightNode>>(new Map())

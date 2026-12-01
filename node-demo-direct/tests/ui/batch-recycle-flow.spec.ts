@@ -141,7 +141,7 @@ function recycleRow(index: number, overrides: Partial<BatchRecyclePreflightNode>
 test('B2: preflight storage, acceptance, and precise failure messages', async ({ page }) => {
   const failures = [
     ['RECYCLE_STAGE_UNAVAILABLE', '本輪尚未完成開機與交付驗收', '本輪尚未完成開機與交付驗收'],
-    ['RECYCLE_ACCEPTANCE_INVALID', '驗收紀錄不完整或不屬於這台機器的本輪流程，請重新驗收', '驗收紀錄不完整或不屬於這台機器的本輪流程，請重新驗收'],
+    ['RECYCLE_ACCEPTANCE_INVALID', '驗收紀錄不完整或不屬於這台機器的本輪流程，請先重新完成第 7 步驗收。', '驗收紀錄不完整或不屬於這台機器的本輪流程，請先重新完成第 7 步驗收。'],
     ['RECYCLE_RETRY_SINGLE_NODE', 'Synthetic retry message', '上次退役回收未完成，請到單機頁重新嘗試'],
     ['RECYCLE_DISKS_NOT_APPROVED', 'Synthetic storage message', '請先到單機頁核定這台的磁碟'],
     ['BATCH_DUPLICATE_BMC_SYSTEM', 'Synthetic BMC system collision for C and D', 'Synthetic BMC system collision for C and D'],
