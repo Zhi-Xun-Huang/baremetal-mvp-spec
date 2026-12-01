@@ -988,6 +988,16 @@ class RecycleEvidenceTests(unittest.TestCase):
         self.report['results'][-1]=good;self.report['results'][0]=dict(self.report['results'][0],method='ata_sanitize_block_erase')
         self.write('disk-clean-report.json',self.report)
         with self.assertRaisesRegex(RuntimeError,'ERASE_NOT_COMPLETE'):remote.recycle_evidence(self.p,self.source)
+    def test_receipt_accepts_only_a_bare_leading_agent_raid_delete_step(self):
+        # Agent-RAID nodes erase with [raid delete_configuration, aidc_disk_clean, inventory].
+        raid={'interface':'raid','step':'delete_configuration'}
+        self.write('disk-clean.DESTRUCTIVE-'+self.inspect_run+'.json',[raid]+self.steps)
+        self.assertEqual(remote.recycle_evidence(self.p,self.source)['sourceJobId'],self.source)
+        for first in ({'interface':'raid','step':'create_configuration'},dict(raid,args={'x':1}),self.steps[1]):
+            self.write('disk-clean.DESTRUCTIVE-'+self.inspect_run+'.json',[first]+self.steps)
+            with self.assertRaisesRegex(RuntimeError,'STEPS_CHANGED'):remote.recycle_evidence(self.p,self.source)
+        self.write('disk-clean.DESTRUCTIVE-'+self.inspect_run+'.json',[raid,raid]+self.steps)
+        with self.assertRaisesRegex(RuntimeError,'STEPS_CHANGED'):remote.recycle_evidence(self.p,self.source)
     def test_receipt_rejects_partial_wrong_node_or_disk_and_completed_source(self):
         self.report['results'][0]['evidence']['partition_check']='present';self.write('disk-clean-report.json',self.report)
         with self.assertRaisesRegex(RuntimeError,'ERASE_NOT_COMPLETE'):remote.recycle_evidence(self.p,self.source)

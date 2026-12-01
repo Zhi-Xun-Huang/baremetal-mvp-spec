@@ -1650,8 +1650,12 @@ def recycle_evidence(p,source_job):
             and failed.get('writesStarted') is True and failed.get('reason') in RECYCLE_NETWORK_ERRORS,'RECYCLE_NOT_NETWORK_ONLY_FAILURE')
     paths=list(folder.glob('disk-clean.DESTRUCTIVE-*.json'))
     require(len(paths)==1,'RECYCLE_ERASE_STEPS_AMBIGUOUS')
-    steps=load(paths[0]);require(isinstance(steps,list) and len(steps)==2,'RECYCLE_ERASE_STEPS_CHANGED')
-    erase,inspect=steps
+    steps=load(paths[0]);require(isinstance(steps,list),'RECYCLE_ERASE_STEPS_CHANGED')
+    # clean() prepends IPA's agent RAID delete_configuration on agent-RAID nodes
+    # (2026-11-02). Accept exactly that bare step first; the proof still hashes all steps.
+    core=steps[1:] if len(steps)==3 and steps[0]=={'interface':'raid','step':'delete_configuration'} else steps
+    require(len(core)==2,'RECYCLE_ERASE_STEPS_CHANGED')
+    erase,inspect=core
     require(erase.get('interface')=='deploy' and erase.get('step')=='aidc_disk_clean'
             and inspect.get('interface')=='deploy' and inspect.get('step')=='aidc_collect_hardware_inventory','RECYCLE_ERASE_STEPS_CHANGED')
     args=erase['args'];ia=inspect['args']
