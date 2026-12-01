@@ -27,11 +27,9 @@ export function commonGate(fleet, nodeUuid, now, { action, admitting = false } =
   const snapshot = store.get('snapshot'), node = snapshot?.node
   const enrolled = store.get('enrolled', false) === true, pending = store.unresolved()
   const age = now - Date.parse(snapshot?.checkedAt)
-  const controllerAge = deploy ? undefined : now - Date.parse(controller.checkedAt)
-  const checkFuture = ip || recycle || action === 'erase'
-  const controllerFresh = deploy || (controllerAge <= 60_000 && (!checkFuture || controllerAge >= -60_000))
-  const connected = ip || recycle ? Boolean(controller.connected) : controller.connected === true
-  const fresh = connected && Boolean(node) && age >= -60_000 && age <= 60_000 && controllerFresh
+  const controllerAge = now - Date.parse(controller.checkedAt)
+  const fresh = controller.connected === true && Boolean(node)
+    && Math.abs(age) <= 60_000 && Math.abs(controllerAge) <= 60_000
   const identityMatches = fresh && node.uuid === nodeUuid && node.name === profile.nodeName
 
   // IP and recycle keep collecting reasons after the administrative fence.

@@ -91,6 +91,39 @@ for (const [action, preflight] of Object.entries(preflights)) {
   })
 }
 
+// Old gate passes verified before Q5. All of these cases now fail freshness
+// for every action, regardless of its later stage or business checks.
+const tightenedFreshness = [
+  { name: 'controller over 60s old', controllerOffset: -60_001, legacyPass: ['deploy'] },
+  { name: 'controller over 60s in future', controllerOffset: 60_001, legacyPass: ['deploy', 'inspect', 'ready', 'prepare'] },
+  { name: 'missing controller timestamp', controllerTime: undefined, legacyPass: ['deploy'] },
+  { name: 'invalid controller timestamp', controllerTime: 'invalid', legacyPass: ['deploy'] },
+  { name: 'truthy non-boolean connection', connected: 'true', legacyPass: ['ip', 'recycle'] },
+]
+const unchangedFreshness = [
+  { name: 'snapshot over 60s old', snapshotOffset: -60_001, blocked: true },
+  { name: 'snapshot over 60s in future', snapshotOffset: 60_001, blocked: true },
+  { name: 'timestamps at opposite inclusive boundaries', snapshotOffset: -60_000, controllerOffset: 60_000, blocked: false },
+  { name: 'timestamps at reversed inclusive boundaries', snapshotOffset: 60_000, controllerOffset: -60_000, blocked: false },
+]
+for (const [action, preflight] of Object.entries(preflights)) {
+  for (const sample of [...tightenedFreshness, ...unchangedFreshness]) {
+    const description = sample.legacyPass?.includes(action) ? 'now rejects' : sample.blocked === false ? 'still accepts' : 'still rejects'
+    test(`${action} freshness ${description} ${sample.name}`, async t => {
+      const r = fixture()
+      t.mock.method(Date, 'now', () => r.now)
+      const at = offset => new Date(r.now + offset).toISOString()
+      if (sample.controllerOffset !== undefined) r.controller.checkedAt = at(sample.controllerOffset)
+      if (Object.hasOwn(sample, 'controllerTime')) r.controller.checkedAt = sample.controllerTime
+      if (sample.snapshotOffset !== undefined) r.values.snapshot.checkedAt = at(sample.snapshotOffset)
+      if (sample.connected !== undefined) r.controller.connected = sample.connected
+      const { nodes: [row] } = await preflight({ nodeUuids: [id] }, r.fleet, { now: r.now })
+      assert.deepEqual(row.reasons.filter(reason => reason.code === 'SNAPSHOT_REFRESH_REQUIRED'),
+        sample.blocked === false ? [] : reasons([8]))
+    })
+  }
+}
+
 function stageFixture(t) {
   const { fleet, ids } = rig(t)
   const controller = fleet.controllers.get(ids[1])
@@ -159,6 +192,52 @@ test('existing stage divergence: deploy adapter sees old ready, Fleet preflight 
   assert.equal(r.stage('deploy').enabled, false)
   assert.equal(r.row('deploy').eligible, true)
   assert.equal(r.fleet.batchPreflight({ nodeUuids: [r.nodeUuid], imageId }).nodes[0].eligible, false)
+})
+
+test('all seven actions pass preflight after Fleet.batchRefresh updates a stale node', async t => {
+  const predecessors = {
+    prepare: [], inspect: ['prepare'], erase: ['prepare', 'inspect'], ready: ['prepare', 'inspect', 'erase'],
+    deploy: ['prepare', 'inspect', 'erase', 'ready'], recycle: [], ip: [],
+  }
+  for (const [action, completed] of Object.entries(predecessors)) {
+    await t.test(action, async t => {
+      const { fleet, nodeUuid, snapshot, store, record } = stageFixture(t)
+      const controller = fleet.controllers.get(nodeUuid)
+      const disk = { wwn: 'eui.synthetic', model: 'Synthetic SSD', serial: 'SYN', transport: 'nvme', size_bytes: 1e12 }
+      controller.profile.disks = [disk]
+      controller.profile.storageApproval = { reportSha256: 'a'.repeat(64), diskCount: 1 }
+      controller.baseMachine.disks = [{ wwn: disk.wwn }]
+      if (action === 'deploy') snapshot.node.provision_state = 'available'
+      const old = new Date(Date.now() - 61_000).toISOString()
+      store.set('snapshot', { ...snapshot, checkedAt: old })
+      controller.checkedAt = old
+      for (const job of completed) record(job)
+
+      const preflight = () => fleet.batchPreflight({ nodeUuids: [nodeUuid], ...(action === 'deploy' ? { imageId } : {}) }, action)
+      const invoked = t.mock.method(controller.bridge, 'invoke', async workerAction => {
+        if (workerAction === 'snapshot') return { ok: true, snapshot: { ...snapshot, checkedAt: new Date().toISOString() } }
+        assert.equal(workerAction, 'ip-preview')
+        assert.equal(action, 'ip')
+        const { ip } = controller.profile
+        return { ok: true, observation: {
+          nodeUuid, oldIp: ip, newIp: ip, state: snapshot.node.provision_state, releaseNetwork: false,
+          networkAttached: true, oldVif: snapshot.vifs[0].ID, subnetCidr: '192.168.100.0/24',
+          allocationPools: [{ start: ip, end: ip }], gatewayIp: '192.168.100.1',
+        } }
+      })
+
+      const before = await preflight()
+      assert.equal(before.eligible, false)
+      assert.ok(before.nodes[0].reasons.some(reason => reason.code === 'SNAPSHOT_REFRESH_REQUIRED'))
+      await fleet.batchRefresh([nodeUuid])
+      assert.equal(controller.connected, true)
+      assert.equal(store.get('snapshot').checkedAt, controller.checkedAt)
+      assert.notEqual(controller.checkedAt, old)
+      const after = await preflight()
+      assert.equal(after.eligible, true, JSON.stringify(after.nodes[0].reasons))
+      assert.deepEqual(invoked.mock.calls.map(call => call.arguments[0]), action === 'ip' ? ['snapshot', 'ip-preview'] : ['snapshot'])
+    })
+  }
 })
 
 test('Fleet batchBlocked follows the existing global stage block', t => {

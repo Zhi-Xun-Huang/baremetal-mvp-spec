@@ -37,7 +37,7 @@ function readyRig(t, count = 2) {
     store.plan({ id: planId, action: 'ready', cycleNumber: 1 })
     store.begin({ id, planId, action: 'ready', title: 'ready', idem: randomUUID() })
     store.status(id, 'completed')
-    const controller = { store, profile, connected: true, hardwareEnabled: true, shutdown() {},
+    const controller = { store, profile, connected: true, checkedAt, hardwareEnabled: true, shutdown() {},
       bridge: { invoke() { assert.fail('S2 must not call any bridge') } } }
     fleet.controllers.set(nodeUuid, controller)
     return controller

@@ -107,7 +107,7 @@ function rig(t) {
     store.set('inventory', { report: { node_uuid: nodeUuid, captured_at: checkedAt } })
     store.set('catalog', { checkedAt, images: [image], error: null })
     seedJob(store, 'ready')
-    const controller = { store, profile, hardwareEnabled: true, connected: true, bridge }
+    const controller = { store, profile, hardwareEnabled: true, connected: true, checkedAt, bridge }
     fleet.controllers.set(nodeUuid, controller)
     return controller
   })
