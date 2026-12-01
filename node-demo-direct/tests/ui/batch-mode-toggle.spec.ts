@@ -13,7 +13,9 @@ import type {
 
 test.use({ serviceWorkers: 'block' })
 
-const origin = 'http://127.0.0.1:5374'
+function activeOrigin(): string {
+  return test.info().project.use.baseURL ?? 'http://127.0.0.1:5374'
+}
 const MODE_KEY = 'aidc_batch_operation_mode'
 const AUTO_CHAIN_KEY = 'aidc_active_auto_deploy_chain'
 const autoChainId = '00000000-0000-4000-8000-000000000101'
@@ -253,7 +255,7 @@ async function setupApp(
   await page.context().route('**/*', async (route: Route) => {
     const req = route.request()
     const url = new URL(req.url())
-    if (url.origin !== origin || url.pathname.startsWith('/api/')) return route.abort()
+    if (url.origin !== activeOrigin() || url.pathname.startsWith('/api/')) return route.abort()
     if (!url.pathname.startsWith('/demo-api/')) return route.continue()
     const path = url.pathname.slice('/demo-api/'.length)
     const body = req.postDataJSON()

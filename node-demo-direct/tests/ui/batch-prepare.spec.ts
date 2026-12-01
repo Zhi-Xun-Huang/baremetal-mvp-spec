@@ -28,9 +28,10 @@ async function api(page: Page, initial = state(), batches: BatchDeployBatch[] = 
   const c = { state: initial, batches, nodes: nodes(initial.assets.length), requests: [] as Call[], plans: [] as BatchPreparePlan[], eligible: true, mutatePlan: (_plan: BatchPreparePlan) => {}, handlers: new Map<string, Handler>(), pageErrors: [] as string[], consoleErrors: [] as string[] }
   page.on('pageerror', error => c.pageErrors.push(error.message))
   page.on('console', message => { if (message.type() === 'error') c.consoleErrors.push(message.text()) })
+  const activeOrigin = test.info().project.use.baseURL ?? 'http://127.0.0.1:5374'
   await page.route('**/*', async route => {
     const url = new URL(route.request().url())
-    if (url.origin !== 'http://127.0.0.1:5374') return route.abort()
+    if (url.origin !== activeOrigin) return route.abort()
     if (!url.pathname.startsWith('/demo-api/')) return route.continue()
     const path = url.pathname.slice('/demo-api/'.length), method = route.request().method()
     const body = route.request().postData() ? route.request().postDataJSON() : undefined
@@ -599,5 +600,17 @@ test('T93-04 active node with PREPARE_STAGE_UNAVAILABLE shows hint to use step 8
   await page.getByTestId('language-toggle').click()
   await page.getByTestId('batch-prepare-open').click()
   await expect(page.getByTestId('batch-prepare-reasons-node-A')).toContainText('To recycle a deployed machine, please use Step 8 "Retire & Recycle to Pool".')
+})
+
+test('S3a expired frozen plan displays 120-second validity alert and disables submit', async ({ page }) => {
+  await page.clock.install()
+  await api(page)
+  await freeze(page)
+  await expect(page.getByTestId('batch-prepare-expired-alert')).toHaveCount(0)
+  await page.clock.runFor(121000)
+  const alert = page.getByTestId('batch-prepare-expired-alert')
+  await expect(alert).toBeVisible()
+  await expect(alert).toContainText('此凍結計畫已超過 120 秒有效期限，請返回上一步重新產生計畫。')
+  await expect(page.getByTestId('batch-prepare-confirm-submit')).toBeDisabled()
 })
 

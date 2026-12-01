@@ -1,0 +1,177 @@
+/* Shared styles for BatchStepShell and step dialogs (S3a). */
+.batch-subhead-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.batch-select-all {
+  margin-bottom: 8px;
+}
+
+.batch-node-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 8px 0 14px;
+  max-height: 52vh;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.batch-node-card {
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--card, var(--surface));
+  transition: border-color 0.2s, background 0.2s;
+  overflow-wrap: anywhere;
+}
+
+.batch-node-card.is-selected {
+  border-color: var(--teal-500);
+  background: var(--surface-tint);
+}
+
+.batch-node-card.is-ineligible {
+  opacity: 0.85;
+  background: var(--surface-subtle);
+}
+
+.batch-node-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.batch-node-uuid {
+  font-size: 12px;
+  color: var(--muted);
+  word-break: break-all;
+}
+
+.batch-node-badges {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.batch-node-issues {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+
+.batch-node-issues.is-error {
+  border: 1px solid var(--danger);
+  color: var(--danger);
+  background: var(--surface-subtle);
+}
+
+.batch-node-issues.is-warning {
+  border: 1px solid var(--asset-dirty-warning);
+  color: var(--ink);
+  background: var(--surface-subtle);
+}
+
+.batch-issue-title {
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+
+.batch-node-issues ul {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.batch-node-issues li.warn-error {
+  color: var(--color-error-500, #f04438);
+  font-weight: 600;
+}
+
+.batch-node-issues li.warn-warning {
+  color: var(--color-warning-500, #f79009);
+  font-weight: 600;
+}
+
+.batch-plan-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--surface-tint);
+  border: 1px solid var(--line);
+  margin-bottom: 10px;
+  overflow-wrap: anywhere;
+}
+
+.batch-plan-sep {
+  margin: 0 6px;
+  color: var(--muted);
+}
+
+.batch-plan-members {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.batch-plan-member-card {
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--surface-subtle);
+  overflow-wrap: anywhere;
+}
+
+.batch-plan-member-chain {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.batch-confirm-gates {
+  border-top: 1px dashed var(--line);
+  padding-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.batch-confirm-gates .overwrite-label {
+  color: var(--color-error-500, #f04438);
+  font-weight: 600;
+}
+
+.batch-options-box {
+  margin-bottom: 10px;
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--line);
+}
+
+.batch-options-box .el-checkbox {
+  height: auto;
+  white-space: normal;
+  align-items: flex-start;
+}
+
+.batch-options-box .el-checkbox__label {
+  white-space: normal;
+  line-height: 1.5;
+}

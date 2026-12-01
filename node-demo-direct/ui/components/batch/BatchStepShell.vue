@@ -1,0 +1,510 @@
+<script
+  setup
+  lang="ts"
+  generic="N extends BasePreflightNode, P extends BaseFrozenPlan"
+>
+import { onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import { tr, locale } from '../../i18n'
+import { formatIssue as formatIssueShared } from '../../batch/labels'
+import { fmtTime as fmtTimeShared, formatResultError } from '../../batch/format'
+import { useBatchSelection } from '../../batch/useBatchSelection'
+import { useBatchPreflight, type BasePreflightNode } from '../../batch/useBatchPreflight'
+import { useFrozenPlan, type BaseFrozenPlan } from '../../batch/useFrozenPlan'
+import '../../batch/batch.css'
+import type { BatchPreflightIssue, DemoState } from '../../../contracts/demo-api'
+
+const props = withDefaults(
+  defineProps<{
+    open: boolean
+    assets: DemoState['assets']
+    hardwareEnabled: boolean
+    busy: boolean
+    testidPrefix: string
+    destructive?: boolean
+    autoPreflight?: boolean
+    selectTitle: string
+    reviewTitle: string
+    hardwareDisabledTitle: string
+    selectSubheadText: (counts: { count: number; total: number }) => string
+    preflightLoadingText?: string
+    ineligiblePlanMessage: string
+    concurrencyLabel: string
+    explainType?: 'info' | 'warning'
+    explainTitle: string
+    explainDescription?: string
+    reviewSubheadText: (count: number) => string
+    windowConsentText: (formattedExpiresAt: string) => string
+    overwriteConsentText?: (count: number) => string
+    createPlanButtonText: string
+    confirmButtonText: string
+    fetchPreflight: (nodeUuids: string[]) => Promise<{ eligible: boolean; nodes: N[] }>
+    createPlan: (selectedNodeUuids: string[]) => Promise<{ eligible: boolean; nodes: N[]; plan: P | null }>
+    extraCanCreate?: (selectedNodeUuids: string[]) => boolean
+    onReset?: () => void
+    onPreflightUpdated?: (nodes: Map<string, N>) => void
+  }>(),
+  {
+    destructive: false,
+    autoPreflight: true,
+    preflightLoadingText: '',
+    explainType: 'info',
+    explainDescription: undefined,
+    overwriteConsentText: undefined,
+    extraCanCreate: undefined,
+    onReset: undefined,
+    onPreflightUpdated: undefined,
+  },
+)
+
+const emit = defineEmits<{
+  (e: 'close'): void
+  (e: 'submitted', batchId: string): void
+  (e: 'select-node', nodeUuid: string): void
+}>()
+
+const formatIssue = (issue: BatchPreflightIssue) => formatIssueShared(issue, tr)
+const fmtTime = (value: string | null | undefined) => fmtTimeShared(value, tr, () => locale.value)
+const formatError = (err: unknown) => formatResultError(err, tr)
+
+const dialogError = ref('')
+
+// Temporary holder wired before useBatchSelection/useBatchPreflight circular ref
+let suppressBridge: ((fn: () => void) => void) | undefined
+let mergeBridge: ((nodes: N[]) => void) | undefined
+
+const preflightNodesProxy = shallowRef(new Map<string, N>())
+const {
+  selectedNodeMap,
+  eligibleIds,
+  selectedNodeUuids,
+  allSelected,
+  someSelected,
+  onToggleAll,
+  resetSelection,
+} = useBatchSelection<N>(() => props.assets, preflightNodesProxy)
+
+const {
+  preflightNodes,
+  preflightLoading,
+  runPreflight,
+  mergePreflightNodes,
+  resetPreflight,
+} = useBatchPreflight<N>({
+  open: () => props.open,
+  assets: () => props.assets,
+  selectedNodeMap,
+  dialogError,
+  fetchPreflight: props.fetchPreflight,
+  formatError,
+  withSuppressedInvalidate: fn => (suppressBridge ? suppressBridge(fn) : fn()),
+  onUpdated: nextMap => {
+    preflightNodesProxy.value = nextMap
+    props.onPreflightUpdated?.(nextMap)
+  },
+})
+
+mergeBridge = mergePreflightNodes
+
+const {
+  frozenPlan,
+  confirmWindow,
+  confirmOverwrite,
+  localBusy,
+  anyBusy,
+  remainingSeconds,
+  planExpired,
+  canCreatePlan,
+  confirmSubmitReady,
+  withSuppressedInvalidate,
+  invalidatePlan,
+  resetPlanState,
+  onCreatePlan,
+  onBackToSelection,
+  onSubmitConfirm,
+} = useFrozenPlan<P, P['members'][number], N>({
+  open: () => props.open,
+  hardwareEnabled: () => props.hardwareEnabled,
+  externalBusy: () => props.busy,
+  preflightLoading: () => preflightLoading.value,
+  canCreate: () =>
+    selectedNodeUuids.value.length > 0
+    && (props.extraCanCreate ? props.extraCanCreate(selectedNodeUuids.value) : true),
+  destructive: () => props.destructive,
+  dialogError,
+  requestPlan: () => props.createPlan(selectedNodeUuids.value),
+  onIneligiblePlan: nodes => mergeBridge?.(nodes),
+  ineligibleMessage: () => props.ineligiblePlanMessage,
+  expiredSubmitMessage: () => tr('計畫已到期，請重新準備。'),
+  formatError,
+  onSubmitted: batchId => {
+    resetAllState()
+    emit('submitted', batchId)
+  },
+})
+
+suppressBridge = withSuppressedInvalidate
+
+watch(preflightNodes, next => {
+  preflightNodesProxy.value = next
+}, { flush: 'sync' })
+
+function resetAllState() {
+  withSuppressedInvalidate(() => {
+    resetPreflight()
+    preflightNodesProxy.value = new Map()
+    resetSelection()
+    resetPlanState()
+    dialogError.value = ''
+    props.onReset?.()
+  })
+}
+
+watch(
+  () => props.open,
+  isOpen => {
+    if (isOpen) {
+      resetAllState()
+      if (props.autoPreflight) {
+        void runPreflight()
+      }
+    } else {
+      resetAllState()
+    }
+  },
+  { immediate: true },
+)
+
+watch(
+  selectedNodeMap,
+  () => {
+    invalidatePlan()
+  },
+  { deep: true, flush: 'sync' },
+)
+
+function warningItemClass(code: string): Record<string, boolean> {
+  return {
+    'warn-error': code === 'ACTIVE_OS_WILL_STOP',
+    'warn-warning': code === 'POWER_ON_SHUTDOWN',
+  }
+}
+
+function onCloseDialog() {
+  if (localBusy.value) return
+  resetAllState()
+  emit('close')
+}
+
+function onSwitchToNode(nodeUuid: string) {
+  if (localBusy.value) return
+  resetAllState()
+  emit('select-node', nodeUuid)
+}
+
+onBeforeUnmount(() => {
+  resetAllState()
+})
+
+defineExpose({
+  invalidatePlan,
+  runPreflight,
+  selectedNodeUuids,
+  preflightNodes,
+  frozenPlan,
+})
+</script>
+
+<template>
+  <el-dialog
+    :model-value="open"
+    :title="frozenPlan ? reviewTitle : selectTitle"
+    width="min(980px, 95vw)"
+    :close-on-click-modal="false"
+    :close-on-press-escape="!localBusy"
+    :show-close="!localBusy"
+    :data-testid="`${testidPrefix}-dialog`"
+    @close="onCloseDialog"
+  >
+    <el-alert
+      v-if="!hardwareEnabled"
+      class="demo-alert"
+      type="warning"
+      :closable="false"
+      show-icon
+      :title="hardwareDisabledTitle"
+    />
+
+    <el-alert
+      v-if="dialogError"
+      class="demo-alert"
+      type="error"
+      :closable="false"
+      show-icon
+      :data-testid="`${testidPrefix}-dialog-error`"
+      :title="tr('操作未完成')"
+      :description="dialogError"
+    />
+
+    <!-- Stage 1: Selection -->
+    <div v-if="!frozenPlan" class="batch-stage-select">
+      <div class="batch-subhead-row">
+        <div class="confirm-subhead">
+          {{ selectSubheadText({ count: selectedNodeUuids.length, total: assets.length }) }}
+        </div>
+        <el-button
+          size="small"
+          :data-testid="`${testidPrefix}-recheck`"
+          :loading="preflightLoading"
+          :disabled="anyBusy"
+          @click="runPreflight"
+        >
+          {{ tr('重新檢查機器狀態') }}
+        </el-button>
+      </div>
+
+      <p v-if="preflightLoading && preflightLoadingText" class="op-note">
+        {{ preflightLoadingText }}
+      </p>
+
+      <slot
+        name="batch-config"
+        :disabled="anyBusy || preflightLoading"
+        :any-busy="anyBusy"
+        :preflight-loading="preflightLoading"
+      />
+
+      <el-checkbox
+        v-if="eligibleIds.length"
+        class="batch-select-all"
+        :model-value="allSelected"
+        :indeterminate="someSelected"
+        :data-testid="`${testidPrefix}-select-all`"
+        :disabled="anyBusy || preflightLoading"
+        @change="onToggleAll"
+      >
+        {{ tr('全部勾選（可執行的 {count} 台）', { count: eligibleIds.length }) }}
+      </el-checkbox>
+
+      <div class="batch-node-list">
+        <div
+          v-for="asset in assets"
+          :key="asset.machine.id"
+          class="batch-node-card"
+          :class="{
+            'is-selected': selectedNodeMap[asset.machine.id] && preflightNodes.get(asset.machine.id)?.eligible,
+            'is-ineligible': preflightNodes.get(asset.machine.id) && !preflightNodes.get(asset.machine.id)?.eligible,
+          }"
+          :data-testid="`${testidPrefix}-node-${asset.machine.id}`"
+        >
+          <div class="batch-node-head">
+            <el-checkbox
+              v-model="selectedNodeMap[asset.machine.id]"
+              :disabled="anyBusy || preflightLoading || !preflightNodes.get(asset.machine.id)?.eligible"
+            >
+              <strong>{{ asset.machine.name }}</strong>
+              <span class="mono batch-node-uuid">（{{ asset.machine.id }}）</span>
+            </el-checkbox>
+            <div class="batch-node-badges">
+              <slot name="node-badges" :asset="asset" :node="preflightNodes.get(asset.machine.id)" />
+              <el-tag size="small" type="primary" effect="light">
+                {{ preflightNodes.get(asset.machine.id)?.provisionState ?? asset.machine.provisionState }}
+              </el-tag>
+              <el-tag size="small" type="info" effect="light">
+                {{ preflightNodes.get(asset.machine.id)?.powerState ?? asset.machine.powerState }}
+              </el-tag>
+              <el-button
+                size="small"
+                link
+                type="primary"
+                :disabled="anyBusy"
+                @click="onSwitchToNode(asset.machine.id)"
+              >
+                {{ tr('切換至此機') }}
+              </el-button>
+            </div>
+          </div>
+
+          <slot
+            name="member-config"
+            :asset="asset"
+            :node="preflightNodes.get(asset.machine.id)"
+            :selected="Boolean(selectedNodeMap[asset.machine.id] && preflightNodes.get(asset.machine.id)?.eligible)"
+            :disabled="anyBusy || preflightLoading || !preflightNodes.get(asset.machine.id)?.eligible"
+          />
+
+          <!-- Ineligible reasons -->
+          <div
+            v-if="preflightNodes.get(asset.machine.id)?.reasons?.length"
+            class="batch-node-issues is-error"
+            :data-testid="`${testidPrefix}-reasons-${asset.machine.id}`"
+          >
+            <div class="batch-issue-title">{{ tr('不可勾選原因：') }}</div>
+            <ul>
+              <li v-for="reason in preflightNodes.get(asset.machine.id)!.reasons" :key="reason.code">
+                {{ formatIssue(reason) }}
+              </li>
+            </ul>
+            <slot name="reasons-extra" :asset="asset" :node="preflightNodes.get(asset.machine.id)" />
+          </div>
+
+          <!-- Warnings (eligible or not) -->
+          <div
+            v-if="preflightNodes.get(asset.machine.id)?.warnings?.length"
+            class="batch-node-issues is-warning"
+            :data-testid="`${testidPrefix}-warnings-${asset.machine.id}`"
+          >
+            <div class="batch-issue-title">
+              {{ preflightNodes.get(asset.machine.id)?.eligible ? tr('提醒事項（仍可勾選）：') : tr('提醒事項：') }}
+            </div>
+            <ul>
+              <li
+                v-for="warn in preflightNodes.get(asset.machine.id)!.warnings"
+                :key="warn.code"
+                :class="warningItemClass(warn.code)"
+              >
+                {{ formatIssue(warn) }}
+              </li>
+            </ul>
+          </div>
+        </div>
+      </div>
+
+      <slot
+        name="after-nodes"
+        :disabled="anyBusy || preflightLoading"
+        :selected-node-uuids="selectedNodeUuids"
+      />
+    </div>
+
+    <!-- Stage 2: Frozen Plan Confirmation -->
+    <div v-else class="batch-stage-confirm" :data-testid="`${testidPrefix}-review`">
+      <div class="batch-plan-header">
+        <div>
+          <strong>{{ tr('凍結計畫 ID：') }}</strong><span class="mono">{{ frozenPlan.id }}</span>
+          <span class="batch-plan-sep">·</span>
+          <strong>{{ concurrencyLabel }}</strong>{{ tr('{n} 台', { n: frozenPlan.concurrency }) }}
+          <template v-if="$slots['plan-header-extra']">
+            <span class="batch-plan-sep">·</span>
+            <slot name="plan-header-extra" :plan="frozenPlan" />
+          </template>
+        </div>
+        <el-tag
+          :type="planExpired ? 'danger' : 'warning'"
+          effect="dark"
+          :data-testid="`${testidPrefix}-countdown`"
+        >
+          {{ planExpired ? tr('計畫已到期，請重新準備') : tr('剩餘 {seconds} 秒到期', { seconds: remainingSeconds }) }}
+        </el-tag>
+      </div>
+
+      <el-alert
+        v-if="planExpired"
+        class="demo-alert"
+        type="error"
+        :closable="false"
+        show-icon
+        :data-testid="`${testidPrefix}-expired-alert`"
+        :title="tr('此凍結計畫已超過 120 秒有效期限，請返回上一步重新產生計畫。')"
+      />
+
+      <el-alert
+        class="demo-alert"
+        :type="explainType"
+        :closable="false"
+        show-icon
+        :title="explainTitle"
+        :description="explainDescription"
+      />
+
+      <slot name="review-extra" :plan="frozenPlan" />
+
+      <div class="confirm-subhead">{{ reviewSubheadText(frozenPlan.members.length) }}</div>
+      <div class="batch-plan-members">
+        <div
+          v-for="member in frozenPlan.members"
+          :key="member.nodeUuid"
+          class="batch-plan-member-card"
+        >
+          <div class="batch-plan-member-chain">
+            <slot name="review-member" :member="(member as P['members'][number])" />
+          </div>
+          <div v-if="member.warnings?.length" class="batch-node-issues is-warning">
+            <ul>
+              <li
+                v-for="warn in member.warnings"
+                :key="warn.code"
+                :class="warningItemClass(warn.code)"
+              >
+                {{ formatIssue(warn) }}
+              </li>
+            </ul>
+          </div>
+        </div>
+      </div>
+
+      <div class="batch-confirm-gates">
+        <el-checkbox
+          v-model="confirmWindow"
+          :data-testid="`${testidPrefix}-confirm-window`"
+          class="confirm-check"
+          :disabled="anyBusy || planExpired"
+        >
+          {{ windowConsentText(fmtTime(frozenPlan.expiresAt)) }}
+        </el-checkbox>
+
+        <el-checkbox
+          v-if="destructive && overwriteConsentText"
+          v-model="confirmOverwrite"
+          :data-testid="`${testidPrefix}-confirm-overwrite`"
+          class="confirm-check"
+          :disabled="anyBusy || planExpired"
+        >
+          <span class="overwrite-label">
+            {{ overwriteConsentText(frozenPlan.members.length) }}
+          </span>
+        </el-checkbox>
+      </div>
+    </div>
+
+    <template #footer>
+      <div class="dialog-foot">
+        <el-button
+          :data-testid="`${testidPrefix}-cancel`"
+          :disabled="localBusy"
+          @click="onCloseDialog"
+        >
+          {{ tr('取消') }}
+        </el-button>
+        <template v-if="frozenPlan">
+          <el-button
+            :data-testid="`${testidPrefix}-back`"
+            :disabled="localBusy"
+            @click="onBackToSelection"
+          >
+            {{ tr('回上一步') }}
+          </el-button>
+          <el-button
+            :type="destructive ? 'danger' : 'primary'"
+            :data-testid="`${testidPrefix}-confirm-submit`"
+            :disabled="!confirmSubmitReady"
+            :loading="localBusy"
+            @click="onSubmitConfirm"
+          >
+            {{ confirmButtonText }}
+          </el-button>
+        </template>
+        <template v-else>
+          <el-button
+            type="primary"
+            :data-testid="`${testidPrefix}-plan-create`"
+            :disabled="!canCreatePlan"
+            :loading="localBusy || preflightLoading"
+            @click="onCreatePlan"
+          >
+            {{ createPlanButtonText }}
+          </el-button>
+        </template>
+      </div>
+    </template>
+  </el-dialog>
+</template>

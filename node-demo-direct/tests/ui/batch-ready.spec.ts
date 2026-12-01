@@ -28,9 +28,10 @@ async function api(page: Page, initial = state(), batches: BatchDeployBatch[] = 
   const c = { state: initial, batches, nodes: nodes(initial.assets.length), requests: [] as Call[], plans: [] as BatchReadyPlan[], eligible: true, mutatePlan: (_plan: BatchReadyPlan) => {}, handlers: new Map<string, Handler>(), pageErrors: [] as string[], consoleErrors: [] as string[] }
   page.on('pageerror', error => c.pageErrors.push(error.message))
   page.on('console', message => { if (message.type() === 'error') c.consoleErrors.push(message.text()) })
+  const activeOrigin = test.info().project.use.baseURL ?? 'http://127.0.0.1:5374'
   await page.route('**/*', async route => {
     const url = new URL(route.request().url())
-    if (url.origin !== 'http://127.0.0.1:5374') return route.abort()
+    if (url.origin !== activeOrigin) return route.abort()
     if (!url.pathname.startsWith('/demo-api/')) return route.continue()
     const path = url.pathname.slice('/demo-api/'.length), method = route.request().method()
     const body = route.request().postData() ? route.request().postDataJSON() : undefined
@@ -421,4 +422,13 @@ test('select all checks every eligible machine only, toggles off, and shows a pa
   await expect(checkbox(page, 'A')).not.toBeChecked(); await expect(checkbox(page, 'C')).not.toBeChecked()
   await checkNode(page, 'A')
   await expect(all.locator('.el-checkbox__input')).toHaveClass(/is-indeterminate/)
+})
+
+test('S3a expired frozen plan displays 120-second validity alert', async ({ page }) => {
+  await page.clock.install()
+  await api(page)
+  await freeze(page)
+  await expect(page.getByTestId('batch-ready-expired-alert')).toHaveCount(0)
+  await page.clock.runFor(121000)
+  await expect(page.getByTestId('batch-ready-expired-alert')).toContainText('此凍結計畫已超過 120 秒有效期限，請返回上一步重新產生計畫。')
 })
