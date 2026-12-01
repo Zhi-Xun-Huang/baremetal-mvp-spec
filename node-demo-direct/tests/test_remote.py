@@ -946,7 +946,8 @@ class RecycleEvidenceTests(unittest.TestCase):
             'exclusive_window_confirmed':True,'storage_retired_confirmed':True,'destructive_confirmation':'ERASE ALL LISTED DISKS ON '+self.p['nodeUuid']}},
             {'interface':'deploy','step':'aidc_collect_hardware_inventory','args':{'run_id':self.inspect_run,'expected_node_uuid':self.p['nodeUuid'],'expected_macs':[self.p['mac']]}}]
         self.report={'node_uuid':self.p['nodeUuid'],'run_id':self.erase_run,'status':'completed','erase_executed':True,
-            'results':[{'wwn':d['wwn'],'status':'completed','evidence':{'command_exit':0,'partition_check':'empty','signature_check':'empty'}} for d in self.p['disks']]}
+            'results':[{'wwn':d['wwn'],'status':'completed','method':'nvme_format_user_data_erase',  # profile() disks are NVMe
+                        'evidence':{'command_exit':0,'partition_check':'empty','signature_check':'empty'}} for d in self.p['disks']]}
         self.artifact=inventory(self.p);self.artifact['report']['run_id']=self.inspect_run
         self.artifact['report']['captured_at']='2000-01-01T00:00:00Z'
         self.artifact['report_sha256']=digest(self.artifact['report'])
@@ -965,6 +966,28 @@ class RecycleEvidenceTests(unittest.TestCase):
             result=remote.recycle_evidence(self.p,self.source)
         self.assertEqual(result['sourceJobId'],self.source);self.assertEqual(len(result['receiptDigest']),64)
         self.assertEqual(self.artifact['report']['captured_at'],'2000-01-01T00:00:00Z');cli.assert_not_called()
+    def test_sata_sanitize_receipt_is_accepted_and_method_bound_to_transport(self):
+        # Real recycle receipts mix SATA (ATA Sanitize: SD0 + last_success, no command_exit) and NVMe disks.
+        first=self.p['disks'][0]
+        sata=dict(first,transport='sata',model='Synthetic SATA',serial='SATA-0',wwn='0xsyntheticsata0')
+        self.p['disks'].append(sata)
+        self.steps[0]['args']['expected_devices']=remote.role_disks(self.p)
+        self.write('disk-clean.DESTRUCTIVE-'+self.inspect_run+'.json',self.steps)
+        self.artifact=inventory(self.p);self.artifact['report']['run_id']=self.inspect_run
+        self.artifact['report_sha256']=digest(self.artifact['report'])
+        self.write('inventory-artifact-'+self.inspect_run+'.json',self.artifact)
+        good={'wwn':sata['wwn'],'status':'completed','method':'ata_sanitize_block_erase',
+              'evidence':{'status':'SD0','last_success':True,'method':'ATA Sanitize Block Erase','partition_check':'empty','signature_check':'empty'}}
+        self.report['results'].append(good);self.write('disk-clean-report.json',self.report)
+        self.assertEqual(remote.recycle_evidence(self.p,self.source)['erasedDiskCount'],len(self.p['disks']))
+        for change in ({'last_success':False},{'status':'SD2'},{'last_success':None}):
+            self.report['results'][-1]=dict(good,evidence=dict(good['evidence'],**change));self.write('disk-clean-report.json',self.report)
+            with self.assertRaisesRegex(RuntimeError,'ERASE_NOT_COMPLETE'):remote.recycle_evidence(self.p,self.source)
+        self.report['results'][-1]=dict(good,method='nvme_format_user_data_erase');self.write('disk-clean-report.json',self.report)
+        with self.assertRaisesRegex(RuntimeError,'ERASE_NOT_COMPLETE'):remote.recycle_evidence(self.p,self.source)
+        self.report['results'][-1]=good;self.report['results'][0]=dict(self.report['results'][0],method='ata_sanitize_block_erase')
+        self.write('disk-clean-report.json',self.report)
+        with self.assertRaisesRegex(RuntimeError,'ERASE_NOT_COMPLETE'):remote.recycle_evidence(self.p,self.source)
     def test_receipt_rejects_partial_wrong_node_or_disk_and_completed_source(self):
         self.report['results'][0]['evidence']['partition_check']='present';self.write('disk-clean-report.json',self.report)
         with self.assertRaisesRegex(RuntimeError,'ERASE_NOT_COMPLETE'):remote.recycle_evidence(self.p,self.source)

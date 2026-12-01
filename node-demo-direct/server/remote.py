@@ -1032,20 +1032,7 @@ def clean(p,erase=False,artifact=None,storage_mode='direct'):
         require(r.get('erase_executed') is True and len(r.get('results',[]))==len(p['disks']),'ERASE_RESULT_NOT_COMPLETE')
         require({x.get('wwn') for x in r['results']}=={d['wwn'] for d in p['disks']},'ERASE_RESULT_DISKS_CHANGED')
         transports = {disk['wwn']: disk.get('transport') for disk in p['disks']}
-        def erase_evidence_ok(row):
-            evidence = row.get('evidence')
-            if (row.get('status') != 'completed' or not isinstance(evidence, dict)
-                    or evidence.get('partition_check') != 'empty' or evidence.get('signature_check') != 'empty'):
-                return False
-            method = row.get('method')
-            transport = transports[row['wwn']]
-            if transport == 'sata' and method == 'ata_sanitize_block_erase':
-                return evidence.get('status') == 'SD0' and evidence.get('last_success') is True
-            if transport == 'nvme' and method == 'nvme_format_user_data_erase':
-                code = evidence.get('command_exit')
-                return type(code) is int and code == 0
-            return False
-        require(all(erase_evidence_ok(row) for row in r['results']), 'ERASE_EVIDENCE_INCOMPLETE')
+        require(all(erase_evidence_ok(row, transports) for row in r['results']), 'ERASE_EVIDENCE_INCOMPLETE')
         save(BATCH/'disk-clean-report.json',r)
         result['eraseReport']={'node_uuid':r['node_uuid'],'run_id':r['run_id'],'status':r['status'],
                               'erase_executed':True,'disk_count':len(p['disks']),'report_sha256':hashlib.sha256(json.dumps(r,sort_keys=True).encode()).hexdigest()}
@@ -1622,6 +1609,25 @@ def decommission(p,enrollment_allowed=False):
     delete_node_record(p)
     return {'deletedPorts':deleted,'leftoverPorts':leftover,'decommissioned':True,'deleted':True}
 
+def erase_evidence_ok(row,transports):
+    """Per-method proof that one disk was erased and left empty.
+
+    The method must fit the disk transport: SATA uses ATA Sanitize (SD0 and
+    last_success), NVMe uses Format (integer exit code 0). Anything else fails.
+    """
+    if not isinstance(row,dict):return False
+    evidence=row.get('evidence')
+    if (row.get('status')!='completed' or not isinstance(evidence,dict)
+            or evidence.get('partition_check')!='empty' or evidence.get('signature_check')!='empty'):
+        return False
+    method=row.get('method');transport=transports.get(row.get('wwn'))
+    if transport=='sata' and method=='ata_sanitize_block_erase':
+        return evidence.get('status')=='SD0' and evidence.get('last_success') is True
+    if transport=='nvme' and method=='nvme_format_user_data_erase':
+        code=evidence.get('command_exit')
+        return type(code) is int and code==0
+    return False
+
 def recycle_evidence(p,source_job):
     """Read-only proof lookup for an old recycle that stopped AFTER verified erase.
 
@@ -1663,10 +1669,9 @@ def recycle_evidence(p,source_job):
     require(report.get('node_uuid')==p['nodeUuid'] and report.get('run_id')==args['run_id']
             and report.get('status')=='completed' and report.get('erase_executed') is True
             and len(report.get('results',[]))==len(p['disks']),'RECYCLE_ERASE_NOT_COMPLETE')
+    transports={d['wwn']:d.get('transport') for d in p['disks']}
     require({r.get('wwn') for r in report['results']}=={d['wwn'] for d in p['disks']}
-            and all(r.get('status')=='completed' and r.get('evidence',{}).get('command_exit')==0
-                    and r['evidence'].get('partition_check')=='empty' and r['evidence'].get('signature_check')=='empty'
-                    for r in report['results']),'RECYCLE_ERASE_NOT_COMPLETE')
+            and all(erase_evidence_ok(r,transports) for r in report['results']),'RECYCLE_ERASE_NOT_COMPLETE')
     proof_hash=hashlib.sha256(json.dumps({'intent':intent,'failed':failed,'steps':steps,'inventory':artifact,'erase':report},sort_keys=True).encode()).hexdigest()
     return {'sourceJobId':source,'receiptDigest':proof_hash,'erasedDiskCount':len(p['disks'])}
 
