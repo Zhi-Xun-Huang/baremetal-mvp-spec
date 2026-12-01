@@ -6,6 +6,10 @@ import {createApi} from '../server/server.mjs'
 import {configDriveDefaults} from '../server/configdrive.mjs'
 
 const pools=[{start:'192.0.2.10',end:'192.0.2.20'}]
+const subnetId='aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee'
+const trimmedPools=[{...pools[0],end:'192.0.2.18'}]
+const systemIps={dhcp:'192.0.2.19',metadata:'192.0.2.20'}
+const pinInput={subnetId,expectedPoolsDigest:'v1'}
 const input={pools,expectedPoolsDigest:'v1',confirmed:true}
 function fixture(t) {
   const store=new Store(':memory:')
@@ -61,6 +65,57 @@ test('subnet routes reuse session, Origin and CSRF, independent of batch flag',a
   assert.equal(deletionAudit.result,'verified')
 })
 
+test('pin routes retain session, Origin, CSRF and confirmation, and audit the trimmed pool and system IPs',async t=>{
+  const {fleet,db}=fixture(t)
+  const calls=[]
+  fleet.legacy.bridge.invoke=async(action,payload)=>{
+    calls.push({action,payload})
+    return {ok:true,result:{ok:true,before:pools,after:trimmedPools,afterOperatorPools:pools,
+      systemIps,errors:[],warnings:[],poolsDigest:'v2',verifiedNetwork:{gateway:null,dns:[],netmask:'255.255.255.0'}}}
+  }
+  const api=createApi(fleet,{port:0,auth:{getSessionFromRequest:r=>r.headers.cookie?{username:'tester',csrf:'token'}:null}})
+  await new Promise(resolve=>api.listen(0,'127.0.0.1',resolve))
+  t.after(()=>new Promise(resolve=>api.close(resolve)))
+  const url='http://127.0.0.1:'+api.address().port+'/demo-api/network/deploy-subnet/pins'
+  const post=(suffix,body=pinInput,headers={})=>fetch(url+suffix,{method:'POST',
+    headers:{Cookie:'ok','content-type':'application/json','x-demo-csrf':'token',...headers},body:JSON.stringify(body)})
+  assert.equal((await post('/preview',pinInput,{Cookie:''})).status,401)
+  assert.equal((await post('',pinInput,{'x-demo-csrf':'wrong'})).status,403)
+  assert.equal((await post('/preview',pinInput,{Origin:'https://elsewhere.invalid'})).status,403)
+  const preview=await (await post('/preview')).json()
+  assert.deepEqual(preview.after,trimmedPools)
+  assert.deepEqual(preview.afterOperatorPools,pools)
+  assert.deepEqual(preview.systemIps,systemIps)
+  assert.equal(db.prepare('SELECT count(*) n FROM deploy_subnet_audit').get().n,0)
+  assert.equal((await post('')).status,409)
+  assert.equal((await post('',{...pinInput,pools,confirmed:true})).status,409)
+  assert.equal((await post('',{...pinInput,confirmed:true})).status,200)
+  assert.deepEqual(calls.map(x=>x.action),['deploy-subnet-pin-preview','deploy-subnet-pin-preview','deploy-subnet-pin'])
+  assert.equal(calls.at(-1).payload.subnetId,subnetId)
+  assert.equal(calls.at(-1).payload.confirmed,true)
+  const audit=db.prepare('SELECT * FROM deploy_subnet_audit ORDER BY id DESC LIMIT 1').get()
+  assert.equal(audit.result,'verified')
+  assert.equal(audit.subnet_id,subnetId)
+  assert.deepEqual(JSON.parse(audit.after_pools),trimmedPools)
+  assert.deepEqual(JSON.parse(audit.after_settings).systemIps,systemIps)
+})
+
+test('pin rejection retains the planned system IPs and HTTP status in audit without replay',async t=>{
+  const {service,fleet,db}=fixture(t)
+  const calls=[]
+  fleet.legacy.bridge.invoke=async action=>{
+    calls.push(action)
+    if (action.endsWith('preview')) return {ok:true,result:{ok:true,before:pools,after:trimmedPools,systemIps,errors:[],warnings:[]}}
+    return {ok:true,result:{ok:false,errors:[{code:'SYSTEM_PORT_PIN_REJECTED',message:'HTTP 403'}],warnings:[]}}
+  }
+  const result=await service.check({...pinInput,confirmed:true},'tester',true,true)
+  assert.equal(result.errors[0].code,'SYSTEM_PORT_PIN_REJECTED')
+  assert.deepEqual(calls,['deploy-subnet-pin-preview','deploy-subnet-pin'])
+  const audit=db.prepare('SELECT result,after_settings FROM deploy_subnet_audit').get()
+  assert.equal(audit.result,'SYSTEM_PORT_PIN_REJECTED:403')
+  assert.deepEqual(JSON.parse(audit.after_settings).systemIps,systemIps)
+})
+
 test('unfinished batch, auto chain and unverified node each block the SDK write',async t=>{
   const {service,db,calls,fleet}=fixture(t)
   db.exec('CREATE TABLE batch_runs(status TEXT); CREATE TABLE batch_auto_chains(phase TEXT)')
@@ -93,7 +148,7 @@ test('ConfigDrive follows verified readback only and reports environment drift',
   assert.deepEqual(after.warnings,[])
   const invoke=fleet.legacy.bridge.invoke
   fleet.legacy.bridge.invoke=(action,payload)=>action.endsWith('update')?
-    {ok:true,result:{ok:false,before:pools,after:pools,errors:[{code:'SUBNET_RESULT_UNCERTAIN',message:'需核對'}]}}:invoke(action,payload)
+    {ok:true,result:{ok:false,before:pools,after:pools,errors:[{code:'SYSTEM_PORT_PIN_UNCERTAIN',message:'需核對'}]}}:invoke(action,payload)
   assert.equal((await service.check({...input,gatewayIp:'192.0.2.6'},'tester',true)).ok,false)
   assert.deepEqual((await service.invoke('read')).configDrive,after.configDrive)
 })
@@ -112,10 +167,10 @@ test('confirmation is required, transport uncertainty is audited and never repla
     return original(action,payload)
   }
   const result=await service.check(input,'tester',true)
-  assert.equal(result.errors[0].code,'SUBNET_RESULT_UNCERTAIN')
+  assert.equal(result.errors[0].code,'SYSTEM_PORT_PIN_UNCERTAIN')
   assert.equal(writes,1)
   assert.equal(fleet.claimed,false)
-  assert.equal(db.prepare('SELECT result FROM deploy_subnet_audit ORDER BY id DESC').get().result,'SUBNET_RESULT_UNCERTAIN')
+  assert.equal(db.prepare('SELECT result FROM deploy_subnet_audit ORDER BY id DESC').get().result,'SYSTEM_PORT_PIN_UNCERTAIN')
 })
 
 test('a malformed read-back gateway or DNS is never stored as the ConfigDrive default',async t=>{
@@ -130,7 +185,7 @@ test('a malformed read-back gateway or DNS is never stored as the ConfigDrive de
     }
     const result=await service.check(input,'tester',true)
     assert.equal(result.ok,false,JSON.stringify(bad))
-    assert.equal(result.errors.at(-1).code,'SUBNET_RESULT_UNCERTAIN')
+    assert.equal(result.errors.at(-1).code,'SYSTEM_PORT_PIN_UNCERTAIN')
     assert.equal(fleet.store.get(service.networkKey),null)
   }
   const {service,fleet}=fixture(t)

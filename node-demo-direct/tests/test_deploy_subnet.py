@@ -1,7 +1,10 @@
 import sys
 import unittest
+from copy import deepcopy
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
+from fake_openstack import FakeOpenStack
+from openstack_api import ApiFailure
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'server'))
 from remote import run
@@ -9,6 +12,13 @@ from remote import run
 
 def pool(start, end):
     return dict(start='192.0.2.'+str(start), end='192.0.2.'+str(end))
+
+
+def system_port(role, ip, subnet='s'):
+    return dict(id=role, network_id='net', status='ACTIVE', revision_number=3,
+                device_owner='network:dhcp' if role=='dhcp' else 'network:distributed',
+                device_id='ovnmeta-net' if role=='metadata' else '',
+                fixed_ips=[dict(ip_address=ip,subnet_id=subnet)])
 
 
 class DeploySubnetTests(unittest.TestCase):
@@ -32,14 +42,49 @@ class DeploySubnetTests(unittest.TestCase):
             req.update(expectedPoolsDigest=self.view['poolsDigest'],pools=[pool(11,16)])
         return run({**req,**kw},api=self.api,engine=None,emit=lambda _:None)
 
-    def test_secondary_lifecycle(self):
-        from fake_openstack import FakeOpenStack
+    def with_system_ports(self, dhcp=23, metadata=24):
+        self.api.fleet_vif_ids.return_value=set()
+        for role, n in [('dhcp',dhcp),('metadata',metadata)]:
+            self.api.network_ports.return_value.append(system_port(role,'192.0.2.'+str(n)))
+        self.view=self.call('read')['view']
+        self.api.get_port.side_effect=lambda port_id:deepcopy(next(
+            p for p in self.api.network_ports.return_value if p['id']==port_id))
+
+        def update_port(port_id, fixed_ips, *, revision):
+            ports=self.api.network_ports.return_value
+            port=next(p for p in ports if p['id']==port_id)
+            if revision!=port['revision_number'] or any(row in other['fixed_ips']
+                    for row in fixed_ips for other in ports if other['id']!=port_id):
+                raise ApiFailure('conflict','update_network_port_fixed_ips',write=True,outcome='rejected',status=409)
+            port.update(fixed_ips=deepcopy(fixed_ips),revision_number=revision+1)
+        self.api.update_network_port_fixed_ips.side_effect=update_port
+
+    def secondary(self):
         self.api=FakeOpenStack(networks=[dict(id='net',subnets=['s'])],subnets=[self.subnet])
-        attrs=dict(profile=dict(network='net',subnet='s',project='owner'),cidr='10.1.0.0/24',
-                   name='secondary',pools=[dict(start='10.1.0.20',end='10.1.0.30')])
+        return dict(profile=dict(network='net',subnet='s',project='owner'),cidr='10.1.0.0/24',
+                    name='secondary',pools=[dict(start='10.1.0.20',end='10.1.0.30')])
+
+    def test_secondary_lifecycle(self):
+        attrs=self.secondary()
+        create_subnet=self.api.create_subnet
+        created=[]
+        def create(**kwargs):
+            row=create_subnet(**kwargs)
+            created.append(row['id'])
+            return row
+        def provision_system_ports(_seconds):
+            for role, ip in [('dhcp','10.1.0.20'),('metadata','10.1.0.21')]:
+                self.api.network_port_data[role]=system_port(role,ip,created[0])
+        self.api.create_subnet=create
         self.assertTrue(self.call('create-preview',**attrs)['result']['ok'])
-        result=self.call('create',**attrs)['result']
+        with patch('deploy_subnet.time.sleep',side_effect=provision_system_ports) as wait:
+            result=self.call('create',**attrs)['result']
+        wait.assert_called_once()
         self.assertTrue(result['ok'],result)
+        self.assertEqual(result['after'],[dict(start='10.1.0.20',end='10.1.0.28')])
+        self.assertEqual(result['afterOperatorPools'],attrs['pools'])
+        self.assertEqual(result['systemIps'],dict(dhcp='10.1.0.29',metadata='10.1.0.30'))
+        self.assertTrue(result['subnet']['systemPinned'])
         sid=result['subnet']['id']
         self.assertEqual(self.api.subnet_data[sid]['service_types'],['compute:aidc-static','network:distributed'])
         self.assertEqual(self.call('create-preview',**dict(attrs,name='other'))['result']['errors'][0]['code'],'OVERLAPPING_SUBNET_CIDR')
@@ -80,6 +125,7 @@ class DeploySubnetTests(unittest.TestCase):
         self.api.update_subnet_settings.assert_not_called()
 
     def test_used_protected_and_outside_deploy_ip_warns_only(self):
+        self.with_system_ports()
         err=self.call('update',pools=[pool(14,20)])['result']['errors'][0]
         self.assertEqual(err['ips'],['192.0.2.12','192.0.2.13'])
         self.assertIn('A',err['message'])
@@ -96,45 +142,49 @@ class DeploySubnetTests(unittest.TestCase):
         self.api.update_subnet_settings.assert_not_called()
 
     def test_write_revision_and_readback(self):
+        self.with_system_ports()
         def update(subnet,pools,revision):
             self.subnet.update(pools)
         self.api.update_subnet_settings.side_effect=update
         res=self.call('update',subnet='other')['result']
-        self.api.update_subnet_settings.assert_called_once_with('s',{'allocation_pools':[pool(11,16)]},7)
+        self.api.update_subnet_settings.assert_called_once_with('s',{'allocation_pools':[pool(11,14)]},7)
         self.assertTrue(res['ok'])
         self.assertNotEqual(res['poolsDigest'],self.view['poolsDigest'])
 
     def test_neutron_rejection_reports_the_http_status(self):
         # Seen 2026-11-19/20: Neutron rejected the update and the code alone did not say why.
-        from openstack_api import ApiFailure
+        self.with_system_ports()
         self.api.update_subnet_settings.side_effect=ApiFailure('http','update_subnet_settings',write=True,outcome='rejected',status=403)
         res=self.call('update')['result']
-        self.assertEqual(res['errors'][0]['code'],'SUBNET_UPDATE_REJECTED')
+        self.assertEqual(res['errors'][0]['code'],'SYSTEM_PORT_PIN_REJECTED')
         self.assertIn('HTTP 403',res['errors'][0]['message'])
         self.assertEqual(self.api.update_subnet_settings.call_count,1)
 
     def test_mismatched_readback_no_retry(self):
+        self.with_system_ports()
         res=self.call('update')['result']
         self.assertFalse(res['ok'])
-        self.assertEqual(res['errors'][0]['code'],'SUBNET_RESULT_UNCERTAIN')
+        self.assertEqual(res['errors'][0]['code'],'SYSTEM_PORT_PIN_UNCERTAIN')
         self.assertEqual(self.api.update_subnet_settings.call_count,1)
 
     def test_new_port_allocated_during_write_requires_review(self):
+        self.with_system_ports()
         def racing_update(subnet,pools,revision):
             self.subnet.update(pools)
             self.api.network_ports.return_value[0]['fixed_ips'].append(dict(subnet_id='s',ip_address='192.0.2.20'))
         self.api.update_subnet_settings.side_effect=racing_update
-        self.assertEqual(self.call('update')['result']['errors'][0]['code'],'SUBNET_RESULT_UNCERTAIN')
+        self.assertEqual(self.call('update')['result']['errors'][0]['code'],'SYSTEM_PORT_PIN_UNCERTAIN')
         self.assertEqual(self.api.update_subnet_settings.call_count,1)
 
     def test_gateway_and_dns_validation(self):
+        self.with_system_ports()
         for gateway in ['foo','::1',None,'192.0.3.1','192.0.2.0','192.0.2.255','192.0.2.13',
                         '192.0.2.21','192.0.2.5','192.0.2.6']:
             with self.subTest(gateway=gateway):
                 self.assertIn('INVALID_GATEWAY',[e['code'] for e in self.call('update',gatewayIp=gateway)['result']['errors']])
         for dns in [None,'192.0.2.2',['::1'],['1.2.3.456'],['1.1.1.1']*4]:
             self.assertIn('INVALID_DNS',[e['code'] for e in self.call('update',dnsNameservers=dns)['result']['errors']])
-        router=self.api.network_ports.return_value[-1]
+        router=next(p for p in self.api.network_ports.return_value if p['id']=='21')
         router['fixed_ips'][0]['ip_address']=self.subnet['gateway_ip']
         self.assertFalse(self.call('preview')['result']['ok'])
         router['device_owner']='network:router_interface'
@@ -142,10 +192,11 @@ class DeploySubnetTests(unittest.TestCase):
         self.api.update_subnet_settings.assert_not_called()
 
     def test_changed_fields_only_in_one_call_and_verified_network(self):
+        self.with_system_ports()
         self.api.update_subnet_settings.side_effect=lambda subnet,changes,revision:self.subnet.update(changes)
         res=self.call('update',gatewayIp='192.0.2.7',dnsNameservers=[])['result']
         self.assertTrue(res['ok'])
-        self.api.update_subnet_settings.assert_called_once_with('s',dict(allocation_pools=[pool(11,16)],gateway_ip='192.0.2.7',dns_nameservers=[]),7)
+        self.api.update_subnet_settings.assert_called_once_with('s',dict(allocation_pools=[pool(11,14)],gateway_ip='192.0.2.7',dns_nameservers=[]),7)
         self.assertIn('GATEWAY_CHANGED',[e['code'] for e in res['warnings']])
         self.assertEqual(res['verifiedNetwork'],dict(gateway='192.0.2.7',dns=[],netmask='255.255.255.0'))
         self.api.update_subnet_settings.reset_mock()
@@ -160,6 +211,124 @@ class DeploySubnetTests(unittest.TestCase):
             self.assertEqual(self.call('update')['result']['errors'][0]['code'],'POOLS_DIGEST_CHANGED')
             self.subnet[field]=old
         self.api.update_subnet_settings.assert_not_called()
+
+    def mock_subnet_write(self):
+        self.api.update_subnet_settings.side_effect=lambda _id,changes,_revision:self.subnet.update(changes)
+
+    def test_shrinking_releases_both_old_system_addresses(self):
+        self.with_system_ports(19,20)
+        self.mock_subnet_write()
+        result=self.call('update')['result']
+        self.assertTrue(result['ok'],result)
+        self.assertEqual(result['after'],[pool(11,14)])
+        self.assertEqual(result['afterOperatorPools'],[pool(11,16)])
+        self.assertEqual(result['systemIps'],dict(dhcp='192.0.2.15',metadata='192.0.2.16'))
+        view=self.call('read')['view']
+        self.assertEqual(view['subnet']['operatorPools'],[pool(11,16)])
+        self.assertTrue(view['subnet']['systemPinned'])
+        self.assertEqual({row['ip'] for row in view['ports']},{'192.0.2.12','192.0.2.13','192.0.2.15','192.0.2.16','192.0.2.21'})
+
+    def test_move_reorders_when_dhcp_target_is_metadata_current_ip(self):
+        self.with_system_ports(23,15)
+        self.mock_subnet_write()
+        result=self.call('update')['result']
+        self.assertTrue(result['ok'],result)
+        moves=self.api.update_network_port_fixed_ips.call_args_list
+        self.assertEqual([row.args[0] for row in moves],['metadata','dhcp'])
+        self.assertEqual([row.args[1][0]['ip_address'] for row in moves],['192.0.2.16','192.0.2.15'])
+
+    def test_swap_uses_unused_address_outside_pool_and_keeps_other_subnet_ip(self):
+        self.with_system_ports(16,15)
+        self.mock_subnet_write()
+        metadata=self.api.network_ports.return_value[-1]
+        other=dict(ip_address='198.51.100.17',subnet_id='other')
+        metadata['fixed_ips'].append(other)
+        result=self.call('update')['result']
+        self.assertTrue(result['ok'],result)
+        calls=self.api.update_network_port_fixed_ips.call_args_list
+        self.assertEqual([row.args[0] for row in calls],['dhcp','metadata','dhcp'])
+        # .1 is gateway, .2 DNS, .3 is free and outside the new pool.
+        self.assertEqual([row.args[1][0]['ip_address'] for row in calls],['192.0.2.3','192.0.2.16','192.0.2.15'])
+        self.assertEqual([row.kwargs['revision'] for row in calls],[3,3,4])
+        self.assertEqual(metadata['fixed_ips'],[dict(subnet_id='s',ip_address='192.0.2.16'),other])
+
+    def test_system_target_on_machine_port_blocks_before_any_write(self):
+        self.with_system_ports()
+        for suffix in (12,13):
+            with self.subTest(ip=suffix):
+                # Pool ends at .13, making .12 and .13 system targets.
+                result=self.call('update',pools=[pool(10,13)])['result']
+                self.assertEqual(result['errors'][0]['code'],'SYSTEM_IP_IN_USE')
+                self.assertIn('192.0.2.'+str(suffix),result['errors'][0]['ips'])
+        self.api.update_subnet_settings.assert_not_called()
+        self.api.update_network_port_fixed_ips.assert_not_called()
+
+    def test_only_highest_range_loses_two_ips_and_it_needs_three(self):
+        self.with_system_ports()
+        valid=self.call('preview',pools=[pool(11,14),pool(25,27)])['result']
+        self.assertTrue(valid['ok'],valid)
+        self.assertEqual(valid['after'],[pool(11,14),pool(25,25)])
+        invalid=self.call('update',pools=[pool(11,14),pool(25,26)])['result']
+        self.assertEqual(invalid['errors'][0]['code'],'SYSTEM_RANGE_TOO_SMALL')
+        self.api.update_subnet_settings.assert_not_called()
+        self.api.update_network_port_fixed_ips.assert_not_called()
+
+    def test_pin_fixes_current_pool_once_with_confirmation_and_fresh_digest(self):
+        self.with_system_ports()
+        self.mock_subnet_write()
+        preview=self.call('pin-preview',subnetId='s',confirmed=False)['result']
+        self.assertTrue(preview['ok'],preview)
+        self.assertEqual(preview['before'],[pool(10,20)])
+        self.assertEqual(preview['after'],[pool(10,18)])
+        self.assertEqual(preview['systemIps'],dict(dhcp='192.0.2.19',metadata='192.0.2.20'))
+        self.assertEqual(self.call('pin',subnetId='s',confirmed=False)['result']['errors'][0]['code'],'CONFIRMATION_REQUIRED')
+        self.api.update_subnet_settings.assert_not_called()
+        self.api.update_network_port_fixed_ips.assert_not_called()
+        result=self.call('pin',subnetId='s')['result']
+        self.assertTrue(result['ok'],result)
+        self.assertEqual(self.call('pin',subnetId='s')['result']['errors'][0]['code'],'POOLS_DIGEST_CHANGED')
+        again=self.call('pin',subnetId='s',expectedPoolsDigest=result['poolsDigest'])['result']
+        self.assertTrue(again['unchanged'])
+        self.api.update_subnet_settings.assert_called_once()
+        self.assertEqual(self.api.update_network_port_fixed_ips.call_count,2)
+
+    def test_port_rejection_keeps_pool_and_stops_without_retry(self):
+        self.with_system_ports()
+        self.mock_subnet_write()
+        apply=self.api.update_network_port_fixed_ips.side_effect
+        def reject_metadata(port_id, fixed_ips, *, revision):
+            if port_id=='metadata':
+                raise ApiFailure('http','update_network_port_fixed_ips',write=True,outcome='rejected',status=403)
+            apply(port_id,fixed_ips,revision=revision)
+        self.api.update_network_port_fixed_ips.side_effect=reject_metadata
+        error=self.call('update')['result']['errors'][0]
+        self.assertEqual(error['code'],'SYSTEM_PORT_PIN_REJECTED')
+        self.assertIn('HTTP 403',error['message'])
+        self.assertIn('分配範圍、dhcp',error['message'])
+        self.assertEqual(self.subnet['allocation_pools'],[pool(11,14)])
+        self.api.update_subnet_settings.assert_called_once()
+        self.assertEqual(self.api.update_network_port_fixed_ips.call_count,2)
+
+    def test_create_preserves_subnet_when_system_ports_are_not_ready(self):
+        attrs=self.secondary()
+        with patch('deploy_subnet.SYSTEM_PORT_WAIT_SECONDS',0):
+            result=self.call('create',**attrs)['result']
+        self.assertEqual(result['errors'][0]['code'],'SYSTEM_PORTS_NOT_READY')
+        self.assertIn('固定系統 port 位址',result['errors'][0]['message'])
+        self.assertEqual(self.api.subnet_data[result['subnet']['id']]['allocation_pools'],
+                         [dict(start='10.1.0.20',end='10.1.0.28')])
+        self.assertEqual(self.api.network_port_data,{})
+
+    def test_live_system_port_drift_and_unavailable_subnet_revision_block_writes(self):
+        self.with_system_ports()
+        metadata=self.api.network_ports.return_value[-1]
+        metadata['fixed_ips'][0]['ip_address']='192.0.2.25'
+        self.assertEqual(self.call('update')['result']['errors'][0]['code'],'POOLS_DIGEST_CHANGED')
+        self.view=self.call('read')['view']
+        self.subnet['revision_number']=None
+        self.assertEqual(self.call('update')['result']['errors'][0]['code'],'SUBNET_REVISION_UNAVAILABLE')
+        self.api.update_subnet_settings.assert_not_called()
+        self.api.update_network_port_fixed_ips.assert_not_called()
 
     def orphan(self):
         self.api.fleet_vif_ids.return_value=set()

@@ -4,7 +4,8 @@ import { configDriveDefaults } from './configdrive.mjs'
 
 const issue = (code,message) => ({code,message})
 const busy = issue('NETWORK_WORK_IN_PROGRESS','有未結束或待核對的工作，請稍後修改')
-const uncertain = issue('SUBNET_RESULT_UNCERTAIN','修改結果需核對，請重新讀取子網')
+const uncertain = issue('SYSTEM_PORT_PIN_UNCERTAIN','系統 port 固定結果需核對，請重新讀取子網')
+const auditSettings = (settings, systemIps) => JSON.stringify(systemIps ? {...settings,systemIps} : settings??null)
 function auditResult(result) {
   if (result.ok) return 'verified'
   return result.errors.map(({code,message})=>{
@@ -117,7 +118,7 @@ export class DeploySubnet {
     return this.fleet.administrativePending() || this.fleet.executingNodes.size ||
       [...this.fleet.controllers.values()].some(c=>c.store.unresolved())
   }
-  async check(body,who,write) {
+  async check(body,who,write,pin=false) {
     let result=empty(), audit, claimed=false, submitted=false
     const reject=error=>({...result,ok:false,errors:[...result.errors,error]})
     // Optional subnetId selects a secondary subnet; absent keeps the primary one.
@@ -128,23 +129,27 @@ export class DeploySubnet {
         audit=this.db.prepare(`INSERT INTO deploy_subnet_audit(who,at,subnet_id,result)
           VALUES(?,?,?,'checking')`).run(who,new Date().toISOString(),targetSubnetId ?? 'invalid').lastInsertRowid
       }
-      if (Object.keys(body).some(k=>!['subnetId','name','pools','gatewayIp','dnsNameservers','expectedPoolsDigest','confirmed'].includes(k)) ||
-          !targetSubnetId ||
+      const settings=['name','pools','gatewayIp','dnsNameservers']
+      const keys=['subnetId','expectedPoolsDigest','confirmed',...(pin?[]:settings)]
+      if (Object.keys(body).some(k=>!keys.includes(k)) ||
+          !targetSubnetId || (pin && !uuid(body.subnetId)) ||
           (Object.hasOwn(body,'name') && typeof body.name!=='string') ||
-          !['name','pools','gatewayIp','dnsNameservers'].some(k=>Object.hasOwn(body,k)) || typeof body.expectedPoolsDigest!=='string' ||
+          (!pin && !settings.some(k=>Object.hasOwn(body,k))) || typeof body.expectedPoolsDigest!=='string' ||
           (write && body.confirmed!==true)) {
         result=reject(issue('INVALID_REQUEST','請核對分配範圍、版本與確認欄位'))
       } else {
-        result=await this.invoke('preview',body)
+        result=await this.invoke(pin?'pin-preview':'preview',body)
         if (this.blocked()) result=reject(busy)
         if (write && !this.fleet.hardwareEnabled) result=reject(issue('WRITES_DISABLED','請先啟用操作服務'))
         if (write && result.ok) {
           this.fleet.claimed=true
           claimed=true
           this.db.prepare("UPDATE deploy_subnet_audit SET before_pools=?,after_pools=?,before_settings=?,after_settings=?,result='pending_readback' WHERE id=?")
-            .run(JSON.stringify(result.before),JSON.stringify(result.after),JSON.stringify(result.beforeSettings??null),JSON.stringify(result.afterSettings??null),audit)
+            .run(JSON.stringify(result.before),JSON.stringify(result.after),auditSettings(result.beforeSettings),auditSettings(result.afterSettings,result.systemIps),audit)
           submitted=true
-          result=await this.invoke('update',body)
+          const written=await this.invoke(pin?'pin':'update',body)
+          if (typeof written?.ok!=='boolean' || !Array.isArray(written.errors)) throw Error('Missing write result')
+          result={...result,...written}
           if (result.ok && !result.unchanged) {
             const network=result.verifiedNetwork
             // This value becomes the default gateway/DNS of every later ConfigDrive (review T140).
@@ -159,8 +164,8 @@ export class DeploySubnet {
     } finally {
       if (claimed) this.fleet.claimed=false
       if (audit) this.db.prepare('UPDATE deploy_subnet_audit SET before_pools=?,after_pools=?,before_settings=?,after_settings=?,result=? WHERE id=?')
-        .run(JSON.stringify(result.before),JSON.stringify(result.after),JSON.stringify(result.beforeSettings??null),JSON.stringify(result.afterSettings??null),
-          // Keep the HTTP status Neutron returned (e.g. SUBNET_UPDATE_REJECTED:403); it holds no secret.
+        .run(JSON.stringify(result.before),JSON.stringify(result.after),auditSettings(result.beforeSettings),auditSettings(result.afterSettings,result.systemIps),
+          // Keep the HTTP status Neutron returned in the audit.
           auditResult(result),audit)
     }
     if (('name' in body || 'gatewayIp' in body || 'dnsNameservers' in body) && result.beforeSettings) {
@@ -215,7 +220,7 @@ export class DeploySubnet {
           this.fleet.claimed=true
           claimed=true
           this.db.prepare("UPDATE deploy_subnet_audit SET after_pools=?,after_settings=?,result='pending_create' WHERE id=?")
-            .run(JSON.stringify(body.pools),JSON.stringify({name:body.name,cidr:body.cidr,gatewayIp:body.gatewayIp??null,dnsNameservers:body.dnsNameservers??[]}),audit)
+            .run(JSON.stringify(result.after??body.pools),auditSettings({name:body.name,cidr:body.cidr,gatewayIp:body.gatewayIp??null,dnsNameservers:body.dnsNameservers??[]},result.systemIps),audit)
           submitted=true
           result=await this.invoke('create',{...request,confirmed:true})
           if (result.ok && result.subnet?.id && result.verifiedNetwork) {
@@ -227,11 +232,11 @@ export class DeploySubnet {
         }
       }
     } catch {
-      result=reject(submitted?issue('SUBNET_CREATE_UNCERTAIN','建立結果需核對，請重新讀取子網'):issue('SUBNET_READ_FAILED','無法讀取部署子網'))
+      result=reject(submitted?uncertain:issue('SUBNET_READ_FAILED','無法讀取部署子網'))
     } finally {
       if (claimed) this.fleet.claimed=false
       if (audit) this.db.prepare('UPDATE deploy_subnet_audit SET subnet_id=?,result=? WHERE id=?')
-        .run(result.ok && uuid(result.subnet?.id) ? result.subnet.id.toLowerCase() : 'create_failed',auditResult(result),audit)
+        .run(uuid(result.subnet?.id) ? result.subnet.id.toLowerCase() : 'create_failed',auditResult(result),audit)
     }
     delete result.verifiedNetwork
     return result

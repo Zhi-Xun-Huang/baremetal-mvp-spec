@@ -306,7 +306,8 @@ export function createApi(controller, {
     const subnetPath='/demo-api/network/deploy-subnet'
     const deletePort=/^\/demo-api\/network\/deploy-subnet\/ports\/([\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12})\/delete$/i.exec(path)
     const deleteSubnet=/^\/demo-api\/network\/deploy-subnet\/subnets\/([\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12})\/delete$/i.exec(path)
-    const subnetRoute=!!deletePort || !!deleteSubnet ||
+    const pinSubnet=path===subnetPath+'/pins' || path===subnetPath+'/pins/preview'
+    const subnetRoute=!!deletePort || !!deleteSubnet || pinSubnet ||
       [subnetPath,subnetPath+'/pools',subnetPath+'/pools/preview',subnetPath+'/subnets',subnetPath+'/subnets/preview'].includes(path)
     if (subnetRoute && !controller.deploySubnet) return send(404,{error:'部署子網服務無法使用'})
     if (req.method==='GET' && path===subnetPath) {
@@ -397,8 +398,8 @@ export function createApi(controller, {
           const result=await controller.deploySubnet.createSubnet(value,sessionUser??'local',write)
           return send(!write?200:result.ok?201:409,result)
         }
-        const write=path===subnetPath+'/pools'
-        const result=await controller.deploySubnet.check(value,sessionUser??'local',write)
+        const write=path===subnetPath+'/pools' || path===subnetPath+'/pins'
+        const result=await controller.deploySubnet.check(value,sessionUser??'local',write,pinSubnet)
         return send(write && !result.ok?409:200,result)
       }
       if (path==='/demo-api/images/approve') return send(200,await controller.imageApprovals.approve(value,sessionUser??'local',activeCsrf))

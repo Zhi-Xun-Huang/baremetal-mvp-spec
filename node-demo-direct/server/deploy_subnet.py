@@ -2,12 +2,17 @@
 import hashlib
 import ipaddress
 import json
+import time
 from urllib.parse import urlsplit
 
 from openstack_api import ApiFailure
 
 STATIC_SERVICE_TYPE = 'compute:aidc-static'
 STATIC_SERVICE_TYPES = [STATIC_SERVICE_TYPE, 'network:distributed']
+METADATA_OWNERS = ('network:distributed', 'network:ovn_distributed')
+SYSTEM_OWNERS = ('network:dhcp', *METADATA_OWNERS)
+SYSTEM_ROLES = ('dhcp', 'metadata')
+SYSTEM_PORT_WAIT_SECONDS = 30
 
 
 def address(value):
@@ -104,6 +109,53 @@ def http_status(error):
     return f'（HTTP {status}）' if isinstance(status,int) else ''
 
 
+def system_role(port, network):
+    owner = port.get('device_owner')
+    if owner == 'network:dhcp':
+        return 'dhcp'
+    if owner in METADATA_OWNERS and port.get('device_id') == 'ovnmeta-' + network:
+        return 'metadata'
+    return None
+
+
+def system_ports(ports, network, subnet):
+    matches = {role: [] for role in SYSTEM_ROLES}
+    for port in ports:
+        if port['network_id'] != network:
+            continue
+        role = system_role(port, network)
+        fixed = [row for row in port['fixed_ips'] if row['subnet_id'] == subnet]
+        if role and fixed:
+            matches[role].append((port, fixed))
+    return {role: (found[0][0]['id'], found[0][1][0]['ip_address'])
+            for role, found in matches.items() if len(found) == 1 and len(found[0][1]) == 1}
+
+
+def split_pools(ranges):
+    if not ranges or int(ranges[-1][1]) - int(ranges[-1][0]) < 2:
+        return None
+    start, end = ranges[-1]
+    return [*ranges[:-1], (start, end - 2)], {'dhcp': str(end - 1), 'metadata': str(end)}
+
+
+def system_view(ranges, ports, cidr):
+    operator = ranges
+    if ranges and int(ranges[-1][1]) + 2 < int(cidr.broadcast_address):
+        start, end = ranges[-1]
+        if (ports.get('dhcp', (None, None))[1] == str(end + 1)
+                and ports.get('metadata', (None, None))[1] == str(end + 2)):
+            operator = [*ranges[:-1], (start, end + 2)]
+    effective = split_pools(operator)
+    expected = effective[1] if effective else {}
+    roles = []
+    for role in SYSTEM_ROLES:
+        port_id, ip = ports.get(role, (None, None))
+        wanted = expected.get(role)
+        roles.append(dict(role=role, portId=port_id, ip=ip, expectedIp=wanted,
+                          pinned=wanted is not None and ip == wanted and not contains(ranges, ip)))
+    return dict(operatorPools=wire(operator), systemPorts=roles, systemPinned=all(p['pinned'] for p in roles))
+
+
 def observe(api, profile, machines, *, selected_subnet_id=None, show_delete=False):
     primary = profile['subnet']
     target = selected_subnet_id or primary
@@ -123,10 +175,12 @@ def observe(api, profile, machines, *, selected_subnet_id=None, show_delete=Fals
     if subnet['ip_version'] != 4 or any(a not in cidr or b not in cidr or a > b for a,b in ranges):
         raise ValueError('Invalid IPv4 deployment subnet')
     pools = wire(ranges)
-    digest = hashlib.sha256(json.dumps([subnet['id'], subnet.get('name') or '', pools, subnet['gateway_ip'], subnet['dns_nameservers']], sort_keys=True).encode()).hexdigest()
     vifs = vif_ids(api) if show_delete else None
     ports, local_ports = [], []
     all_ports = api.network_ports(network_id=profile['network'])
+    systems = system_ports(all_ports, profile['network'], target)
+    digest_fields = [target, subnet.get('name') or '', pools, subnet['gateway_ip'], subnet['dns_nameservers'], systems]
+    digest = hashlib.sha256(json.dumps(digest_fields, sort_keys=True).encode()).hexdigest()
     for port in all_ports:
         if port['network_id'] != profile['network']:
             raise ValueError('Unexpected port network')
@@ -151,7 +205,7 @@ def observe(api, profile, machines, *, selected_subnet_id=None, show_delete=Fals
                 local_ports.append(row)
     view = dict(subnet=dict(id=subnet['id'], name=subnet.get('name') or '', cidr=str(cidr),
                             gatewayIp=subnet['gateway_ip'], dnsNameservers=subnet['dns_nameservers'],
-                            isPrimary=target==primary, ipVersion=4, allocationPools=pools),
+                            isPrimary=target==primary, ipVersion=4, allocationPools=pools, **system_view(ranges, systems, cidr)),
                 poolsDigest=digest, netmask=str(cidr.netmask), usage=usage(ranges, local_ports), ports=ports,
                 machines=[{**{k:m[k] for k in ('nodeUuid','nodeName','deployIp','bmcAddress')},
                            'subnetId':m.get('subnetId') or primary,
@@ -163,7 +217,7 @@ def observe(api, profile, machines, *, selected_subnet_id=None, show_delete=Fals
         network = ipaddress.IPv4Network(s['cidr'])
         assigned = sum((m.get('subnetId') or primary)==sid or address(m['deployIp']) in network for m in machines)
         fixed = [(p,f) for p in all_ports for f in p['fixed_ips'] if f['subnet_id']==sid]
-        used = sum(p.get('device_owner') not in ('network:dhcp','network:distributed','network:ovn_distributed')
+        used = sum(p.get('device_owner') not in SYSTEM_OWNERS
                    or vifs is None or p['id'] in vifs for p,f in fixed)
         reason = None
         if sid==primary: reason='主佈建子網不可刪除'
@@ -183,7 +237,7 @@ def validate(view, ports, request):
     subnet = view['subnet']
     cidr = ipaddress.IPv4Network(subnet['cidr'])
     result = dict(ok=False, errors=[], warnings=[], before=subnet['allocationPools'],
-                  after=[], usage=view['usage'])
+                  after=[], afterOperatorPools=[], systemIps=None, usage=view['usage'])
     def issue(code, message, **detail):
         result['errors'].append(dict(code=code, message=message, **detail))
     if request.get('expectedPoolsDigest') != view['poolsDigest']:
@@ -209,11 +263,17 @@ def validate(view, ports, request):
     except ValueError:
         issue('INVALID_DNS','DNS 必須為最多三個 IPv4 位址')
     try:
-        ranges = canonical(request.get('pools',subnet['allocationPools']))
+        ranges = canonical(request.get('pools', subnet.get('operatorPools', subnet['allocationPools'])))
     except ValueError:
         issue('INVALID_POOL', '分配範圍需要有效的 IPv4 起訖位址')
         return result
-    result['after'] = wire(ranges)
+    result['afterOperatorPools'] = wire(ranges)
+    split = split_pools(ranges)
+    if split is None:
+        issue('SYSTEM_RANGE_TOO_SMALL', '最後一段分配範圍至少需要三個位址，其中兩個保留給系統 port')
+    else:
+        result['after'] = wire(split[0])
+        result['systemIps'] = split[1]
     reserved = {str(cidr.network_address), str(cidr.broadcast_address),
                 *request['hostAddresses']}
     for machine in view['machines']:
@@ -242,7 +302,15 @@ def validate(view, ports, request):
     hits = sorted(ip for ip in reserved if ip and contains(ranges, ip))
     if hits:
         issue('RESERVED_IP', '分配範圍包含保留位址', ips=hits)
-    excluded = [p for p in ports if p['inPool'] and not contains(ranges,p['ip'])]
+    if split is None:
+        return result
+    ranges, system_ips = split
+    collisions = sorted({p['ip'] for p in ports if p['deviceOwner'] not in SYSTEM_OWNERS
+                         and p['ip'] in system_ips.values()})
+    if collisions:
+        issue('SYSTEM_IP_IN_USE', '系統保留位址已由其他 port 使用', ips=collisions)
+    excluded = [p for p in ports if p['deviceOwner'] not in SYSTEM_OWNERS
+                and p['inPool'] and not contains(ranges, p['ip'])]
     if excluded:
         labels = [p['ip']+'（'+(p['machine']['nodeName'] if p['machine'] else '其他')+'）' for p in excluded]
         issue('USED_IP_EXCLUDED', '無法排除已使用位址：'+'、'.join(labels), ips=[p['ip'] for p in excluded])
@@ -257,6 +325,119 @@ def validate(view, ports, request):
 
 def failure(code,message=None):
     return dict(ok=True,result=dict(ok=False,errors=[dict(code=code,message=message or code)],warnings=[]))
+
+
+class PinStop(Exception):
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
+
+
+def pin_failed(result, progress, code, message):
+    steps = '、'.join(('分配範圍' if step == 'pool' else step) for step in progress)
+    suffix = '。已確認完成：' + steps if steps else '。尚未確認完成任何步驟'
+    return dict(ok=True, result={**result, 'ok': False, 'errors': [dict(code=code, message=message + suffix)]})
+
+
+def pin_api_failed(result, progress, error):
+    if error.write and error.outcome == 'rejected':
+        return pin_failed(result, progress, 'SYSTEM_PORT_PIN_REJECTED', 'Neutron 拒絕固定系統 port 作業' + http_status(error))
+    return pin_failed(result, progress, 'SYSTEM_PORT_PIN_UNCERTAIN', '系統 port 固定結果需核對' + http_status(error))
+
+
+def temporary_address(view, result, request):
+    subnet = view['subnet']
+    network = ipaddress.IPv4Network(subnet['cidr'])
+    # Search the gaps between the live pools and known allocations without
+    # walking the individual addresses of large IPv4 subnets.
+    taken = [p['ip'] for p in view['ports']]
+    taken.extend(m['deployIp'] for m in view['machines'])
+    taken.extend(request['hostAddresses'])
+    for machine in view['machines']:
+        raw = machine['bmcAddress']
+        if raw:
+            taken.append(urlsplit(raw if '://' in raw else '//' + raw).hostname)
+    taken.extend(result['systemIps'].values())
+    taken.append(result['afterSettings']['gatewayIp'])
+    taken.extend(result['afterSettings']['dnsNameservers'])
+    blocked = [(int(a), int(b)) for a, b in canonical(result['after'])]
+    for ip in taken:
+        try:
+            value = int(address(ip))
+            blocked.append((value, value))
+        except ValueError:
+            pass
+    candidate = int(network.network_address) + 1
+    for start, end in sorted(blocked):
+        if start > candidate:
+            break
+        candidate = max(candidate, end + 1)
+    if candidate >= int(network.broadcast_address):
+        raise PinStop('SYSTEM_PORT_PIN_REJECTED', '兩個系統 port 互換需要 pool 外未使用的暫存位址')
+    return str(ipaddress.IPv4Address(candidate))
+
+
+def plan_port_moves(view, result, request):
+    current = {port['role']: port.copy() for port in view['subnet']['systemPorts']}
+    if any(not current[role]['portId'] for role in SYSTEM_ROLES):
+        raise PinStop('SYSTEM_PORTS_NOT_READY', '無法唯一核對 DHCP 與 metadata port，請稍後重新讀取並固定系統 port 位址')
+    targets = result['systemIps']
+    moves = []
+    while any(port['ip'] != targets[role] for role, port in current.items()):
+        moving = [(role, port) for role, port in current.items() if port['ip'] != targets[role]]
+        assigned = {p['ip'] for p in current.values()}
+        for role, port in moving:
+            destination = targets[role]
+            if destination not in assigned:
+                break
+        else:
+            role, port = moving[0]
+            destination = temporary_address(view, result, request)
+        # A second, unrecognized system port must never be taken over.
+        if any(row['ip'] == destination and row['portId'] not in {p['portId'] for p in current.values()}
+               for row in view['ports']):
+            raise PinStop('SYSTEM_PORT_PIN_REJECTED', '系統保留位址由其他系統 port 使用')
+        moves.append((role, port['portId'], port['ip'], destination))
+        port['ip'] = destination
+    return moves
+
+
+def fixed_ip_identity(rows):
+    return sorted((row['subnet_id'], row['ip_address']) for row in rows)
+
+
+def execute_port_moves(api, view, result, moves, progress, network):
+    sid = view['subnet']['id']
+    for role, port_id, old_ip, new_ip in moves:
+        port = api.get_port(port_id)
+        matches = [row['ip_address'] for row in port['fixed_ips'] if row['subnet_id'] == sid]
+        if (port['id'] != port_id or port['network_id'] != network or system_role(port, network) != role
+                or matches != [old_ip] or type(port.get('revision_number')) is not int):
+            raise PinStop('SYSTEM_PORT_PIN_UNCERTAIN', '系統 port 身分、位址或版本已變更，請重新讀取')
+        expected = [dict(row, ip_address=new_ip) if row['subnet_id'] == sid else row for row in port['fixed_ips']]
+        api.update_network_port_fixed_ips(port_id, expected, revision=port['revision_number'])
+        latest = api.get_port(port_id)
+        if (latest['id'] != port_id or latest['network_id'] != network or system_role(latest, network) != role
+                or fixed_ip_identity(latest['fixed_ips']) != fixed_ip_identity(expected)):
+            raise PinStop('SYSTEM_PORT_PIN_UNCERTAIN', '系統 port 更新後回讀不符，請重新讀取')
+        progress.append(role if new_ip == result['systemIps'][role] else role + ' 暫移')
+
+
+def pinned_as_requested(view, result):
+    subnet = view['subnet']
+    return subnet['systemPinned'] and all(port['ip'] == result['systemIps'][port['role']] for port in subnet['systemPorts'])
+
+
+def wait_for_system_ports(api, profile, request, subnet_id):
+    deadline = time.monotonic() + SYSTEM_PORT_WAIT_SECONDS
+    while True:
+        view, _, _ = observe(api, profile, request['machines'], selected_subnet_id=subnet_id)
+        if all(port['portId'] for port in view['subnet']['systemPorts']):
+            return view
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise PinStop('SYSTEM_PORTS_NOT_READY', '子網已建立。請稍後在部署網路頁重新讀取並固定系統 port 位址')
+        time.sleep(min(1, remaining))
 
 
 def create(api,profile,req,view):
@@ -283,29 +464,42 @@ def create(api,profile,req,view):
     if gw is None: check.pop('gatewayIp',None)
     validated=validate(dict(subnet=subnet,usage=usage([],[]),ports=[],machines=view['machines'],poolsDigest=None),[],check)
     subnet['allocationPools']=validated['after']
-    result=dict(ok=validated['ok'],errors=validated['errors'],warnings=[],subnet=subnet,
-                netmask=str(network.netmask),usage=validated['usage'])
-    if not result['ok'] or req['action']=='deploy-subnet-create-preview': return dict(ok=True,result=result)
-    if req.get('confirmed') is not True: return failure('CONFIRMATION_REQUIRED')
+    result = {**validated, 'subnet': subnet, 'netmask': str(network.netmask)}
+    if not result['ok'] or req['action'] == 'deploy-subnet-create-preview':
+        return dict(ok=True, result=result)
+    if req.get('confirmed') is not True:
+        return failure('CONFIRMATION_REQUIRED')
+    progress = []
     try:
-        created=api.create_subnet(name=name,network_id=profile['network'],project_id=profile['project'],ip_version=4,
-            cidr=str(network),allocation_pools=subnet['allocationPools'],gateway_ip=gw,dns_nameservers=dns,
-            enable_dhcp=True,service_types=list(STATIC_SERVICE_TYPES))
-        latest,_,_=observe(api,profile,req['machines'],selected_subnet_id=created['id'])
-        actual=api.get_subnet(created['id'])
-        if (set(actual.get('service_types') or ())==set(STATIC_SERVICE_TYPES)
-                and len(actual.get('service_types') or ())==len(STATIC_SERVICE_TYPES)
-                and actual.get('enable_dhcp',actual.get('is_dhcp_enabled')) is True
-                and actual.get('project_id')==profile['project']
-                and all(latest['subnet'][k]==v for k,v in subnet.items())):
-            result.update(subnet=latest['subnet'],usage=latest['usage'],poolsDigest=latest['poolsDigest'],
-                          verifiedNetwork=dict(gateway=gw,dns=dns,netmask=latest['netmask']))
-            return dict(ok=True,result=result)
-    except ApiFailure as e:
-        if e.write and e.outcome=='rejected': return failure('SUBNET_CREATE_REJECTED','Neutron 拒絕建立子網'+http_status(e))
-    except (ValueError,KeyError,TypeError):
-        pass
-    return failure('SUBNET_CREATE_UNCERTAIN','建立結果需核對，請重新讀取子網')
+        created = api.create_subnet(name=name, network_id=profile['network'], project_id=profile['project'], ip_version=4,
+            cidr=str(network), allocation_pools=subnet['allocationPools'], gateway_ip=gw, dns_nameservers=dns,
+            enable_dhcp=True, service_types=list(STATIC_SERVICE_TYPES))
+        result['subnet'] = {**subnet, 'id': created['id']}
+        actual = api.get_subnet(created['id'])
+        if (set(actual.get('service_types') or ()) != set(STATIC_SERVICE_TYPES)
+                or len(actual.get('service_types') or ()) != len(STATIC_SERVICE_TYPES)
+                or actual.get('enable_dhcp', actual.get('is_dhcp_enabled')) is not True
+                or actual.get('project_id') != profile['project'] or actual.get('network_id') != profile['network']
+                or actual.get('cidr') != str(network)
+                or wire(canonical(actual['allocation_pools'])) != result['after']):
+            raise PinStop('SYSTEM_PORT_PIN_UNCERTAIN', '新建子網回讀不符，請重新讀取')
+        progress.append('pool')
+        latest = wait_for_system_ports(api, profile, req, created['id'])
+        verify_pool_readback(latest, result, check)
+        moves = plan_port_moves(latest, result, req)
+        execute_port_moves(api, latest, result, moves, progress, profile['network'])
+        latest, _, _ = observe(api, profile, req['machines'], selected_subnet_id=created['id'])
+        if not all(latest['subnet'][k] == v for k,v in subnet.items()) or not pinned_as_requested(latest, result):
+            raise PinStop('SYSTEM_PORT_PIN_UNCERTAIN', '新建子網的分配範圍、設定或系統 port 回讀不符')
+        result.update(subnet=latest['subnet'], usage=latest['usage'], poolsDigest=latest['poolsDigest'],
+                      verifiedNetwork=dict(gateway=gw, dns=dns, netmask=latest['netmask']))
+        return dict(ok=True, result=result)
+    except PinStop as stop:
+        return pin_failed(result, progress, stop.code, str(stop))
+    except ApiFailure as error:
+        return pin_api_failed(result, progress, error)
+    except Exception:
+        return pin_failed(result, progress, 'SYSTEM_PORT_PIN_UNCERTAIN', '建立或固定結果需核對，請重新讀取子網')
 
 
 def handle(api, profile, request, update_settings):
@@ -331,41 +525,62 @@ def handle(api, profile, request, update_settings):
         except ApiFailure as e:
             if e.write and e.outcome=='rejected': return failure('SUBNET_DELETE_REJECTED','Neutron 拒絕刪除子網'+http_status(e))
         return failure('SUBNET_DELETE_UNCERTAIN','刪除結果需核對，請重新讀取子網')
+    pin = action in ('deploy-subnet-pin-preview', 'deploy-subnet-pin')
+    if pin:
+        # Already pinned operator ranges are reconstructed on read, so repeating
+        # a successful pin keeps the same two addresses instead of shrinking again.
+        request = {**request, 'pools': view['subnet']['operatorPools']}
     result = validate(view, ports, request)
-    if action == 'deploy-subnet-preview' or not result['ok']:
+    if not result['ok']:
         return dict(ok=True, result=result)
-    if action != 'deploy-subnet-update' or request.get('confirmed') is not True:
-        raise ValueError('Confirmation required')
-    def failed(code, message):
-        return dict(ok=True, result={**result, 'ok':False, 'errors':[dict(code=code,message=message)]})
-    if type(revision) is not int:
-        return failed('SUBNET_REVISION_UNAVAILABLE','無法核對子網版本')
+    progress = []
     try:
-        desired={'name':result['afterSettings']['name'],'allocation_pools':result['after'],
-                 'gateway_ip':result['afterSettings']['gatewayIp'],'dns_nameservers':result['afterSettings']['dnsNameservers']}
-        before={'name':view['subnet']['name'],'allocation_pools':result['before'],
-                'gateway_ip':view['subnet']['gatewayIp'],'dns_nameservers':view['subnet']['dnsNameservers']}
-        changes={k:v for k,v in desired.items() if before[k]!=v}
-        if changes:
-            update_settings(changes, revision)
-        latest, latest_ports, _ = observe(api, profile, request['machines'],selected_subnet_id=request.get('subnetId'))
-        old_ranges = canonical(result['before'])
-        newly_excluded = [p for p in latest_ports if not p['inPool'] and contains(old_ranges,p['ip'])]
-        settings=result['afterSettings']
-        if (latest['subnet']['allocationPools'] == result['after'] and not newly_excluded
-                and all(latest['subnet'][k]==v for k,v in settings.items())
-                and validate(latest,latest_ports,{**request,'expectedPoolsDigest':latest['poolsDigest']})['ok']):
-            verified={**result, 'poolsDigest':latest['poolsDigest'], 'usage':latest['usage']}
-            if changes:
-                verified['verifiedNetwork']=dict(gateway=settings['gatewayIp'],dns=settings['dnsNameservers'],netmask=latest['netmask'])
-            else:
-                verified['unchanged']=True
-            return dict(ok=True,result=verified)
+        moves = plan_port_moves(view, result, request)
+        if action in ('deploy-subnet-preview', 'deploy-subnet-pin-preview'):
+            return dict(ok=True, result=result)
+        if action not in ('deploy-subnet-update', 'deploy-subnet-pin') or request.get('confirmed') is not True:
+            return pin_failed(result, progress, 'CONFIRMATION_REQUIRED', '請先確認修改')
+        if type(revision) is not int:
+            return pin_failed(result, progress, 'SUBNET_REVISION_UNAVAILABLE', '無法核對子網版本')
+        desired = {'name': result['afterSettings']['name'], 'allocation_pools': result['after'],
+                   'gateway_ip': result['afterSettings']['gatewayIp'], 'dns_nameservers': result['afterSettings']['dnsNameservers']}
+        before = {'name': view['subnet']['name'], 'allocation_pools': result['before'],
+                  'gateway_ip': view['subnet']['gatewayIp'], 'dns_nameservers': view['subnet']['dnsNameservers']}
+        changes = {key: value for key, value in desired.items() if before[key] != value}
+        # Fence the revision even if the pool did not change but port writes are required.
+        if changes or moves:
+            update_settings(changes or {'allocation_pools': result['after']}, revision)
+        latest, _, _ = observe(api, profile, request['machines'], selected_subnet_id=request.get('subnetId'))
+        verify_pool_readback(latest, result, request)
+        progress.append('pool')
+        execute_port_moves(api, view, result, moves, progress, profile['network'])
+        if moves:
+            latest, _, _ = observe(api, profile, request['machines'], selected_subnet_id=request.get('subnetId'))
+            verify_pool_readback(latest, result, request)
+        if not pinned_as_requested(latest, result):
+            raise PinStop('SYSTEM_PORT_PIN_UNCERTAIN', '系統 port 最終位址回讀不符')
+        verified = {**result, 'poolsDigest': latest['poolsDigest'], 'usage': latest['usage']}
+        if changes or moves:
+            settings = result['afterSettings']
+            verified['verifiedNetwork'] = dict(gateway=settings['gatewayIp'], dns=settings['dnsNameservers'], netmask=latest['netmask'])
+        else:
+            verified['unchanged'] = True
+        return dict(ok=True, result=verified)
+    except PinStop as stop:
+        return pin_failed(result, progress, stop.code, str(stop))
     except ApiFailure as error:
-        if error.write and error.outcome == 'rejected':
-            status=getattr(error,'status',None)
-            return failed('SUBNET_UPDATE_REJECTED','Neutron 拒絕更新'+(f'（HTTP {status}）' if isinstance(status,int) else '')+'，請重新核對')
-        return failed('SUBNET_RESULT_UNCERTAIN','修改結果需核對'+http_status(error))
+        return pin_api_failed(result, progress, error)
     except Exception:
-        pass
-    return failed('SUBNET_RESULT_UNCERTAIN','修改結果需核對，請重新讀取子網')
+        return pin_failed(result, progress, 'SYSTEM_PORT_PIN_UNCERTAIN', '修改結果需核對，請重新讀取子網')
+
+
+def verify_pool_readback(view, result, request):
+    subnet = view['subnet']
+    before = canonical(result['before'])
+    excluded = any(p['deviceOwner'] not in SYSTEM_OWNERS and not p['inPool'] and contains(before, p['ip'])
+                   for p in view['ports'])
+    if (subnet['allocationPools'] != result['after'] or excluded
+            or any(subnet[key] != value for key, value in result['afterSettings'].items())
+            or not validate(view, view['ports'], {**request, 'pools': result['afterOperatorPools'],
+                                                 'expectedPoolsDigest': view['poolsDigest']})['ok']):
+        raise PinStop('SYSTEM_PORT_PIN_UNCERTAIN', '分配範圍或子網設定回讀不符，請重新讀取')

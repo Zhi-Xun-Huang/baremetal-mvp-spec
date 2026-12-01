@@ -15,7 +15,8 @@ function workerProfile(bridge, action) {
 
 const MAX_STDOUT_BYTES = 12 * 1024 ** 2
 const subnetActions = ['deploy-subnet-read', 'deploy-subnet-preview', 'deploy-subnet-update', 'deploy-subnet-delete',
-  'deploy-subnet-create-preview', 'deploy-subnet-create', 'deploy-subnet-subnet-delete']
+  'deploy-subnet-create-preview', 'deploy-subnet-create', 'deploy-subnet-subnet-delete',
+  'deploy-subnet-pin-preview', 'deploy-subnet-pin']
 for (const action of subnetActions) permitted.add(action)
 
 export function defaultTimeoutMs(action, isLocal = false) {

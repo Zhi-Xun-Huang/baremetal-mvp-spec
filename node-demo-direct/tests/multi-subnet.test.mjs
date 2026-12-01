@@ -156,17 +156,17 @@ test('subnet create is fenced by running work and records uncertain transport wi
     return original(action,payload)
   }
   const result=await service.createSubnet(body,'tester',true)
-  assert.equal(result.errors.at(-1).code,'SUBNET_CREATE_UNCERTAIN')
+  assert.equal(result.errors.at(-1).code,'SYSTEM_PORT_PIN_UNCERTAIN')
   assert.equal(writes,1)
   assert.equal(fleet.claimed,false)
-  assert.deepEqual({...db.prepare('SELECT subnet_id,result FROM deploy_subnet_audit ORDER BY id DESC').get()},{subnet_id:'create_failed',result:'SUBNET_CREATE_UNCERTAIN'})
+  assert.deepEqual({...db.prepare('SELECT subnet_id,result FROM deploy_subnet_audit ORDER BY id DESC').get()},{subnet_id:'create_failed',result:'SYSTEM_PORT_PIN_UNCERTAIN'})
   // A malformed verified readback is also uncertain and never stored.
   fleet.legacy.bridge.invoke=async(action,payload)=>{
     const reply=await original(action,payload)
     if (action==='deploy-subnet-create') reply.result.verifiedNetwork={gateway:'nope',dns:[],netmask:'255.255.255.192'}
     return reply
   }
-  assert.equal((await service.createSubnet(body,'tester',true)).errors.at(-1).code,'SUBNET_CREATE_UNCERTAIN')
+  assert.equal((await service.createSubnet(body,'tester',true)).errors.at(-1).code,'SYSTEM_PORT_PIN_UNCERTAIN')
   assert.equal(fleet.store.get('deploySubnetConfigDrive:'+B),null)
 })
 

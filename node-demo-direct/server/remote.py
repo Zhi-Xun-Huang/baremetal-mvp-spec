@@ -2082,7 +2082,7 @@ def registered_identity(p):
 def main(request):
     global BATCH
     p=request['profile'];action=request['action']
-    if action in ('deploy-subnet-read','deploy-subnet-preview','deploy-subnet-update','deploy-subnet-delete','deploy-subnet-create-preview','deploy-subnet-create','deploy-subnet-subnet-delete'):
+    if action in ('deploy-subnet-read','deploy-subnet-preview','deploy-subnet-update','deploy-subnet-delete','deploy-subnet-create-preview','deploy-subnet-create','deploy-subnet-subnet-delete','deploy-subnet-pin-preview','deploy-subnet-pin'):
         from deploy_subnet import handle
         return handle(api_required(), p, request, lambda changes,revision:
                       api_call('neutron','subnet','set-settings',request.get('subnetId') or p['subnet'],changes,revision,write=True))

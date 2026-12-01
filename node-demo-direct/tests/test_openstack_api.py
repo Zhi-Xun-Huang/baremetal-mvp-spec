@@ -57,6 +57,8 @@ class Proxy:
     def delete_port(self,port,ignore_missing=True,if_revision=None):
         assert ignore_missing is False and if_revision is None
         self.record('delete_port',port,ignore_missing=ignore_missing)
+    def update_port(self,port,*,if_revision,fixed_ips):
+        self.record('update_port',port,if_revision=if_revision,fixed_ips=fixed_ips)
     def subnets(self,**query): self.record("subnets",**query); return []
     def create_subnet(self,**attrs): self.record("create_subnet",**attrs); return attrs
     def delete_subnet(self,subnet,**kwargs): self.record("delete_subnet",subnet,**kwargs)
@@ -78,6 +80,7 @@ class Proxy:
 WRITES={
     "create_subnet":lambda a:a.create_subnet(name="test"), "delete_subnet":lambda a:a.delete_subnet("SYN",revision=0),
     'update_subnet_settings':lambda a:a.update_subnet_settings('SYN',{'allocation_pools':[]},1),
+    'update_network_port_fixed_ips':lambda a:a.update_network_port_fixed_ips('P',[{'subnet_id':'SYN','ip_address':'192.0.2.19'}],revision=8),
     'create_node':lambda a:a.create_node(id='SYN',owner='a'*32),
     'delete_node':lambda a:a.delete_node('SYN'),
     'create_port':lambda a:a.create_port(address='02:00:00:00:00:01',node_id='SYN'),
@@ -94,6 +97,16 @@ WRITES={
 }
 
 class ApiContract(unittest.TestCase):
+    def test_fixed_ip_write_uses_network_scope_and_revision(self):
+        api,proxy,_,connections=self.api(network=True)
+        ips=[{'subnet_id':'s','ip_address':'192.0.2.19'},{'subnet_id':'other','ip_address':'198.51.100.19'}]
+        api.update_network_port_fixed_ips('P',ips,revision=8)
+        self.assertEqual([c['session'].kind for c in connections],['network'])
+        self.assertEqual(proxy.calls,[('update_port',('P',),dict(if_revision=8,fixed_ips=ips))])
+        with self.assertRaises(ValueError):
+            api.update_network_port_fixed_ips('P',ips,revision=None)
+        self.assertEqual(len(proxy.calls),1)
+
     def test_deploy_subnet_sdk_scope_and_fields(self):
         api,proxy,_,connections=self.api(network=True)
         proxy.nodes=lambda:[{'uuid':'n1'},{'id':'n2'}]

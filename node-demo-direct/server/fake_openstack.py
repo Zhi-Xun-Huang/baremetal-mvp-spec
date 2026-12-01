@@ -200,6 +200,18 @@ class FakeOpenStack:
             row['revision_number']+=1
         return self._call('update_subnet_settings',update,subnet,changes,revision)
 
+    def update_network_port_fixed_ips(self, port, fixed_ips, *, revision):
+        def update():
+            row = self.network_port_data[port]
+            if revision != row['revision_number']:
+                raise ApiFailure('conflict', 'update_network_port_fixed_ips', write=True, outcome='rejected', status=412)
+            for other in self.network_port_data.values():
+                if other['id'] != port and any(fixed in other['fixed_ips'] for fixed in fixed_ips):
+                    raise ApiFailure('conflict', 'update_network_port_fixed_ips', write=True, outcome='rejected', status=409)
+            row['fixed_ips'] = deepcopy(fixed_ips)
+            row['revision_number'] += 1
+        return self._call('update_network_port_fixed_ips', update, port, fixed_ips=fixed_ips, revision=revision)
+
     def network_subnets(self, **query):
         return self._call('network_subnets',lambda:[s for s in self.subnet_data.values() if all(s.get(k)==v for k,v in query.items())],**query)
 

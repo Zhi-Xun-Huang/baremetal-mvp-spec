@@ -17,7 +17,7 @@ OPERATIONS = {
     'set_node_power_state': True, 'unset_node_maintenance': True,
     'set_node_raid_config': True, 'attach_vif_to_node': True,
     'detach_vif_from_node': True, 'create_network_port': True,
-    'delete_network_port': True, 'update_subnet_settings': True,
+    'delete_network_port': True, 'update_subnet_settings': True, 'update_network_port_fixed_ips': True,
     'fleet_vif_nodes': False, 'fleet_vifs': False,
 }
 # Ironic (ironic/common/neutron.py get_client) talks to Neutron with the requester's
@@ -31,7 +31,8 @@ ONBOARD = frozenset(('create_node', 'delete_node', 'get_driver',
 # Neutron port/subnet work on the provisioning network needs its owner project's member role
 # (Neutron 2025.1 SRBAC hides project-owned subnets from system-scoped tokens with 404).
 # Uses the `network` credential (with PUT /v2.0/subnets/* access rule) when configured.
-NETWORK = frozenset(('network_subnets','create_subnet','delete_subnet','get_port', 'network_ports', 'get_network', 'get_subnet', 'create_network_port', 'delete_network_port', 'update_subnet_settings'))
+NETWORK = frozenset(('network_subnets','create_subnet','delete_subnet','get_port', 'network_ports', 'get_network', 'get_subnet',
+                     'create_network_port', 'delete_network_port', 'update_subnet_settings', 'update_network_port_fixed_ips'))
 PHASES = {
     'get_node':'baremetal.node.show','find_node':'baremetal.node.show','nodes':'baremetal.node.list',
     'ports':'baremetal.port.list','port_groups':'baremetal.port.list','list_node_vifs':'baremetal.node.vif.list',
@@ -44,6 +45,7 @@ PHASES = {
     'network_subnets':'subnet.list','create_subnet':'subnet.create','delete_subnet':'subnet.delete','get_port':'port.show','network_ports':'port.list','get_network':'network.show','get_subnet':'subnet.show',
     'create_network_port':'port.create','delete_network_port':'port.delete','update_subnet_settings':'subnet.set','get_image':'image.show','list_images':'image.list',
     'fleet_vif_nodes':'baremetal.node.list','fleet_vifs':'baremetal.node.vif.list',
+    'update_network_port_fixed_ips':'port.set-fixed-ips',
 }
 
 
@@ -391,6 +393,12 @@ class OpenStackApi:
 
     def create_network_port(self, **attrs):
         return port_view(self._invoke('create_network_port', 'network', 'create_port', **attrs))
+
+    def update_network_port_fixed_ips(self, port, fixed_ips, *, revision):
+        if type(revision) is not int:
+            raise ValueError('Port revision required')
+        return self._invoke('update_network_port_fixed_ips', 'network', 'update_port', port,
+                            if_revision=revision, fixed_ips=fixed_ips)
 
     def delete_network_port(self, port, *, revision=None):
         # ignore_missing=False: a 404 is not proof of our delete; the caller reads back.

@@ -300,6 +300,15 @@ export interface ImageCatalog { images: OsImage[]; checkedAt: string | null; err
 export interface ApprovalDisk { wwn: string; serial: string; model: string; transport: string; sizeBytes: number }
 
 export interface DeploySubnetPool { start:string; end:string }
+export type DeploySubnetSystemRole = 'dhcp'|'metadata'
+export type DeploySubnetSystemIps = Record<DeploySubnetSystemRole,string>
+export interface DeploySubnetSystemPort {
+  role:DeploySubnetSystemRole; portId:string|null; ip:string|null; expectedIp:string|null; pinned:boolean
+}
+export interface DeploySubnetOperatorPools {
+  operatorPools?:DeploySubnetPool[]; systemPorts?:DeploySubnetSystemPort[]; systemPinned?:boolean
+}
+export interface DeploySubnetPinRequest { subnetId:string; expectedPoolsDigest:string; confirmed?:boolean }
 export interface DeploySubnetUsage { poolSize:number; used:number; free:number }
 export interface DeploySubnetSummary {
   id:string; name:string; cidr:string; netmask:string; gatewayIp:string|null; dnsNameservers:string[];
@@ -311,7 +320,7 @@ export interface DeploySubnetView {
   subnets?:DeploySubnetSummary[]
   configDrive:{gateway:string|null;dns:string[];netmask:string;source:'database'|'environment'}
   warnings:DeploySubnetIssue[]
-  subnet:{id:string; name:string; cidr:string; gatewayIp:string|null; dnsNameservers:string[]; ipVersion:number; allocationPools:DeploySubnetPool[]; isPrimary?:boolean}
+  subnet:DeploySubnetOperatorPools & {id:string; name:string; cidr:string; gatewayIp:string|null; dnsNameservers:string[]; ipVersion:number; allocationPools:DeploySubnetPool[]; isPrimary?:boolean}
   poolsDigest:string
   usage:DeploySubnetUsage
   ports:{ip:string; subnetId?:string; portId:string; deviceOwner:string; deviceId:string; name:string; status:string; machine:{nodeUuid:string;nodeName:string}|null; inPool:boolean; deletable:boolean; deleteBlockReason:string|null}[]
@@ -322,6 +331,7 @@ export interface DeploySubnetCreateRequest { name:string; cidr:string; pools:Dep
 export interface DeploySubnetCreateResult {
   ok:boolean; errors:DeploySubnetIssue[]; warnings:DeploySubnetIssue[];
   subnet?:DeploySubnetView['subnet']; netmask?:string; usage:DeploySubnetUsage; poolsDigest?:string;
+  after?:DeploySubnetPool[]; afterOperatorPools?:DeploySubnetPool[]; systemIps?:DeploySubnetSystemIps|null;
   verifiedNetwork?:{gateway:string|null;dns:string[];netmask:string}
 }
 export interface DeploySubnetDeleteRequest { expectedCidr:string; confirmed:true }
@@ -334,6 +344,7 @@ export interface DeploySubnetPoolsResult {
   beforeSettings?:{name?:string;gatewayIp:string|null;dnsNameservers:string[]}; afterSettings?:{name?:string;gatewayIp:string|null;dnsNameservers:string[]}
   ok:boolean; errors:DeploySubnetIssue[]; warnings:DeploySubnetIssue[]; before:DeploySubnetPool[]|DeploySubnetSettings; after:DeploySubnetPool[]|DeploySubnetSettings; unchanged?:boolean
   usage:DeploySubnetUsage; poolsDigest?:string
+  afterOperatorPools?:DeploySubnetPool[]; systemIps?:DeploySubnetSystemIps|null
 }
 // New-node storage approval: the full disk set from this node's own fresh report.
 export interface StorageApprovalView {
