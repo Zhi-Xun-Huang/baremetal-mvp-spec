@@ -280,6 +280,11 @@ export function createApi(controller, {
     const isBatchAccept = isAcceptCheck || path === '/demo-api/batch/accept'
     const isBatchCycle = isCycleCheck || path === '/demo-api/batch/cycle'
     const isBatchLocal = isBatchAccept || isBatchCycle
+    const approvalMethod = ({
+      '/demo-api/batch/approve/preflight': 'batchApprovePreflight',
+      '/demo-api/batch/approve/plans': 'batchApprovePlan',
+      '/demo-api/batch/approve': 'batchApproveExecute',
+    })[path]
     const autoRoute = /^\/demo-api\/batch\/auto-deploy\/(preflight|plans|execute|[0-9a-fA-F-]{36})(\/cancel)?$/.exec(path ?? '')
     const isPreflight = isBatchPreflight || isInspectPreflight || isReadyPreflight || isPreparePreflight || isErasePreflight || isIpPreflight || isRecyclePreflight
     const isPlan = isBatchPlan || isInspectPlan || isReadyPlan || isPreparePlan || isErasePlan || isIpPlan || isRecyclePlan
@@ -289,13 +294,13 @@ export function createApi(controller, {
     const batchRecovery = /^\/demo-api\/batch-deploy\/batches\/([0-9a-f-]{36})\/(reconcile|close)$/.exec(path ?? '')
     const isBatchList = path === '/demo-api/batch-deploy/batches'
     const templateRoute = /^\/demo-api\/batch-deploy\/templates(?:\/([0-9a-f-]{36})(?:\/(rename|update|delete))?)?$/.exec(path ?? '')
-    const isBatch = isPreflight || isPlan || isBatchConfirm || isBatchList || isBatchLocal || Boolean(templateRoute || autoRoute || batchQuery || batchCancel || batchRecovery)
+    const isBatch = isPreflight || isPlan || isBatchConfirm || isBatchList || isBatchLocal || Boolean(approvalMethod || templateRoute || autoRoute || batchQuery || batchCancel || batchRecovery)
     if (isBatch && !(batchEnabled ?? controller.batchEnabled ?? batchEnabledFromEnv())) return send(404, { error: '批次服務未啟用' })
     if (templateRoute && typeof controller.batchConfigDriveTemplates !== 'function')
       return send(404, { error: '批次 ConfigDrive 範本服務未啟用。' })
     if (autoRoute && typeof controller.batchAutoDeploy !== 'function')
       return send(404, { error: '全自動批次部署尚未啟用' })
-    if (path?.startsWith('/demo-api/batch/') && !isInspect && !isReady && !isPrepare && !isErase && !isIp && !isRecycle && !isBatchLocal && !autoRoute) return send(404, { error: '不存在的批次動作' })
+    if (path?.startsWith('/demo-api/batch/') && !isInspect && !isReady && !isPrepare && !isErase && !isIp && !isRecycle && !isBatchLocal && !approvalMethod && !autoRoute) return send(404, { error: '不存在的批次動作' })
     const imageRevoke=/^\/demo-api\/images\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\/revoke$/.exec(path)
     const imageRoute=path==='/demo-api/images/glance'||path==='/demo-api/images/approve'||Boolean(imageRevoke)
     const subnetPath='/demo-api/network/deploy-subnet'
@@ -375,7 +380,7 @@ export function createApi(controller, {
       if (tooLarge) return send(413, { error: '輸入超出界限' })
       let value
       try { value = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}') }
-      catch { if (imageRoute || isPlan || isInspect || isReady || isPrepare || isErase || isIp || isRecycle || isBatchLocal || autoRoute || isBatchConfirm || batchCancel || batchRecovery || templateRoute) return send(400, { error: '輸入必須是有效 JSON' }); throw new Error('輸入必須是有效 JSON') }
+      catch { if (imageRoute || isPlan || isInspect || isReady || isPrepare || isErase || isIp || isRecycle || isBatchLocal || approvalMethod || autoRoute || isBatchConfirm || batchCancel || batchRecovery || templateRoute) return send(400, { error: '輸入必須是有效 JSON' }); throw new Error('輸入必須是有效 JSON') }
       if (!value || Array.isArray(value) || typeof value !== 'object') return send(400, { error: '輸入必須是物件' })
       if (subnetRoute) {
         if (deletePort) {
@@ -405,6 +410,10 @@ export function createApi(controller, {
         const [, id, operation] = templateRoute
         if (id && !operation) return send(404, { error: '不存在的範本操作。' })
         return send(id ? 200 : 201, controller.batchConfigDriveTemplates().mutate(operation ?? 'create', id, value))
+      }
+      if (approvalMethod) {
+        if (typeof controller[approvalMethod] !== 'function') return send(404, { error: '批次磁碟核定尚未啟用' })
+        return send(200, controller[approvalMethod](value, sessionUser ?? 'local'))
       }
       if (isBatchLocal) {
         const method = isAcceptCheck || isCycleCheck ? 'batchLocalPreflight' : 'batchLocalExecute'
@@ -557,7 +566,7 @@ export function createApi(controller, {
         code: publicBatchError ? error.code : 'BATCH_PLAN_STOPPED',
         error: publicBatchError ? error.message : '組合批次未完成，請核對後重新準備',
       })
-      if (isBatchLocal) return send(publicBatchError ? error.status : 500, {
+      if (isBatchLocal || approvalMethod) return send(publicBatchError ? error.status : 500, {
         code: publicBatchError ? error.code : 'BATCH_LOCAL_FAILED',
         error: publicBatchError ? error.message : '本機批次操作未完成，請更新狀態後核對',
       })

@@ -15,7 +15,7 @@ test('only the literal master value 1 enables every supported batch capability',
     const enabled = batchEnabledFromEnv(env)
     assert.equal(enabled,expected)
     const caps = Fleet.prototype.batchCapabilities.call({batchEnabled:enabled})
-    const actions = ['Deploy','Dispatch','Inspect','Ready','Prepare','Erase','Ip','Recycle','Accept','Cycle','AutoDeploy']
+    const actions = ['Deploy','Dispatch','Inspect','Ready','Prepare','Erase','Ip','Recycle','Accept','Cycle','Approve','AutoDeploy']
     assert.deepEqual(caps,{...Object.fromEntries(actions.map(action=>['batch'+action,expected])),batchReadyWithIp:false})
   }
 })

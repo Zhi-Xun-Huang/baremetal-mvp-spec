@@ -11,6 +11,7 @@ import { pilot, retiredHistoricalAssets } from './pilot-config.mjs'
 import { approvalDisks } from './domain.mjs'
 import { actionsFor } from './batch-actions.mjs'
 import { batchLocalExecute, batchLocalPreflight } from './batch-local.mjs'
+import { batchApproveExecute, batchApprovePlan, batchApprovePreflight } from './batch-approve.mjs'
 import { BatchAutoDeploy } from './batch-auto-deploy.mjs'
 import { createBatchPlan, parseBatchPlan, batchError } from './batch-plan.mjs'
 import { BatchStore } from './batch-store.mjs'
@@ -260,7 +261,7 @@ export class Fleet {
     const enabled = this.batchEnabled
     return { batchDeploy:enabled, batchDispatch:enabled, batchInspect:enabled, batchReady:enabled,
       batchPrepare:enabled, batchErase:enabled, batchIp:enabled, batchRecycle:enabled,
-      batchAccept:enabled, batchCycle:enabled, batchReadyWithIp:false, batchAutoDeploy:enabled }
+      batchAccept:enabled, batchCycle:enabled, batchApprove:enabled, batchReadyWithIp:false, batchAutoDeploy:enabled }
   }
   batchConfirm(input, operator, options={}) {
     if (!this.batchEnabled) throw batchError(409,'BATCH_ACTION_DISABLED','批次服務未啟用')
@@ -353,6 +354,9 @@ export class Fleet {
   batchNodeReserved(id) { return this.batchAutoReserved(id) || (this.batchStore?.reserved(id) ?? false) }
   batchLocalPreflight(input, action) { return batchLocalPreflight(this, input, action) }
   batchLocalExecute(input, action) { return batchLocalExecute(this, input, action) }
+  batchApprovePreflight(input) { return batchApprovePreflight(this, input) }
+  batchApprovePlan(input, operator) { return batchApprovePlan(this, input, operator) }
+  batchApproveExecute(input, operator) { return batchApproveExecute(this, input, operator) }
   assertApprovalWritable(id) {
     if(this.batchNodeReserved(id))throw batchError(409,'BATCH_NODE_RESERVED','批次進行中或待核對；批次仍保留這台機器，請等待批次結束或完成核對。')
   }

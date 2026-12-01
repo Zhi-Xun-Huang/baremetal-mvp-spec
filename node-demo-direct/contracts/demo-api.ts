@@ -172,6 +172,26 @@ export interface BatchCycleRequest { members: Array<{nodeUuid: string; expectedC
 export interface BatchLocalResult { nodeUuid: string; ok: boolean; code?: string; message?: string }
 export interface BatchAcceptResponse { results: BatchLocalResult[] }
 export interface BatchCycleResponse { results: BatchLocalResult[] }
+export interface BatchApprovePreflightRequest { nodeUuids: string[] }
+export interface BatchApprovePreflightNode {
+  nodeUuid: string; eligible: boolean; reasons: BatchPreflightIssue[];
+  disks: ApprovalDisk[]; reportSha256: string|null; capturedAt: string|null;
+}
+export interface BatchApprovePreflightResponse { eligible: boolean; nodes: BatchApprovePreflightNode[] }
+export type BatchApprovePlanRequest = BatchApprovePreflightRequest
+export interface BatchApproveMember {
+  nodeUuid: string; childPlanId: string; disks: ApprovalDisk[]; reportSha256: string;
+}
+export interface BatchApprovePlan {
+  id: string; digest: string; createdBy: string; createdAt: string; expiresAt: string;
+  confirmation: string; members: BatchApproveMember[];
+}
+export type BatchApprovePlanResponse = {eligible:false; nodes:BatchApprovePreflightNode[]; plan:null}
+  | {eligible:true; nodes:BatchApprovePreflightNode[]; plan:BatchApprovePlan};
+export interface BatchApproveRequest { planId: string; digest: string; confirmation: string; attestDisks: true }
+export type BatchApproveResult = {nodeUuid:string; status:'approved'}
+  | ({nodeUuid:string; status:'failed'} & BatchPreflightIssue);
+export interface BatchApproveResponse { results: BatchApproveResult[] }
 export interface BatchConfirmResponse { batchId: string }
 export interface BatchAutoDeployRequest extends Omit<BatchPlanRequest, 'members'> {
   members: Array<BatchPlanRequest['members'][number] & { storageMode: StorageMode; ip?: string; subnetId?: string }>;
@@ -361,7 +381,7 @@ export interface DemoState {
     raidSummary?: string
   };
   connection: { connected: boolean; checkedAt: string | null; error: string | null; historical: boolean };
-  capabilities: { hardwareEnabled: boolean; storageMode: StorageMode; raidEnabled: boolean; raidReason: string;inventoryOnly?:boolean;batchDeploy?:boolean;batchDispatch?:boolean;batchInspect?:boolean;batchReady?:boolean;batchPrepare?:boolean;batchErase?:boolean;batchIp?:boolean;batchRecycle?:boolean;batchAccept?:boolean;batchCycle?:boolean;batchReadyWithIp?:boolean;batchAutoDeploy?:boolean;burninFromActive?:boolean;burninFromManageable?:boolean };
+  capabilities: { hardwareEnabled: boolean; storageMode: StorageMode; raidEnabled: boolean; raidReason: string;inventoryOnly?:boolean;batchDeploy?:boolean;batchDispatch?:boolean;batchInspect?:boolean;batchReady?:boolean;batchPrepare?:boolean;batchErase?:boolean;batchIp?:boolean;batchRecycle?:boolean;batchAccept?:boolean;batchCycle?:boolean;batchApprove?:boolean;batchReadyWithIp?:boolean;batchAutoDeploy?:boolean;burninFromActive?:boolean;burninFromManageable?:boolean };
   storage?: { mode: StorageMode; configured: boolean; configuredAt: string | null; syncVerified: false; summary: string;target?:StorageTarget|null;deployTarget?:StorageTarget|null };
   stages: Stage[]; jobs: Job[]; evidence: Evidence[];
   assets: Array<{ machine: DemoState['machine']; readOnly: boolean; note: string }>;
