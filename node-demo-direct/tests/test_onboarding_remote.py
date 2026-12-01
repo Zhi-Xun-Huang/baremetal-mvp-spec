@@ -36,6 +36,8 @@ class FakeBaremetal:
     def __init__(self):
         self.all_nodes = []
         self.all_ports = []
+        self.neutron_ports = []
+        self.network_queries = []
         self.writes = []
         self.fail = None
         self.vifs = []
@@ -60,6 +62,14 @@ class FakeBaremetal:
                  all(port.get(key) == value for key, value in query.items())]
         return iter(found if details else [
             {key: port[key] for key in ('id', 'address')} for port in found])
+
+    def network_ports(self, *, fixed_ips):
+        self.network_queries.append(fixed_ips)
+        self_ip, = fixed_ips
+        assert self_ip.startswith('ip_address=')
+        ip = self_ip.removeprefix('ip_address=')
+        return [port for port in self.neutron_ports
+                if any(fixed['ip_address'] == ip for fixed in port['fixed_ips'])]
 
     def create_node(self, **attrs):
         self.writes.append(('node', copy.deepcopy(attrs)))
@@ -291,6 +301,17 @@ class RegistrationEdit(RegistrationBase):
         value['expectedDigest'] = preview['snapshotDigest']
         return value
 
+    def test_edit_rejects_occupied_ip_without_writing(self):
+        new_ip = '192.168.60.30'
+        value = self.identity_edit(ip=new_ip)
+        self.bm.writes.clear()
+        self.bm.neutron_ports.append({'device_owner': 'network:dhcp', 'fixed_ips': [{'ip_address': new_ip}]})
+        self.assertEqual(self.run_request(value), {
+            'ok': False, 'writesStarted': False, 'reason': 'IP_IN_USE_BY_PORT'})
+        self.assertEqual(self.bm.network_queries[-1], ['ip_address=' + new_ip])
+        self.assertEqual(self.bm.writes, [])
+        self.assertFalse((self.root / 'edits').exists())
+
     def test_mac_and_bmc_correction_updates_port_and_driver_info(self):
         value = self.identity_edit(mac='02:00:00:00:99:88', bmcAddress='https://192.168.50.99')
         result = self.run_request(value)
@@ -412,8 +433,41 @@ class Registration(RegistrationBase):
         connect.assert_not_called()
         self.assertFalse(result['ok'])
 
+    def test_enrollment_rejects_ip_owned_by_neutron_port(self):
+        ip = self.request['identity']['ip']
+        self.bm.neutron_ports.append({'device_owner': 'compute:synthetic', 'fixed_ips': [{'ip_address': ip}]})
+        result = self.run_request()
+        self.assertEqual(result['reason'], 'IP_IN_USE_BY_PORT')
+        self.assertFalse(result['writesStarted'])
+        self.assertEqual(self.bm.network_queries, [['ip_address=' + ip]])
+        self.assertEqual(self.bm.writes, [])
+
+    def test_enrollment_port_lookup_uses_network_project_credential(self):
+        from openstack_api import OpenStackApi
+
+        ip = self.request['identity']['ip']
+        queried = []
+
+        def connect(*, session, **_kwargs):
+            def ports(**query):
+                queried.append((session.scope, query))
+                if session.scope != 'network':
+                    return []
+                return [{'device_owner': 'network:distributed',
+                         'fixed_ips': [{'ip_address': ip}, {'ip_address': '192.168.61.21'}]}]
+            return SimpleNamespace(network=SimpleNamespace(ports=ports))
+
+        api = OpenStackApi(lambda scope: SimpleNamespace(scope=scope), connection_factory=connect)
+        with patch.object(self.bm, 'network_ports', api.network_ports):
+            result = self.run_request()
+        self.assertEqual(result['reason'], 'IP_IN_USE_BY_PORT')
+        self.assertEqual(queried, [('network', {'fixed_ips': ['ip_address=' + ip]})])
+        self.assertFalse(result['writesStarted'])
+        self.assertEqual(self.bm.writes, [])
+
     def test_enrollment_registers_only_node_and_one_port(self):
         result = self.run_request()
+        self.assertEqual(self.bm.network_queries, [['ip_address=' + self.request['identity']['ip']]])
         self.assertTrue(result['ok'], result)
         self.assertTrue(result['registered'])
         self.assertEqual(result['provisionState'], 'enroll')

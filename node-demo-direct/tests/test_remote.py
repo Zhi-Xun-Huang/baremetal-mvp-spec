@@ -798,7 +798,8 @@ class NetworkReadyAttachTests(unittest.TestCase):
         raise AssertionError('Unexpected fake CLI call: '+repr(args))
     def run_network(self):
         with patch.object(remote,'manageable',return_value=self.n),patch.object(remote,'read_node',side_effect=lambda p:self.copy(self.n)),\
-             patch.object(remote,'vifs',side_effect=lambda p:self.copy(self.attached)),patch.object(remote,'api_call',side_effect=self.cli),patch.object(remote,'event'):
+             patch.object(remote,'vifs',side_effect=lambda p:self.copy(self.attached)),patch.object(remote,'api_call',side_effect=self.cli),patch.object(remote,'event') as events:
+            self.events = events
             return remote.network_ready(self.p,inventory(self.p))
     def test_generated_mac_is_attached_to_exact_physical_port_then_reread_before_provide(self):
         self.assertEqual(self.run_network(),{'vif':self.vif})
@@ -817,6 +818,31 @@ class NetworkReadyAttachTests(unittest.TestCase):
         self.attached=[{'ID':self.vif}];self.port['mac_address']=self.p['mac']
         self.run_network()
         self.assertEqual(len(self.writes),1);self.assertEqual(self.writes[0][3],'provide')
+    def test_unattached_ip_conflicts_return_fixed_reason_and_write_nothing(self):
+        for change in [
+            {'device_owner': 'network:distributed', 'binding_vnic_type': 'normal',
+             'fixed_ips': [*self.port['fixed_ips'], {'subnet_id': 'SYN-OTHER', 'ip_address': '192.0.2.99'}]},
+            {'device_owner': 'network:dhcp'},
+            {'fixed_ips': []},
+            {'binding_vnic_type': 'normal'},
+        ]:
+            with self.subTest(change=change):
+                self.setUp()
+                self.port.update(device_id='SYN-PRIVATE-DEVICE-ID', **change)
+                with patch.object(remote, 'main', side_effect=lambda _: self.run_network()):
+                    result = remote.run({'action': 'ready', 'profile': self.p}, api=None, engine=None, emit=lambda _: None)
+                self.assertEqual(result['reason'], 'IP_IN_USE_BY_PORT')
+                self.assertFalse(result['writesStarted'])
+                self.assertEqual(self.writes, [])
+                message = self.events.call_args.args[0]
+                if 'device_owner' in change:
+                    self.assertIn(change['device_owner'], message)
+                self.assertIn(self.vif[:8], message)
+                self.assertIn('未做任何寫入', message)
+                self.assertNotIn(self.vif, message)
+                self.assertNotIn(self.p['ip'], message)
+                self.assertNotIn('SYN-PRIVATE-DEVICE-ID', message)
+
     def test_real_ip_or_mac_conflicts_stop_before_any_write(self):
         for field in ['duplicate_ip','other_mac']:
             with self.subTest(field=field):
@@ -834,6 +860,9 @@ class NetworkReadyAttachTests(unittest.TestCase):
                 ({'security_group_ids':['SYN-GROUP']},'NETWORK_POLICY_CHANGED')]:
             with self.subTest(change=change):
                 self.setUp();self.port.update(change)
+                if 'fixed_ips' in change or 'binding_vnic_type' in change:
+                    self.attached = [{'ID': self.vif}]
+                    self.port['mac_address'] = self.p['mac']
                 with self.assertRaisesRegex(RuntimeError,reason):self.run_network()
                 self.assertEqual(self.writes,[])
     def test_policy_hidden_neutron_fields_are_accepted_but_visible_mismatch_stops(self):

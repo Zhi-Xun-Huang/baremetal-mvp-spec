@@ -1157,6 +1157,15 @@ def network_vif(p,storage_mode='direct',*,mutate=None):
         require(len(by_ip)==1 and len(by_mac)<=1
                 and (not by_mac or by_ip[0]['ID']==by_mac[0]['ID']),'IP_OR_MAC_CONFLICT')
         vif=by_ip[0]['ID'];port=api_call('neutron','port','show',vif,'-f','json')
+        owner = port.get('device_owner') or ''
+        if (owner.startswith('network:')
+                or port.get('fixed_ips') != [{'subnet_id': p['subnet'], 'ip_address': p['ip']}]
+                or port.get('binding_vnic_type') != 'baremetal'):
+            owner_label = owner if re.fullmatch(r'[A-Za-z0-9_.:-]{1,255}', owner) else '未設定或無法顯示'
+            write_status = '已停止後續網路寫入。' if WRITES else '未做任何寫入。'
+            event(f'預定部署 IP 已被其他 Neutron port 使用（device_owner＝{owner_label}，port＝{vif[:8]}）；'
+                  f'{write_status}請以批次「設定部署 IP」改用 pool 內未使用的位址後，再重新做網路準備。')
+            require(False, 'IP_IN_USE_BY_PORT')
     elif not attached:
         require(not by_mac,'MAC_ALREADY_USED')
         network=api_call('neutron','network','show',p['network'],'-f','json')
@@ -1419,7 +1428,7 @@ def deploy_direct_api(p,selection,before,attached,target_wwn,plan,data):
     save(BATCH/'direct-deploy-request-accepted.json',receipt)
     return {'deployReceipt':receipt,'osAccepted':False}
 
-RECYCLE_NETWORK_ERRORS=frozenset(('DANGLING_VIF_REQUIRES_OPERATOR_REPAIR','IP_OR_MAC_CONFLICT',
+RECYCLE_NETWORK_ERRORS=frozenset(('DANGLING_VIF_REQUIRES_OPERATOR_REPAIR','IP_OR_MAC_CONFLICT','IP_IN_USE_BY_PORT',
     'MAC_ALREADY_USED','PORT_ALREADY_BOUND','NETWORK_POLICY_CHANGED','VIF_IDENTITY_CHANGED',
     'VIF_NOT_ATTACHED','UNEXPECTED_VIFS','PHYSICAL_PORT_SET_CHANGED','PROVIDE_NOT_CONFIRMED'))
 

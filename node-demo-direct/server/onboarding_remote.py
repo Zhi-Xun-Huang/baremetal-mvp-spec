@@ -572,9 +572,12 @@ def registration_request(request, connection_factory, receipt_root):
                     identity['bootInterface'] == view['bootInterface'], 'REGISTRATION_NODE_IN_USE')
         if pilot:
             require(not change_mac and identity['ip'] == profile.get('ip'), 'PILOT_NETWORK_IDENTITY_FIXED')
-        if change_mac or change_bmc or identity['ip'] != profile.get('ip'):
+        change_ip = identity['ip'] != profile.get('ip')
+        if change_mac or change_bmc or change_ip:
             # Identity edits never move a live network attachment.
             require(not view['networkAttached'], 'REGISTRATION_NETWORK_ATTACHED')
+        if change_ip:
+            require(not bm.network_ports(fixed_ips=['ip_address=' + identity['ip']]), 'IP_IN_USE_BY_PORT')
         if change_mac:
             require(not list(bm.ports(address=identity['mac'])), 'MAC_CONFLICT')
         if change_bmc:
@@ -942,6 +945,8 @@ def run_request(request, connection_factory=None, receipt_root=None):
             profile['bootloader'] = boot['bootloader']
         if enrolling:
             no_existing_identity(baremetal, identity)
+            # OpenStackApi routes this Neutron read to the project credential.
+            require(not baremetal.network_ports(fixed_ips=['ip_address=' + identity['ip']]), 'IP_IN_USE_BY_PORT')
             enabled_boot_interface(baremetal, identity['bootInterface'])
             bootloader = enrollment_bootloader(baremetal, request['profile']) if identity['bootInterface']=='redfish-virtual-media' else None
             if bootloader:profile['bootloader'] = bootloader

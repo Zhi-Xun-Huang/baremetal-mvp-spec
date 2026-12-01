@@ -28,7 +28,7 @@ export function storageTarget(value,disks,mode) {
     || value.memberWwns.some(w=>typeof w!=='string'||!disks.some(d=>d.wwn===w))) throw new Error('請明確選擇有效的系統碟或 RAID1 成員')
   return {kind:value.kind,memberWwns:[...value.memberWwns].sort()}
 }
-export const recycleNetworkErrors = new Set(['DANGLING_VIF_REQUIRES_OPERATOR_REPAIR','IP_OR_MAC_CONFLICT',
+export const recycleNetworkErrors = new Set(['DANGLING_VIF_REQUIRES_OPERATOR_REPAIR','IP_OR_MAC_CONFLICT','IP_IN_USE_BY_PORT',
   'MAC_ALREADY_USED','PORT_ALREADY_BOUND','NETWORK_POLICY_CHANGED','VIF_IDENTITY_CHANGED',
   'VIF_NOT_ATTACHED','UNEXPECTED_VIFS','PHYSICAL_PORT_SET_CHANGED','PROVIDE_NOT_CONFIRMED'])
 export function stableSnapshot(value) {
