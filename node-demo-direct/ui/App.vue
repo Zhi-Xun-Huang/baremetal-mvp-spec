@@ -52,6 +52,7 @@ import BatchInspectDialog from './components/BatchInspectDialog.vue'
 import BatchReadyDialog from './components/BatchReadyDialog.vue'
 import BatchPrepareDialog from './components/BatchPrepareDialog.vue'
 import BatchEraseDialog from './components/BatchEraseDialog.vue'
+import BatchApproveDialog from './components/BatchApproveDialog.vue'
 import BatchIpDialog from './components/BatchIpDialog.vue'
 import BatchRecycleDialog from './components/BatchRecycleDialog.vue'
 import BatchAcceptDialog from './components/BatchAcceptDialog.vue'
@@ -551,6 +552,7 @@ const batchInspectEnabled = computed(() => state.value?.capabilities.batchInspec
 const batchReadyEnabled = computed(() => state.value?.capabilities.batchReady === true)
 const batchPrepareEnabled = computed(() => state.value?.capabilities.batchPrepare === true)
 const batchEraseEnabled = computed(() => state.value?.capabilities.batchErase === true)
+const batchApproveEnabled = computed(() => state.value?.capabilities.batchApprove === true)
 const batchIpEnabled = computed(() => state.value?.capabilities.batchIp === true)
 const batchRecycleEnabled = computed(() => state.value?.capabilities.batchRecycle === true)
 const batchAcceptEnabled = computed(() => state.value?.capabilities.batchAccept === true)
@@ -563,6 +565,7 @@ const batchInspectOpen = ref(false)
 const batchReadyOpen = ref(false)
 const batchPrepareOpen = ref(false)
 const batchEraseOpen = ref(false)
+const batchApproveOpen = ref(false)
 const batchIpOpen = ref(false)
 const batchRecycleOpen = ref(false)
 const batchAcceptOpen = ref(false)
@@ -729,6 +732,12 @@ watch(batchPrepareEnabled, enabled => {
   }
 })
 
+watch(batchApproveEnabled, enabled => {
+  if (!enabled) {
+    batchApproveOpen.value = false
+  }
+})
+
 watch(batchIpEnabled, enabled => {
   if (!enabled) {
     batchIpOpen.value = false
@@ -766,6 +775,7 @@ watch(batchAnyEnabled, enabled => {
     batchReadyOpen.value = false
     batchPrepareOpen.value = false
     batchEraseOpen.value = false
+    batchApproveOpen.value = false
     batchIpOpen.value = false
     batchRecycleOpen.value = false
     batchAcceptOpen.value = false
@@ -815,6 +825,11 @@ function openBatchEraseDialog() {
   batchEraseOpen.value = true
 }
 
+function openBatchApproveDialog() {
+  if (!batchApproveEnabled.value || !state.value?.capabilities.hardwareEnabled || anyBusy.value) return
+  batchApproveOpen.value = true
+}
+
 function openBatchIpDialog() {
   if (!batchIpEnabled.value || !state.value?.capabilities.hardwareEnabled || anyBusy.value) return
   batchIpOpen.value = true
@@ -855,6 +870,16 @@ async function onBatchLocalClosed() {
   schedulePoll()
 }
 
+// Approval is a local write like accept/cycle: closing the dialog refreshes
+// state so capability and stage chips reflect the new approval without a batch run.
+async function onBatchApproveClosed() {
+  batchApproveOpen.value = false
+  try {
+    applyState(await demoApi.state())
+  } catch { /* ignore */ }
+  schedulePoll()
+}
+
 interface BatchActionButton {
   id: string
   step?: number
@@ -886,6 +911,15 @@ const batchActionButtons = computed<BatchActionButton[]>(() => [
     title: tr('第 3 步：批次盤點'),
     enabled: batchInspectEnabled.value,
     onClick: openBatchInspectDialog,
+  },
+  {
+    id: 'batchApprove',
+    testId: 'batch-approve-open',
+    label: tr('3b 批次磁碟核定'),
+    ariaLabel: tr('3b 批次磁碟核定（非編號生命週期步驟）'),
+    title: tr('3b 批次磁碟核定：把每台本次盤點的完整磁碟集合寫入核定紀錄；不擦除、不開關機'),
+    enabled: batchApproveEnabled.value,
+    onClick: openBatchApproveDialog,
   },
   {
     id: 'batchErase',
@@ -970,6 +1004,7 @@ async function onBatchSubmitted(_batchId: string) {
   batchReadyOpen.value = false
   batchPrepareOpen.value = false
   batchEraseOpen.value = false
+  batchApproveOpen.value = false
   batchIpOpen.value = false
   batchRecycleOpen.value = false
   await loadBatches()
@@ -1917,6 +1952,14 @@ function fmtDiskSize(bytes: number): string {
             @close="batchEraseOpen = false"
             @submitted="onBatchSubmitted"
             @select-node="id => { batchEraseOpen = false; void onSelectMachine(id) }"
+          />
+          <BatchApproveDialog
+            v-if="batchApproveEnabled"
+            :open="batchApproveOpen"
+            :assets="state.assets"
+            :hardware-enabled="state.capabilities.hardwareEnabled"
+            :busy="anyBusy"
+            @close="onBatchApproveClosed"
           />
           <BatchIpDialog
             v-if="batchIpEnabled"

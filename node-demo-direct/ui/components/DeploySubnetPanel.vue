@@ -13,6 +13,7 @@ import {
   type DeploySubnetPoolIssue,
   type DeploySubnetPoolsPreviewResponse,
   type DeploySubnetPoolsRequest,
+  type DeploySubnetSystemIps,
   type DeploySubnetPort,
   type DeploySubnetResponse,
   type DeploySubnetSummary,
@@ -25,6 +26,7 @@ import {
   isDigestMismatchText,
   normalizePoolList,
   normalizePreviewSnapshot,
+  parseIpv4,
   validateCreateSubnetDrafts,
   validateDnsDrafts,
   validateGatewayDraft,
@@ -38,6 +40,37 @@ const props = defineProps<{
   active?: boolean
   busy?: boolean
 }>()
+
+// T188 system-port pinning types (backend may land them in contracts later;
+// defined locally per the T188 interface spec so this component is self-contained).
+export interface SystemPortView {
+  role: 'dhcp' | 'metadata'
+  portId: string
+  ip: string | null
+  expectedIp: string
+  pinned: boolean
+}
+
+export type SystemIpsView = DeploySubnetSystemIps
+
+export interface DeploySubnetPinRequest {
+  subnetId: string
+  expectedPoolsDigest: string
+  confirmed: true
+}
+
+export interface DeploySubnetPinPreviewResponse {
+  ok: boolean
+  errors: DeploySubnetPoolIssue[]
+  warnings: DeploySubnetPoolIssue[]
+  before: DeploySubnetPoolsPreviewResponse['before']
+  after: DeploySubnetPoolsPreviewResponse['after']
+  afterOperatorPools?: DeploySubnetPool[]
+  systemIps?: SystemIpsView | null
+  usage: DeploySubnetUsage
+}
+
+export type DeploySubnetPinResponse = DeploySubnetPinPreviewResponse
 
 const data = ref<DeploySubnetResponse | null>(null)
 const selectedSubnetId = ref('')
@@ -116,6 +149,80 @@ async function loadSubnet(targetSubnetId?: string) {
 const hasMultiSubnetPayload = computed(() =>
   Boolean(data.value?.subnets && data.value.subnets.length > 0),
 )
+
+/* ---------- System ports (DHCP / metadata) — T188 ---------- */
+// The backend's read view carries operatorPools, systemPorts and systemPinned.
+// Until it lands, missing fields degrade gracefully: the section hides and the
+// pools editor keeps using allocationPools.
+const rawSubnetView = computed<Record<string, unknown> | null>(() => {
+  const s = data.value?.subnet as unknown
+  return s && typeof s === 'object' ? (s as Record<string, unknown>) : null
+})
+
+function normalizeSystemPorts(value: unknown): SystemPortView[] {
+  if (!Array.isArray(value)) return []
+  return value.flatMap(row => {
+    if (!row || typeof row !== 'object') return []
+    const obj = row as Record<string, unknown>
+    const role = obj.role === 'metadata' ? 'metadata' : obj.role === 'dhcp' ? 'dhcp' : null
+    if (!role) return []
+    return [{
+      role,
+      portId: typeof obj.portId === 'string' ? obj.portId : '',
+      ip: typeof obj.ip === 'string' && obj.ip ? obj.ip : null,
+      expectedIp: typeof obj.expectedIp === 'string' ? obj.expectedIp : '',
+      pinned: obj.pinned === true,
+    }]
+  })
+}
+
+const systemPorts = computed<SystemPortView[]>(() => normalizeSystemPorts(rawSubnetView.value?.systemPorts))
+
+const systemPinned = computed<boolean>(() => rawSubnetView.value?.systemPinned === true)
+
+const operatorPools = computed<DeploySubnetPool[]>(() => {
+  const raw = rawSubnetView.value?.operatorPools
+  const list = normalizePoolList(raw)
+  return list.length ? list : normalizePoolList(data.value?.subnet.allocationPools)
+})
+
+function systemPortRoleLabel(role: SystemPortView['role']): string {
+  return role === 'dhcp' ? tr('DHCP') : tr('metadata')
+}
+
+function systemPortStatusText(port: SystemPortView): string {
+  if (port.pinned) return tr('已固定')
+  if (!port.ip) return tr('未固定')
+  return tr('未固定（位置不符）')
+}
+
+// Front-end hint of the two reserved addresses for the current operator input.
+// Server preview remains the source of truth; this only drives the live hint.
+function lastSegmentReserved(pools: DeploySubnetPool[]): { dhcp: string | null; metadata: string | null } {
+  const valid = pools.filter(p => parseIpv4(p.start) !== null && parseIpv4(p.end) !== null
+    && (parseIpv4(p.end)! >= parseIpv4(p.start)!))
+  if (!valid.length) return { dhcp: null, metadata: null }
+  const highest = valid.reduce((a, b) => (parseIpv4(b.start)! > parseIpv4(a.start)! ? b : a))
+  const end = parseIpv4(highest.end)!
+  const start = parseIpv4(highest.start)!
+  if (end - start + 1 < 3) return { dhcp: null, metadata: null }
+  const step = (n: number) => {
+    // IPv4 only for the hint; non-IPv4 drafts are blocked by validation anyway.
+    const parts = highest.end.split('.').map(Number)
+    parts[3] = parts[3]! + n
+    return parts.join('.')
+  }
+  return { dhcp: step(-1), metadata: highest.end }
+}
+
+// Reserved-address hint for the pools editor (operator ranges). Empty rows or
+// rows failing IP validation yield nulls; the hint simply hides.
+const draftReserved = computed(() => lastSegmentReserved(
+  draftPools.value.map(row => ({ start: row.start.trim(), end: row.end.trim() })),
+))
+const createReserved = computed(() => lastSegmentReserved(
+  createPools.value.map(row => ({ start: row.start.trim(), end: row.end.trim() })),
+))
 
 const subnetList = computed<DeploySubnetSummary[]>(() => {
   const s = data.value
@@ -225,6 +332,11 @@ function sortPortsByIp(a: DeploySubnetPort, b: DeploySubnetPort): number {
 }
 
 function portOwnerText(row: DeploySubnetPort): string {
+  // System ports (DHCP / OVN metadata) are owned by the network itself; label
+  // them 系統使用 so operators do not mistake them for stale machine ports.
+  if (['network:dhcp', 'network:distributed', 'network:ovn_distributed'].includes(row.deviceOwner ?? '')) {
+    return tr('系統使用（{owner}）', { owner: row.deviceOwner })
+  }
   if (row.machine?.nodeName) return row.machine.nodeName
   return row.deviceOwner ? tr('其他（{owner}）', { owner: row.deviceOwner }) : tr('其他')
 }
@@ -288,7 +400,7 @@ const draftDns = ref<DraftDnsRow[]>([])
 const initialGatewayIp = ref<string | null>(null)
 const initialDnsNameservers = ref<string[]>([])
 const expectedPoolsDigest = ref('')
-const preview = ref<DeploySubnetPoolsPreviewResponse | null>(null)
+const preview = ref<(DeploySubnetPoolsPreviewResponse & { afterOperatorPools?: DeploySubnetPool[]; systemIps?: SystemIpsView | null }) | null>(null)
 const previewing = ref(false)
 const submitting = ref(false)
 const dialogError = ref('')
@@ -337,6 +449,11 @@ const previewDnsChanged = computed(() =>
 
 const previewErrors = computed(() => preview.value?.errors ?? [])
 const previewWarnings = computed(() => preview.value?.warnings ?? [])
+const previewAfterOperatorPools = computed<DeploySubnetPool[]>(() => {
+  const raw = preview.value?.afterOperatorPools
+  return Array.isArray(raw) && raw.length ? raw : []
+})
+const previewSystemIps = computed<SystemIpsView | null>(() => preview.value?.systemIps ?? null)
 const previewHasErrors = computed(() =>
   Boolean(preview.value && (!preview.value.ok || previewErrors.value.length > 0)),
 )
@@ -357,7 +474,7 @@ function invalidatePreview() {
 
 function openEditDialog() {
   if (!data.value || props.busy || loading.value) return
-  const existing = data.value.subnet.allocationPools
+  const existing = operatorPools.value
   initialName.value = data.value.subnet.name ?? ''
   draftName.value = data.value.subnet.name ?? ''
   draftPools.value = existing.length
@@ -423,6 +540,8 @@ function removeDnsRow(index: number) {
 
 function onDraftInput() {
   invalidatePreview()
+  // The reserved-address hint recomputes from the live draft (draftReserved);
+  // nothing else to do — the computed reacts to draftPools changes.
 }
 
 function buildUpdateRequest(): DeploySubnetPoolsRequest {
@@ -487,6 +606,8 @@ async function onPreviewPools() {
       after: res.after ?? [],
       beforeSettings: res.beforeSettings,
       afterSettings: res.afterSettings,
+      afterOperatorPools: Array.isArray(res.afterOperatorPools) ? res.afterOperatorPools : undefined,
+      systemIps: res.systemIps ?? undefined,
       usage: res.usage ?? { poolSize: 0, used: 0, free: 0 },
     }
     if (hasDigestMismatchIssue(preview.value.errors)) {
@@ -516,6 +637,8 @@ async function onSubmitPools() {
         after: res.after ?? preview.value?.after ?? [],
         beforeSettings: res.beforeSettings ?? preview.value?.beforeSettings,
         afterSettings: res.afterSettings ?? preview.value?.afterSettings,
+        afterOperatorPools: Array.isArray(res.afterOperatorPools) ? res.afterOperatorPools : preview.value?.afterOperatorPools,
+        systemIps: res.systemIps ?? preview.value?.systemIps,
         usage: res.usage ?? preview.value?.usage ?? { poolSize: 0, used: 0, free: 0 },
       }
       confirmed.value = false
@@ -784,6 +907,148 @@ async function onSubmitCreateSubnet() {
     }
   } finally {
     createSubmitting.value = false
+  }
+}
+
+/* ---------- Pin System Ports (T188): preview → confirm → pin ---------- */
+const pinPreviewOpen = ref(false)
+const pinPreviewData = ref<DeploySubnetPinPreviewResponse | null>(null)
+const pinPreviewing = ref(false)
+const pinSubmitting = ref(false)
+const pinDialogError = ref('')
+const pinConfirmed = ref(false)
+
+const pinPreviewBefore = computed(() => normalizePreviewSnapshot(pinPreviewData.value?.before))
+const pinPreviewAfter = computed(() => normalizePreviewSnapshot(pinPreviewData.value?.after))
+// Neutron pools for the pin preview: the server's `after` is the Neutron pool,
+// while afterOperatorPools carries the operator view when provided.
+const pinPreviewAfterNeutronPools = computed<DeploySubnetPool[]>(() => {
+  if (Array.isArray(pinPreviewData.value?.afterOperatorPools) && pinPreviewData.value!.afterOperatorPools!.length) {
+    return normalizePoolList(pinPreviewData.value!.after)
+  }
+  return pinPreviewAfter.value.pools
+})
+const pinPreviewAfterOperatorPools = computed<DeploySubnetPool[]>(() => {
+  const raw = pinPreviewData.value?.afterOperatorPools
+  return Array.isArray(raw) && raw.length ? raw : pinPreviewAfter.value.pools
+})
+const pinPreviewSystemIps = computed<SystemIpsView | null>(() => pinPreviewData.value?.systemIps ?? null)
+const pinPreviewErrors = computed(() => pinPreviewData.value?.errors ?? [])
+const pinPreviewWarnings = computed(() => pinPreviewData.value?.warnings ?? [])
+const pinPreviewHasErrors = computed(() =>
+  Boolean(pinPreviewData.value && (!pinPreviewData.value.ok || pinPreviewErrors.value.length > 0)),
+)
+const pinHasDigestError = computed(() => hasDigestMismatchIssue(pinPreviewErrors.value))
+const canConfirmPin = computed(() =>
+  Boolean(pinPreviewData.value && pinPreviewData.value.ok && pinPreviewErrors.value.length === 0),
+)
+const canSubmitPin = computed(() =>
+  canConfirmPin.value && pinConfirmed.value && !pinPreviewing.value && !pinSubmitting.value,
+)
+
+function resetPinState() {
+  pinPreviewData.value = null
+  pinPreviewing.value = false
+  pinSubmitting.value = false
+  pinDialogError.value = ''
+  pinConfirmed.value = false
+}
+
+function openPinPreviewDialog() {
+  if (!data.value || props.busy || loading.value || deletingPort.value || deletingSubnet.value) return
+  resetPinState()
+  pinPreviewOpen.value = true
+  void runPinPreview()
+}
+
+function closePinPreviewDialog() {
+  if (pinPreviewing.value || pinSubmitting.value) return
+  pinPreviewOpen.value = false
+}
+
+function onPinDialogClosed() {
+  resetPinState()
+}
+
+async function runPinPreview() {
+  if (!data.value?.subnet.id || pinPreviewing.value || pinSubmitting.value) return
+  pinPreviewing.value = true
+  pinDialogError.value = ''
+  pinConfirmed.value = false
+  try {
+    const res = await demoApi.pinDeploySubnetPreview({
+      subnetId: data.value.subnet.id,
+      expectedPoolsDigest: data.value.poolsDigest,
+    })
+    pinPreviewData.value = {
+      ok: res.ok === true,
+      errors: Array.isArray(res.errors) ? res.errors : [],
+      warnings: Array.isArray(res.warnings) ? res.warnings : [],
+      before: res.before ?? [],
+      after: res.after ?? [],
+      afterOperatorPools: Array.isArray(res.afterOperatorPools) ? res.afterOperatorPools : undefined,
+      systemIps: res.systemIps ?? undefined,
+      usage: res.usage ?? { poolSize: 0, used: 0, free: 0 },
+    }
+    if (hasDigestMismatchIssue(pinPreviewData.value.errors)) {
+      pinDialogError.value = tr('範圍已被其他人修改，請重新載入')
+    }
+  } catch (err) {
+    pinPreviewData.value = null
+    if (err instanceof DeploySubnetApiError && isDigestMismatchText(err.code, err.message)) {
+      pinDialogError.value = tr('範圍已被其他人修改，請重新載入')
+    } else {
+      pinDialogError.value = err instanceof Error ? tr(err.message) : tr('無法預覽部署網路變更，請稍後重試。')
+    }
+  } finally {
+    pinPreviewing.value = false
+  }
+}
+
+async function onConfirmPin() {
+  const target = data.value?.subnet.id
+  if (!target || !canSubmitPin.value) return
+  pinSubmitting.value = true
+  pinDialogError.value = ''
+  try {
+    const res = await demoApi.pinDeploySubnet({
+      subnetId: target,
+      expectedPoolsDigest: data.value!.poolsDigest,
+      confirmed: true,
+    })
+    if (res && res.ok === false) {
+      pinPreviewData.value = {
+        ok: false,
+        errors: Array.isArray(res.errors) ? res.errors : [],
+        warnings: Array.isArray(res.warnings) ? res.warnings : [],
+        before: res.before ?? pinPreviewData.value?.before ?? [],
+        after: res.after ?? pinPreviewData.value?.after ?? [],
+        afterOperatorPools: Array.isArray(res.afterOperatorPools) ? res.afterOperatorPools : pinPreviewData.value?.afterOperatorPools,
+        systemIps: res.systemIps ?? pinPreviewData.value?.systemIps,
+        usage: res.usage ?? pinPreviewData.value?.usage ?? { poolSize: 0, used: 0, free: 0 },
+      }
+      pinConfirmed.value = false
+      return
+    }
+    pinPreviewOpen.value = false
+    ElMessage.success(tr('系統 port 位址已完成固定。'))
+    await loadSubnet(target)
+  } catch (err) {
+    pinConfirmed.value = false
+    if (err instanceof DeploySubnetApiError && err.issues?.length) {
+      pinPreviewData.value = {
+        ok: false,
+        errors: err.issues,
+        warnings: pinPreviewData.value?.warnings ?? [],
+        before: pinPreviewData.value?.before ?? [],
+        after: pinPreviewData.value?.after ?? [],
+        usage: pinPreviewData.value?.usage ?? { poolSize: 0, used: 0, free: 0 },
+      }
+    } else {
+      pinDialogError.value = err instanceof Error ? tr(err.message) : tr('無法完成固定系統 port 位址，請查看目前狀態後再試。')
+    }
+  } finally {
+    pinSubmitting.value = false
   }
 }
 
@@ -1105,6 +1370,50 @@ async function onConfirmDeleteSubnet() {
               :stroke-width="10"
             />
           </div>
+
+          <div v-if="systemPorts.length" class="subnet-stat subnet-stat-wide" data-testid="subnet-system-ports">
+            <div class="subnet-stat-label">{{ tr('系統 port（DHCP／metadata）') }}</div>
+            <div
+              v-for="port in systemPorts"
+              :key="port.role"
+              class="system-port-row"
+              :data-testid="`system-port-${port.role}`"
+            >
+              <el-tag
+                size="small"
+                :type="port.pinned ? 'success' : 'warning'"
+                effect="plain"
+                class="system-port-role"
+              >
+                {{ systemPortRoleLabel(port.role) }}
+              </el-tag>
+              <span class="mono system-port-ip">{{ port.ip ?? '—' }}</span>
+              <span class="system-port-arrow" aria-hidden="true">→</span>
+              <span class="mono system-port-expected">{{ port.expectedIp }}</span>
+              <el-tag
+                size="small"
+                :type="port.pinned ? 'success' : 'warning'"
+                :effect="port.pinned ? 'light' : 'plain'"
+                :data-testid="`system-port-status-${port.role}`"
+              >
+                {{ systemPortStatusText(port) }}
+              </el-tag>
+            </div>
+            <div class="system-port-meta">
+              <span v-if="systemPinned" data-testid="system-ports-pinned">{{ tr('兩個系統 port 位址皆已固定') }}</span>
+              <el-button
+                v-else
+                size="small"
+                type="primary"
+                plain
+                data-testid="deploy-subnet-pin-open"
+                :disabled="busy || loading || deletingPort || deletingSubnet"
+                @click="openPinPreviewDialog"
+              >
+                {{ tr('固定系統 port 位址') }}
+              </el-button>
+            </div>
+          </div>
         </div>
       </template>
     </section>
@@ -1347,6 +1656,17 @@ async function onConfirmDeleteSubnet() {
               {{ formatRowErrors(draftValidation.rowErrors[idx]!) }}
             </div>
           </div>
+
+          <p
+            v-if="draftReserved.dhcp && draftReserved.metadata"
+            class="op-note subnet-system-hint"
+            data-testid="pool-system-hint"
+          >
+            {{ tr('最後兩個位址 {dhcp}、{metadata} 將固定給 DHCP 與 metadata，不分配給機器', { dhcp: draftReserved.dhcp, metadata: draftReserved.metadata }) }}
+          </p>
+          <p v-else class="op-note subnet-system-hint" data-testid="pool-system-hint-empty">
+            {{ tr('每一段範圍的最後兩個位址會保留給 DHCP 與 metadata 系統 port，不分配給機器；最高一段至少需要 3 個位址。') }}
+          </p>
         </div>
 
         <!-- Gateway Field -->
@@ -1442,8 +1762,8 @@ async function onConfirmDeleteSubnet() {
                 <div class="subnet-diff-val mono">{{ previewBefore.name || '—' }}</div>
               </div>
               <div class="subnet-diff-group">
-                <div class="subnet-diff-sublabel">{{ tr('分配範圍') }}</div>
-                <div class="subnet-pool-tags">
+                <div class="subnet-diff-sublabel">{{ tr('操作者範圍（修改前）') }}</div>
+                <div class="subnet-pool-tags" data-testid="preview-before-operator-pools">
                   <span
                     v-for="(pool, idx) in previewBefore.pools"
                     :key="`b-${idx}`"
@@ -1478,8 +1798,21 @@ async function onConfirmDeleteSubnet() {
                 <div class="subnet-diff-val mono">{{ previewAfter.name || '—' }}</div>
               </div>
               <div class="subnet-diff-group">
-                <div class="subnet-diff-sublabel">{{ tr('分配範圍') }}</div>
-                <div class="subnet-pool-tags">
+                <div class="subnet-diff-sublabel">{{ tr('操作者範圍') }}</div>
+                <div class="subnet-pool-tags" data-testid="preview-after-operator-pools">
+                  <span
+                    v-for="(pool, idx) in previewAfterOperatorPools"
+                    :key="`ao-${idx}`"
+                    class="subnet-pool-chip mono"
+                  >
+                    {{ formatPool(pool) }}
+                  </span>
+                  <span v-if="!previewAfterOperatorPools.length" class="subnet-muted">{{ tr('未設定') }}</span>
+                </div>
+              </div>
+              <div class="subnet-diff-group">
+                <div class="subnet-diff-sublabel">{{ tr('Neutron 分配範圍') }}</div>
+                <div class="subnet-pool-tags" data-testid="preview-after-neutron-pools">
                   <span
                     v-for="(pool, idx) in previewAfter.pools"
                     :key="`a-${idx}`"
@@ -1488,6 +1821,12 @@ async function onConfirmDeleteSubnet() {
                     {{ formatPool(pool) }}
                   </span>
                   <span v-if="!previewAfter.pools.length" class="subnet-muted">{{ tr('未設定') }}</span>
+                </div>
+              </div>
+              <div v-if="previewSystemIps" class="subnet-diff-group" data-testid="preview-system-ips">
+                <div class="subnet-diff-sublabel">{{ tr('系統 port 位址') }}</div>
+                <div class="subnet-diff-val mono">
+                  {{ tr('DHCP：{dhcp}　·　metadata：{metadata}', { dhcp: previewSystemIps.dhcp, metadata: previewSystemIps.metadata }) }}
                 </div>
               </div>
               <div
@@ -1822,6 +2161,17 @@ async function onConfirmDeleteSubnet() {
               {{ formatRowErrors(createValidation.poolRowErrors[idx]!) }}
             </div>
           </div>
+
+          <p
+            v-if="createReserved.dhcp && createReserved.metadata"
+            class="op-note subnet-system-hint"
+            data-testid="create-pool-system-hint"
+          >
+            {{ tr('最後兩個位址 {dhcp}、{metadata} 將固定給 DHCP 與 metadata，不分配給機器', { dhcp: createReserved.dhcp, metadata: createReserved.metadata }) }}
+          </p>
+          <p v-else class="op-note subnet-system-hint" data-testid="create-pool-system-hint-empty">
+            {{ tr('每一段範圍的最後兩個位址會保留給 DHCP 與 metadata 系統 port，不分配給機器；最高一段至少需要 3 個位址。') }}
+          </p>
         </div>
 
         <!-- Gateway -->
@@ -1981,6 +2331,156 @@ async function onConfirmDeleteSubnet() {
             @click="onSubmitCreateSubnet"
           >
             {{ tr('確認建立子網') }}
+          </el-button>
+        </div>
+      </template>
+    </el-dialog>
+
+    <!-- Pin System Ports Dialog (T188): preview → confirm → pin -->
+    <el-dialog
+      v-model="pinPreviewOpen"
+      :title="tr('固定系統 port 位址')"
+      width="min(680px, 94vw)"
+      :close-on-click-modal="false"
+      :close-on-press-escape="!pinPreviewing && !pinSubmitting"
+      :show-close="!pinPreviewing && !pinSubmitting"
+      data-testid="deploy-subnet-pin-dialog"
+      @closed="onPinDialogClosed"
+    >
+      <div class="subnet-dialog-body">
+        <div class="subnet-dialog-meta">
+          {{ tr('把 DHCP 與 metadata 系統 port 固定到操作者範圍最高一段的最後兩個位址；這兩個位址會移出 Neutron 分配範圍。') }}
+        </div>
+
+        <el-alert
+          v-if="pinDialogError"
+          type="error"
+          show-icon
+          :closable="false"
+          :title="tr('操作失敗')"
+          :description="pinDialogError"
+          data-testid="deploy-subnet-pin-dialog-error"
+        />
+
+        <div v-if="pinPreviewing" class="subnet-loading" data-testid="deploy-subnet-pin-loading">
+          {{ tr('正在計算系統 port 位址…') }}
+        </div>
+
+        <template v-if="pinPreviewData">
+          <div class="subnet-preview-section" data-testid="deploy-subnet-pin-preview-result">
+            <div class="subnet-preview-title">{{ tr('預覽結果') }}</div>
+
+            <div class="subnet-preview-diff">
+              <div class="subnet-diff-card" data-testid="pin-preview-before">
+                <div class="subnet-diff-label">{{ tr('修改前') }}</div>
+                <div class="subnet-diff-group">
+                  <div class="subnet-diff-sublabel">{{ tr('操作者範圍（修改前）') }}</div>
+                  <div class="subnet-pool-tags">
+                    <span
+                      v-for="(pool, idx) in pinPreviewBefore.pools"
+                      :key="`pb-${idx}`"
+                      class="subnet-pool-chip mono"
+                    >
+                      {{ formatPool(pool) }}
+                    </span>
+                    <span v-if="!pinPreviewBefore.pools.length" class="subnet-muted">{{ tr('未設定') }}</span>
+                  </div>
+                </div>
+              </div>
+
+              <div class="subnet-diff-card is-after" data-testid="pin-preview-after">
+                <div class="subnet-diff-label">{{ tr('修改後') }}</div>
+                <div class="subnet-diff-group">
+                  <div class="subnet-diff-sublabel">{{ tr('操作者範圍') }}</div>
+                  <div class="subnet-pool-tags" data-testid="pin-preview-after-operator-pools">
+                    <span
+                      v-for="(pool, idx) in pinPreviewAfterOperatorPools"
+                      :key="`pa-${idx}`"
+                      class="subnet-pool-chip mono"
+                    >
+                      {{ formatPool(pool) }}
+                    </span>
+                    <span v-if="!pinPreviewAfterOperatorPools.length" class="subnet-muted">{{ tr('未設定') }}</span>
+                  </div>
+                </div>
+                <div class="subnet-diff-group">
+                  <div class="subnet-diff-sublabel">{{ tr('Neutron 分配範圍') }}</div>
+                  <div class="subnet-pool-tags" data-testid="pin-preview-after-neutron-pools">
+                    <span
+                      v-for="(pool, idx) in pinPreviewAfterNeutronPools"
+                      :key="`pn-${idx}`"
+                      class="subnet-pool-chip mono"
+                    >
+                      {{ formatPool(pool) }}
+                    </span>
+                    <span v-if="!pinPreviewAfterNeutronPools.length" class="subnet-muted">{{ tr('未設定') }}</span>
+                  </div>
+                </div>
+                <div v-if="pinPreviewSystemIps" class="subnet-diff-group" data-testid="pin-preview-system-ips">
+                  <div class="subnet-diff-sublabel">{{ tr('系統 port 位址') }}</div>
+                  <div class="subnet-diff-val mono">
+                    {{ tr('DHCP：{dhcp}　·　metadata：{metadata}', { dhcp: pinPreviewSystemIps.dhcp, metadata: pinPreviewSystemIps.metadata }) }}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div v-if="pinPreviewErrors.length" class="subnet-issue-box is-error" data-testid="pin-preview-errors">
+              <div class="subnet-issue-title">{{ tr('無法送出：請先排除以下錯誤') }}</div>
+              <ul class="subnet-issue-list">
+                <li v-for="(issue, idx) in pinPreviewErrors" :key="`pinerr-${idx}`">
+                  <div>{{ formatIssueLine(issue) }}</div>
+                  <div v-if="issue.ips?.length" class="subnet-issue-ips mono">
+                    {{ tr('相關 IP：{ips}', { ips: issue.ips.join(', ') }) }}
+                  </div>
+                </li>
+              </ul>
+            </div>
+
+            <div v-if="pinPreviewWarnings.length" class="subnet-issue-box is-warning" data-testid="pin-preview-warnings">
+              <div class="subnet-issue-title">{{ tr('注意事項（警告）') }}</div>
+              <ul class="subnet-issue-list">
+                <li v-for="(issue, idx) in pinPreviewWarnings" :key="`pinwarn-${idx}`">
+                  <div>{{ formatIssueLine(issue) }}</div>
+                  <div v-if="issue.ips?.length" class="subnet-issue-ips mono">
+                    {{ tr('相關 IP：{ips}', { ips: issue.ips.join(', ') }) }}
+                  </div>
+                </li>
+              </ul>
+            </div>
+
+            <div v-if="canConfirmPin" class="subnet-confirm-box">
+              <el-checkbox
+                v-model="pinConfirmed"
+                :disabled="pinSubmitting"
+                data-testid="deploy-subnet-pin-confirm-checkbox"
+              >
+                <span class="subnet-confirm-text">
+                  {{ tr('我了解系統 port 位址會改為上述保留位址，並從 Neutron 分配範圍移出') }}
+                </span>
+              </el-checkbox>
+            </div>
+          </div>
+        </template>
+      </div>
+
+      <template #footer>
+        <div class="dialog-foot">
+          <el-button
+            data-testid="deploy-subnet-pin-cancel"
+            :disabled="pinPreviewing || pinSubmitting"
+            @click="closePinPreviewDialog"
+          >
+            {{ tr('取消') }}
+          </el-button>
+          <el-button
+            type="primary"
+            data-testid="deploy-subnet-pin-submit"
+            :loading="pinSubmitting"
+            :disabled="!canSubmitPin"
+            @click="onConfirmPin"
+          >
+            {{ tr('確認固定') }}
           </el-button>
         </div>
       </template>
@@ -2503,6 +3003,44 @@ async function onConfirmDeleteSubnet() {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
+}
+.system-port-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 4px 0;
+  min-width: 0;
+  font-size: 12.5px;
+}
+.system-port-row :deep(.el-tag) {
+  height: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.system-port-ip,
+.system-port-expected {
+  overflow-wrap: anywhere;
+}
+.system-port-arrow {
+  color: var(--muted);
+}
+.system-port-expected {
+  font-weight: 600;
+}
+.system-port-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 4px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.subnet-system-hint {
+  margin: 4px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
 }
 
 @media (max-width: 640px) {

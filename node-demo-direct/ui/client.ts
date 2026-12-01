@@ -1,4 +1,4 @@
-import type { ActionId, ActionPlan, Acceptance, AssetMetadata, BatchAcceptPreflightRequest, BatchAcceptPreflightResponse, BatchAcceptRequest, BatchAcceptResponse, BatchAutoDeployConfirmRequest, BatchAutoDeployConfirmResponse, BatchAutoDeployPlanResponse, BatchAutoDeployPreflightResponse, BatchAutoDeployRequest, BatchAutoDeployStatus, BatchCloseRequest, BatchConfirmRequest, BatchConfirmResponse, BatchCyclePreflightRequest, BatchCyclePreflightResponse, BatchCycleRequest, BatchCycleResponse, BatchDeployBatch, BatchErasePlanRequest, BatchErasePlanResponse, BatchErasePreflightRequest, BatchErasePreflightResponse, BatchInspectPlanRequest, BatchInspectPlanResponse, BatchInspectPreflightRequest, BatchInspectPreflightResponse, BatchIpPlanRequest, BatchIpPlanResponse, BatchIpPreflightRequest, BatchIpPreflightResponse, BatchListResponse, BatchPlanRequest, BatchPlanResponse, BatchPreflightRequest, BatchPreflightResponse, BatchPreparePlanRequest, BatchPreparePlanResponse, BatchPreparePreflightRequest, BatchPreparePreflightResponse, BatchReadyPlanRequest, BatchReadyPlanResponse, BatchReadyPreflightRequest, BatchReadyPreflightResponse, BatchRecyclePlanRequest, BatchRecyclePlanResponse, BatchRecyclePreflightRequest, BatchRecyclePreflightResponse, ConfigDriveDocument, DemoState, PowerTarget, StorageMode, StorageTarget } from '../contracts/demo-api'
+import type { ActionId, ActionPlan, Acceptance, AssetMetadata, BatchApproveRequest, BatchApproveResponse, BatchApprovePlanRequest, BatchApprovePlanResponse, BatchApprovePreflightRequest, BatchApprovePreflightResponse, BatchAcceptPreflightRequest, BatchAcceptPreflightResponse, BatchAcceptRequest, BatchAcceptResponse, BatchAutoDeployConfirmRequest, BatchAutoDeployConfirmResponse, BatchAutoDeployPlanResponse, BatchAutoDeployPreflightResponse, BatchAutoDeployRequest, BatchAutoDeployStatus, BatchCloseRequest, BatchConfirmRequest, BatchConfirmResponse, BatchCyclePreflightRequest, BatchCyclePreflightResponse, BatchCycleRequest, BatchCycleResponse, BatchDeployBatch, BatchErasePlanRequest, BatchErasePlanResponse, BatchErasePreflightRequest, BatchErasePreflightResponse, BatchInspectPlanRequest, BatchInspectPlanResponse, BatchInspectPreflightRequest, BatchInspectPreflightResponse, BatchIpPlanRequest, BatchIpPlanResponse, BatchIpPreflightRequest, BatchIpPreflightResponse, BatchListResponse, BatchPlanRequest, BatchPlanResponse, BatchPreflightRequest, BatchPreflightResponse, BatchPreparePlanRequest, BatchPreparePlanResponse, BatchPreparePreflightRequest, BatchPreparePreflightResponse, BatchReadyPlanRequest, BatchReadyPlanResponse, BatchReadyPreflightRequest, BatchReadyPreflightResponse, BatchRecyclePlanRequest, BatchRecyclePlanResponse, BatchRecyclePreflightRequest, BatchRecyclePreflightResponse, ConfigDriveDocument, DemoState, PowerTarget, StorageMode, StorageTarget } from '../contracts/demo-api'
 import type { BatchConfigDriveTemplate, BatchConfigDriveTemplateList, BatchConfigDriveTemplateSummary } from '../contracts/demo-api'
 import type { KvmRetentionStatus, KvmSessionTicket } from '../contracts/demo-api'
 
@@ -188,6 +188,11 @@ export interface DeploySubnetPreviewSettings {
   dnsNameservers: string[]
 }
 
+export interface DeploySubnetSystemIps {
+  dhcp: string
+  metadata: string
+}
+
 export interface DeploySubnetPoolsPreviewResponse {
   ok: boolean
   errors: DeploySubnetPoolIssue[]
@@ -196,6 +201,10 @@ export interface DeploySubnetPoolsPreviewResponse {
   after: DeploySubnetBeforeAfter
   beforeSettings?: DeploySubnetPreviewSettings
   afterSettings?: DeploySubnetPreviewSettings
+  // T188 system-port pinning: operator ranges after the edit and the two
+  // reserved system-port IPs (server-computed; optional until the backend lands).
+  afterOperatorPools?: DeploySubnetPool[]
+  systemIps?: DeploySubnetSystemIps | null
   usage: DeploySubnetUsage
 }
 
@@ -350,6 +359,10 @@ export const demoApi = {
     networkRequest<DeploySubnetPoolsPreviewResponse>('/network/deploy-subnet/pools/preview', 'POST', input, '無法預覽部署網路變更，請稍後重試。', true),
   applyDeploySubnetPools: (input: DeploySubnetPoolsRequest) =>
     networkRequest<DeploySubnetPoolsApplyResponse>('/network/deploy-subnet/pools', 'POST', input, '無法更新部署網路設定，請查看目前狀態後再試。', true),
+  pinDeploySubnetPreview: (input: { subnetId: string; expectedPoolsDigest: string }) =>
+    networkRequest<DeploySubnetPoolsPreviewResponse>('/network/deploy-subnet/pins/preview', 'POST', input, '無法預覽部署網路變更，請稍後重試。', true),
+  pinDeploySubnet: (input: { subnetId: string; expectedPoolsDigest: string; confirmed: true }) =>
+    networkRequest<DeploySubnetPoolsApplyResponse>('/network/deploy-subnet/pins', 'POST', input, '無法更新部署網路設定，請查看目前狀態後再試。', true),
   previewCreateDeploySubnet: (input: Omit<DeploySubnetCreateRequest, 'confirmed'>) =>
     networkRequest<DeploySubnetCreateResult>('/network/deploy-subnet/subnets/preview', 'POST', input, '無法預覽新增部署子網，請稍後重試。', true),
   createDeploySubnet: (input: DeploySubnetCreateRequest & { confirmed: true }) =>
@@ -410,6 +423,9 @@ export const demoApi = {
   batchIpPlan:(input:BatchIpPlanRequest)=>request<BatchIpPlanResponse>('/batch/ip/plans','POST',input,true),
   batchRecyclePreflight:(input:BatchRecyclePreflightRequest)=>request<BatchRecyclePreflightResponse>('/batch/recycle/preflight','POST',input,true),
   batchRecyclePlan:(input:BatchRecyclePlanRequest)=>request<BatchRecyclePlanResponse>('/batch/recycle/plans','POST',input,true),
+  batchApprovePreflight:(input:BatchApprovePreflightRequest)=>request<BatchApprovePreflightResponse>('/batch/approve/preflight','POST',input,true),
+  batchApprovePlan:(input:BatchApprovePlanRequest)=>request<BatchApprovePlanResponse>('/batch/approve/plans','POST',input,true),
+  batchApproveExecute:(input:BatchApproveRequest)=>request<BatchApproveResponse>('/batch/approve','POST',input,true),
   batchAcceptPreflight:(input:BatchAcceptPreflightRequest)=>request<BatchAcceptPreflightResponse>('/batch/accept/preflight','POST',input,true),
   batchAccept:(input:BatchAcceptRequest)=>request<BatchAcceptResponse>('/batch/accept','POST',input,true),
   batchCyclePreflight:(input:BatchCyclePreflightRequest)=>request<BatchCyclePreflightResponse>('/batch/cycle/preflight','POST',input,true),

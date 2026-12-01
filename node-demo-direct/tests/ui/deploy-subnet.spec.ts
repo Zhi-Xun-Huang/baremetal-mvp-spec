@@ -84,6 +84,18 @@ function subnetFixture(): DeploySubnetResponse {
         { start: '10.20.0.10', end: '10.20.0.50' },
         { start: '10.20.0.100', end: '10.20.0.150' },
       ],
+      // T188: not pinned by default; system ports sit at the old DHCP-assigned
+      // addresses inside the pool. systemPorts/systemPinned/operatorPools are
+      // optional fields the panel degrades gracefully without.
+      operatorPools: [
+        { start: '10.20.0.10', end: '10.20.0.50' },
+        { start: '10.20.0.100', end: '10.20.0.152' },
+      ],
+      systemPorts: [
+        { role: 'dhcp', portId: 'port-dhcp', ip: '10.20.0.100', expectedIp: '10.20.0.151', pinned: false },
+        { role: 'metadata', portId: 'port-meta', ip: null, expectedIp: '10.20.0.152', pinned: false },
+      ],
+      systemPinned: false,
     },
     poolsDigest: 'digest-v1-aaaa',
     usage: { poolSize: 92, used: 23, free: 69 },
@@ -176,6 +188,8 @@ async function setupApi(page: Page, initialSubnet = subnetFixture()) {
     previewHandler: null as null | ((body: Record<string, unknown>) => { status: number; json: unknown }),
     applyHandler: null as null | ((body: Record<string, unknown>) => { status: number; json: unknown }),
     deletePortHandler: null as null | ((portId: string, body: Record<string, unknown>) => { status: number; json: unknown }),
+    pinPreviewHandler: null as null | ((body: Record<string, unknown>) => { status: number; json: unknown }),
+    pinHandler: null as null | ((body: Record<string, unknown>) => { status: number; json: unknown }),
   }
 
   await page.route('**/demo-api/**', async route => {
@@ -286,6 +300,93 @@ async function setupApi(page: Page, initialSubnet = subnetFixture()) {
       await route.fulfill({ status: 200, json: res })
       return
     }
+    if (path === 'network/deploy-subnet/subnets/preview' || path === 'network/deploy-subnet/subnets') {
+      const reqBody = body as { name: string; cidr: string; pools: Array<{ start: string; end: string }>; gatewayIp?: string | null; dnsNameservers?: string[] }
+      const write = path === 'network/deploy-subnet/subnets'
+      const res = {
+        ok: true,
+        errors: [],
+        warnings: [],
+        subnet: {
+          id: write ? 'subnet-new-40' : '',
+          name: reqBody.name,
+          cidr: reqBody.cidr,
+          gatewayIp: reqBody.gatewayIp ?? null,
+          dnsNameservers: reqBody.dnsNameservers ?? [],
+          ipVersion: 4,
+          allocationPools: reqBody.pools,
+          isPrimary: false,
+        },
+        netmask: '255.255.255.0',
+        usage: { poolSize: 49, used: 0, free: 49 },
+        ...(write ? { poolsDigest: 'digest-new-40' } : {}),
+      }
+      await route.fulfill({ status: write ? 201 : 200, json: res })
+      return
+    }
+    if (path === 'network/deploy-subnet/pins/preview') {
+      if (control.pinPreviewHandler) {
+        const res = control.pinPreviewHandler(body as Record<string, unknown>)
+        await route.fulfill({ status: res.status, json: res.json })
+        return
+      }
+      // Default synthetic pin preview: operator ranges = current allocation pools
+      // with the last two addresses reserved for the system ports.
+      const pools = control.subnet.subnet.allocationPools.map(p => ({ ...p }))
+      const last = pools[pools.length - 1]!
+      const dhcpIp = last.end.replace(/(\d+)$/, m => String(Number(m) - 1))
+      const res = {
+        ok: true,
+        errors: [],
+        warnings: [],
+        before: { pools: control.subnet.subnet.allocationPools },
+        after: { pools: [...pools.slice(0, -1), { ...last, end: dhcpIp }] },
+        afterOperatorPools: pools,
+        systemIps: { dhcp: dhcpIp, metadata: last.end },
+        usage: { poolSize: 118, used: 23, free: 95 },
+      }
+      await route.fulfill({ status: 200, json: res })
+      return
+    }
+    if (path === 'network/deploy-subnet/pins') {
+      if (control.pinHandler) {
+        const res = control.pinHandler(body as Record<string, unknown>)
+        await route.fulfill({ status: res.status, json: res.json })
+        return
+      }
+      const pools = control.subnet.subnet.allocationPools.map(p => ({ ...p }))
+      const last = pools[pools.length - 1]!
+      const dhcpIp = last.end.replace(/(\d+)$/, m => String(Number(m) - 1))
+      const neutronPools = [...pools.slice(0, -1), { ...last, end: dhcpIp }]
+      control.subnet = {
+        ...control.subnet,
+        subnet: {
+          ...control.subnet.subnet,
+          allocationPools: neutronPools,
+          operatorPools: pools,
+          systemPorts: [
+            { role: 'dhcp', portId: 'port-dhcp', ip: dhcpIp, expectedIp: dhcpIp, pinned: true },
+            { role: 'metadata', portId: 'port-meta', ip: last.end, expectedIp: last.end, pinned: true },
+          ],
+          systemPinned: true,
+        },
+        poolsDigest: 'digest-pinned-cccc',
+        usage: { poolSize: 118, used: 23, free: 95 },
+      }
+      const res = {
+        ok: true,
+        errors: [],
+        warnings: [],
+        before: { pools: [...neutronPools] },
+        after: { pools: [...neutronPools] },
+        afterOperatorPools: pools,
+        systemIps: { dhcp: dhcpIp, metadata: last.end },
+        usage: { poolSize: 118, used: 23, free: 95 },
+        poolsDigest: 'digest-pinned-cccc',
+      }
+      await route.fulfill({ status: 200, json: res })
+      return
+    }
     await route.fulfill({ status: 200, json: control.demo })
   })
 
@@ -343,7 +444,8 @@ test('sidebar places Deploy Network after Images, renders summary, ConfigDrive s
   expect(ipTextsAsc).toEqual(['10.20.0.2', '10.20.0.10', '10.20.0.88', '10.20.0.100'])
 
   const ownerTextsAsc = await portsTable.locator('[data-testid="port-owner-cell"]').allInnerTexts()
-  expect(ownerTextsAsc).toEqual(['其他（network:dhcp）', 'SYN-GPU-01', 'SYN-GPU-02', '其他（compute:nova）'])
+  // T189: network:dhcp owners render as 系統使用（…） instead of 其他（…）.
+  expect(ownerTextsAsc).toEqual(['系統使用（network:dhcp）', 'SYN-GPU-01', 'SYN-GPU-02', '其他（compute:nova）'])
 
   // Out-of-pool ports marked yellow.
   await expect(portsTable.locator('tbody tr').nth(0).getByTestId('port-in-pool-no')).toHaveText('範圍外')
@@ -422,9 +524,10 @@ test('edit dialog supports multi-segment add/delete, array-shape preview, previe
   await expect(dialog).toBeVisible()
   await expect(dialog.locator('.el-dialog__title')).toHaveText('修改部署網路')
 
-  // Existing two segments prefilled.
+  // Existing two segments prefilled from the operator ranges (T189: the editor
+  // starts from operatorPools, whose highest segment ends .152).
   await expect(dialog.getByTestId('pool-start-0')).toHaveValue('10.20.0.10')
-  await expect(dialog.getByTestId('pool-end-1')).toHaveValue('10.20.0.150')
+  await expect(dialog.getByTestId('pool-end-1')).toHaveValue('10.20.0.152')
 
   // Add a third segment -> empty triggers live validation and disables Preview.
   await dialog.getByTestId('pool-add').click()
@@ -596,8 +699,9 @@ test('gateway and DNS editing validates formats (max 3 DNS), sends only changed 
   await dialog.getByTestId('deploy-subnet-preview').click()
 
   const firstPreview = requests.filter(r => r.path === 'network/deploy-subnet/pools/preview').at(-1)!
+  // T189: untouched pool rows now carry the operator ranges (highest end .152).
   expect(firstPreview.body).toEqual({
-    pools: control.subnet.subnet.allocationPools,
+    pools: control.subnet.subnet.operatorPools,
     gatewayIp: '10.20.0.254',
     expectedPoolsDigest: 'digest-v1-aaaa',
     confirmed: true,
@@ -621,11 +725,9 @@ test('gateway and DNS editing validates formats (max 3 DNS), sends only changed 
 
   await expect(dialog).toBeHidden()
   const applyCall = requests.find(r => r.path === 'network/deploy-subnet/pools')!
+  // T189: pool rows carry the operator ranges.
   expect(applyCall.body).toEqual({
-    pools: [
-      { start: '10.20.0.10', end: '10.20.0.50' },
-      { start: '10.20.0.100', end: '10.20.0.150' },
-    ],
+    pools: control.subnet.subnet.operatorPools,
     gatewayIp: '10.20.0.254',
     dnsNameservers: ['10.20.0.53', '1.1.1.1'],
     expectedPoolsDigest: 'digest-v1-aaaa',
@@ -662,11 +764,9 @@ test('gateway and DNS editing validates formats (max 3 DNS), sends only changed 
   await dialog.getByTestId('dns-remove-1').click()
   await dialog.getByTestId('deploy-subnet-preview').click()
   const dnsOnlyPreview = requests.filter(r => r.path === 'network/deploy-subnet/pools/preview').at(-1)!
+  // T189: the reopened editor starts from operatorPools again.
   expect(dnsOnlyPreview.body).toEqual({
-    pools: [
-      { start: '10.20.0.10', end: '10.20.0.50' },
-      { start: '10.20.0.100', end: '10.20.0.150' },
-    ],
+    pools: control.subnet.subnet.operatorPools,
     dnsNameservers: ['10.20.0.53'],
     expectedPoolsDigest: 'digest-v2-bbbb',
     confirmed: true,
@@ -856,7 +956,8 @@ test('English locale, dark mode, and 390px mobile layout stay clean across summa
   expect(panelText).toContain('Source: Environment')
   expect(panelText).toContain('Differs from subnet')
   expect(panelText).toContain('Out of pool')
-  expect(panelText).toContain('Other (network:dhcp)')
+  // T189: network:dhcp owners render as System (…), not Other (…).
+  expect(panelText).toContain('System (network:dhcp)')
 
   // Dark surface check & no page-level horizontal overflow at 390px.
   const cardBg = await page.getByTestId('deploy-subnet-summary-card').evaluate(el => getComputedStyle(el).backgroundColor)
@@ -887,5 +988,298 @@ test('English locale, dark mode, and 390px mobile layout stay clean across summa
   expect(delText).not.toMatch(/[\u4e00-\u9fff]/)
   expect(delText).toContain('Delete Stale Port')
   expect(delText).toContain('I understand this port will be deleted from Neutron')
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(391)
+})
+/* ---------- T189: system-port pinning (DHCP / metadata) ---------- */
+
+function pinnedFixture(): DeploySubnetResponse {
+  const fixture = subnetFixture()
+  fixture.subnet = {
+    ...fixture.subnet,
+    allocationPools: [
+      { start: '10.20.0.10', end: '10.20.0.50' },
+      { start: '10.20.0.100', end: '10.20.0.150' },
+    ],
+    operatorPools: [
+      { start: '10.20.0.10', end: '10.20.0.50' },
+      { start: '10.20.0.100', end: '10.20.0.152' },
+    ],
+    systemPorts: [
+      { role: 'dhcp', portId: 'port-dhcp', ip: '10.20.0.151', expectedIp: '10.20.0.151', pinned: true },
+      { role: 'metadata', portId: 'port-meta', ip: '10.20.0.152', expectedIp: '10.20.0.152', pinned: true },
+    ],
+    systemPinned: true,
+  }
+  fixture.ports = [
+    ...fixture.ports,
+    { ip: '10.20.0.151', portId: 'port-dhcp', deviceOwner: 'network:dhcp', deviceId: 'dev-dhcp', name: 'dhcp-port', status: 'ACTIVE', machine: null, inPool: false, deletable: false, deleteBlockReason: null },
+    { ip: '10.20.0.152', portId: 'port-meta', deviceOwner: 'network:distributed', deviceId: 'ovnmeta-x', name: 'meta-port', status: 'ACTIVE', machine: null, inPool: false, deletable: false, deleteBlockReason: null },
+  ]
+  return fixture
+}
+
+test('T189 system ports section shows pinned and unpinned states with roles, current and expected IPs', async ({ page }) => {
+  await setupApi(page)
+  await page.goto('/')
+  await page.getByTestId('tab-network').click()
+
+  // Unpinned fixture: DHCP holds an in-pool address (位置不符), metadata has none yet.
+  await expect(page.getByTestId('subnet-system-ports')).toBeVisible()
+  await expect(page.getByTestId('system-port-dhcp')).toContainText('DHCP')
+  await expect(page.getByTestId('system-port-dhcp')).toContainText('10.20.0.100')
+  await expect(page.getByTestId('system-port-dhcp')).toContainText('10.20.0.151')
+  await expect(page.getByTestId('system-port-status-dhcp')).toHaveText('未固定（位置不符）')
+  await expect(page.getByTestId('system-port-metadata')).toContainText('metadata')
+  await expect(page.getByTestId('system-port-metadata')).toContainText('10.20.0.152')
+  await expect(page.getByTestId('system-port-status-metadata')).toHaveText('未固定')
+  await expect(page.getByTestId('deploy-subnet-pin-open')).toBeEnabled()
+  await expect(page.getByTestId('system-ports-pinned')).toHaveCount(0)
+
+  // Pinned fixture: both rows show 已固定 and the button disappears.
+  await setupApi(page, pinnedFixture())
+  await page.goto('/')
+  await page.getByTestId('tab-network').click()
+  await expect(page.getByTestId('system-port-status-dhcp')).toHaveText('已固定')
+  await expect(page.getByTestId('system-port-status-metadata')).toHaveText('已固定')
+  await expect(page.getByTestId('system-ports-pinned')).toContainText('兩個系統 port 位址皆已固定')
+  await expect(page.getByTestId('deploy-subnet-pin-open')).toHaveCount(0)
+
+  // IP table marks system ports as 系統使用.
+  const portsTable = page.getByTestId('deploy-subnet-ports-table')
+  const ownerTexts = await portsTable.locator('[data-testid="port-owner-cell"]').allInnerTexts()
+  expect(ownerTexts).toContain('系統使用（network:dhcp）')
+  expect(ownerTexts).toContain('系統使用（network:distributed）')
+})
+
+test('T189 pools editor initializes from operatorPools and shows the reserved-address hint', async ({ page }) => {
+  await setupApi(page)
+  await page.goto('/')
+  await page.getByTestId('tab-network').click()
+  await page.getByTestId('deploy-subnet-edit-open').click()
+  const dialog = page.getByTestId('deploy-subnet-edit-dialog')
+
+  // Initial values come from operatorPools (highest segment ends .152, not .150).
+  await expect(dialog.getByTestId('pool-start-0')).toHaveValue('10.20.0.10')
+  await expect(dialog.getByTestId('pool-end-1')).toHaveValue('10.20.0.152')
+
+  // Live hint names both reserved addresses for the current input.
+  const hint = dialog.getByTestId('pool-system-hint')
+  await expect(hint).toContainText('最後兩個位址 10.20.0.151、10.20.0.152 將固定給 DHCP 與 metadata')
+  await expect(hint).toContainText('不分配給機器')
+
+  // Shrinking the last segment below 3 addresses drops the concrete hint.
+  await dialog.getByTestId('pool-end-1').fill('10.20.0.101')
+  await expect(dialog.getByTestId('pool-system-hint')).toHaveCount(0)
+  await expect(dialog.getByTestId('pool-system-hint-empty')).toBeVisible()
+
+  // Create dialog carries the same rule hint.
+  await dialog.getByTestId('deploy-subnet-cancel').click()
+  await page.getByTestId('deploy-subnet-create-open').click()
+  await page.getByTestId('create-pool-start-0').fill('10.20.30.10')
+  await page.getByTestId('create-pool-end-0').fill('10.20.30.50')
+  await expect(page.getByTestId('create-pool-system-hint')).toContainText('最後兩個位址 10.20.30.49、10.20.30.50')
+})
+
+test('T189 preview shows operator ranges, Neutron pools, systemIps, and system error codes', async ({ page }) => {
+  const { control } = await setupApi(page)
+  control.previewHandler = () => ({
+    status: 200,
+    json: {
+      ok: false,
+      errors: [{ code: 'SYSTEM_IP_IN_USE', message: '保留位址已被其他 port 使用', ips: ['10.20.0.152'] }],
+      warnings: [],
+      before: control.subnet.subnet.allocationPools,
+      after: [
+        { start: '10.20.0.10', end: '10.20.0.50' },
+        { start: '10.20.0.100', end: '10.20.0.150' },
+      ],
+      afterOperatorPools: [
+        { start: '10.20.0.10', end: '10.20.0.50' },
+        { start: '10.20.0.100', end: '10.20.0.152' },
+      ],
+      systemIps: { dhcp: '10.20.0.151', metadata: '10.20.0.152' },
+      usage: { poolSize: 118, used: 23, free: 95 },
+    },
+  })
+  await page.goto('/')
+  await page.getByTestId('tab-network').click()
+  await page.getByTestId('deploy-subnet-edit-open').click()
+  const dialog = page.getByTestId('deploy-subnet-edit-dialog')
+  await dialog.getByTestId('deploy-subnet-preview').click()
+
+  await expect(dialog.getByTestId('preview-after-operator-pools')).toContainText('10.20.0.100 – 10.20.0.152')
+  await expect(dialog.getByTestId('preview-after-neutron-pools')).toContainText('10.20.0.100 – 10.20.0.150')
+  await expect(dialog.getByTestId('preview-system-ips')).toContainText('DHCP：10.20.0.151')
+  await expect(dialog.getByTestId('preview-system-ips')).toContainText('metadata：10.20.0.152')
+  await expect(dialog.getByTestId('preview-errors')).toContainText('SYSTEM_IP_IN_USE')
+  await expect(dialog.getByTestId('preview-errors')).toContainText('10.20.0.152')
+  await expect(dialog.getByTestId('deploy-subnet-submit')).toBeDisabled()
+
+  // The remaining system error codes render through the shared issue formatter.
+  control.previewHandler = () => ({
+    status: 200,
+    json: {
+      ok: false,
+      errors: [
+        { code: 'SYSTEM_RANGE_TOO_SMALL', message: '最高一段至少需要 3 個位址' },
+        { code: 'SYSTEM_PORT_PIN_REJECTED', message: 'Neutron 拒絕更新系統 port（HTTP 403）' },
+        { code: 'SYSTEM_PORT_PIN_UNCERTAIN', message: '系統 port 更新結果不明' },
+        { code: 'SYSTEM_PORTS_NOT_READY', message: '系統 port 尚未就緒，請稍後再按固定' },
+      ],
+      warnings: [],
+      before: control.subnet.subnet.allocationPools,
+      after: control.subnet.subnet.allocationPools,
+      systemIps: null,
+      usage: { poolSize: 92, used: 23, free: 69 },
+    },
+  })
+  await dialog.getByTestId('pool-end-1').fill('10.20.0.153')
+  await dialog.getByTestId('deploy-subnet-preview').click()
+  for (const code of ['SYSTEM_RANGE_TOO_SMALL', 'SYSTEM_PORT_PIN_REJECTED', 'SYSTEM_PORT_PIN_UNCERTAIN', 'SYSTEM_PORTS_NOT_READY']) {
+    await expect(dialog.getByTestId('preview-errors')).toContainText(code)
+  }
+})
+
+test('T189 pin flow: preview → confirm → exact payload → reload', async ({ page }) => {
+  const { requests } = await setupApi(page)
+  await page.goto('/')
+  await page.getByTestId('tab-network').click()
+
+  await page.getByTestId('deploy-subnet-pin-open').click()
+  const dialog = page.getByTestId('deploy-subnet-pin-dialog')
+  await expect(dialog).toBeVisible()
+  await expect(dialog.getByTestId('deploy-subnet-pin-loading')).toHaveCount(0)
+  await expect(dialog.getByTestId('pin-preview-before')).toContainText('10.20.0.100 – 10.20.0.150')
+  await expect(dialog.getByTestId('pin-preview-after-operator-pools')).toContainText('10.20.0.100 – 10.20.0.150')
+  await expect(dialog.getByTestId('pin-preview-after-neutron-pools')).toContainText('10.20.0.100 – 10.20.0.149')
+  await expect(dialog.getByTestId('pin-preview-system-ips')).toContainText('DHCP：10.20.0.149')
+  await expect(dialog.getByTestId('pin-preview-system-ips')).toContainText('metadata：10.20.0.150')
+
+  // Submit disabled until confirmed.
+  await expect(dialog.getByTestId('deploy-subnet-pin-submit')).toBeDisabled()
+  await dialog.getByTestId('deploy-subnet-pin-confirm-checkbox').click()
+  await expect(dialog.getByTestId('deploy-subnet-pin-submit')).toBeEnabled()
+
+  const subnetLoadsBefore = requests.filter(r => r.path === 'network/deploy-subnet').length
+  await dialog.getByTestId('deploy-subnet-pin-submit').click()
+
+  await expect(dialog).toBeHidden()
+  const previewCall = requests.find(r => r.path === 'network/deploy-subnet/pins/preview')
+  expect(previewCall?.body).toEqual({ subnetId: 'subnet-deploy-01', expectedPoolsDigest: 'digest-v1-aaaa' })
+  const pinCall = requests.find(r => r.path === 'network/deploy-subnet/pins')
+  expect(pinCall?.method).toBe('POST')
+  expect(pinCall?.csrf).toBe('SYN-CSRF-NET')
+  expect(pinCall?.body).toEqual({ subnetId: 'subnet-deploy-01', expectedPoolsDigest: 'digest-v1-aaaa', confirmed: true })
+
+  // Reloaded data shows the pinned pools and the pinned state.
+  await expect.poll(() => requests.filter(r => r.path === 'network/deploy-subnet').length).toBeGreaterThan(subnetLoadsBefore)
+  await expect(page.getByTestId('subnet-pool-1')).toHaveText('10.20.0.100 – 10.20.0.149')
+  await expect(page.getByTestId('system-ports-pinned')).toBeVisible()
+})
+
+test('T189 pin rejection shows structured errors and stays in dialog', async ({ page }) => {
+  const { control } = await setupApi(page)
+  control.pinHandler = () => ({
+    status: 409,
+    json: {
+      ok: false,
+      errors: [{ code: 'SYSTEM_PORT_PIN_REJECTED', message: 'Neutron 拒絕更新系統 port（HTTP 403）', ips: [] }],
+      warnings: [],
+      before: control.subnet.subnet.allocationPools,
+      after: control.subnet.subnet.allocationPools,
+      systemIps: { dhcp: '10.20.0.149', metadata: '10.20.0.150' },
+      usage: control.subnet.usage,
+    },
+  })
+  await page.goto('/')
+  await page.getByTestId('tab-network').click()
+  await page.getByTestId('deploy-subnet-pin-open').click()
+  const dialog = page.getByTestId('deploy-subnet-pin-dialog')
+  await expect(dialog.getByTestId('pin-preview-system-ips')).toBeVisible()
+  await dialog.getByTestId('deploy-subnet-pin-confirm-checkbox').click()
+  await dialog.getByTestId('deploy-subnet-pin-submit').click()
+
+  await expect(dialog).toBeVisible()
+  await expect(dialog.getByTestId('pin-preview-errors')).toContainText('SYSTEM_PORT_PIN_REJECTED')
+  await expect(dialog.getByTestId('pin-preview-errors')).toContainText('Neutron 拒絕更新系統 port')
+  await expect(dialog.getByTestId('deploy-subnet-pin-submit')).toBeDisabled()
+})
+
+test('T189 create flow reloads with unpinned system ports and SYSTEM_PORTS_NOT_READY hint', async ({ page }) => {
+  const { control } = await setupApi(page)
+  await page.goto('/')
+  await page.getByTestId('tab-network').click()
+  await page.getByTestId('deploy-subnet-create-open').click()
+  await page.getByTestId('create-subnet-name').fill('tenant-c-subnet')
+  await page.getByTestId('create-subnet-cidr').fill('10.20.40.0/24')
+  await page.getByTestId('create-pool-start-0').fill('10.20.40.10')
+  await page.getByTestId('create-pool-end-0').fill('10.20.40.60')
+  await page.getByTestId('create-subnet-preview').click()
+  await expect(page.getByTestId('create-subnet-preview-result')).toBeVisible()
+  await page.getByTestId('create-subnet-confirm-checkbox').click()
+  await page.getByTestId('create-subnet-submit').click()
+  await expect(page.getByTestId('deploy-subnet-create-dialog')).not.toBeVisible()
+
+  // Created subnet reloads with unpinned system ports and SYSTEM_PORTS_NOT_READY
+  // surfaced as a warning; the pin button is available for a later retry.
+  control.subnet = {
+    ...control.subnet,
+    subnet: {
+      ...control.subnet.subnet,
+      id: 'subnet-new-40',
+      name: 'tenant-c-subnet',
+      cidr: '10.20.40.0/24',
+      operatorPools: [{ start: '10.20.40.10', end: '10.20.40.60' }],
+      systemPorts: [
+        { role: 'dhcp', portId: 'port-new-dhcp', ip: null, expectedIp: '10.20.40.59', pinned: false },
+        { role: 'metadata', portId: 'port-new-meta', ip: null, expectedIp: '10.20.40.60', pinned: false },
+      ],
+      systemPinned: false,
+    },
+    warnings: [{ code: 'SYSTEM_PORTS_NOT_READY', message: '系統 port 尚未就緒，請稍後再按固定' }],
+  }
+  await page.getByTestId('deploy-subnet-refresh').click()
+  await expect(page.getByTestId('subnet-system-ports')).toContainText('未固定')
+  await expect(page.getByTestId('deploy-subnet-warnings')).toContainText('SYSTEM_PORTS_NOT_READY')
+  await expect(page.getByTestId('deploy-subnet-pin-open')).toBeEnabled()
+})
+
+test('T189 English mode shows system ports and pin dialog without Chinese; 390px dark fits', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await setupApi(page, pinnedFixture())
+  await page.goto('/')
+  await page.getByTestId('language-toggle').click()
+  await page.getByTestId('theme-toggle').click()
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+
+  await page.getByTestId('tab-network').click()
+  await expect(page.getByTestId('subnet-system-ports')).toBeVisible()
+  await expect(page.getByTestId('system-port-status-dhcp')).toHaveText('Pinned')
+  const ownerTexts = await page.getByTestId('deploy-subnet-ports-table').locator('[data-testid="port-owner-cell"]').allInnerTexts()
+  expect(ownerTexts).toContain('System (network:dhcp)')
+
+  const panelText = (await page.getByTestId('deploy-subnet-panel').innerText()).trim()
+  expect(panelText).not.toMatch(/[一-鿿]/)
+  expect(panelText).toContain('System ports (DHCP / metadata)')
+  expect(panelText).toContain('Both system-port addresses are pinned')
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(391)
+
+  // Unpinned fixture: open the pin dialog in English, run preview, confirm flow.
+  // Language and theme persist in localStorage across goto; no second toggle.
+  await setupApi(page)
+  await page.goto('/')
+  await page.getByTestId('tab-network').click()
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+  await page.getByTestId('deploy-subnet-pin-open').click()
+  const dialog = page.getByTestId('deploy-subnet-pin-dialog')
+  await expect(dialog.getByTestId('pin-preview-system-ips')).toContainText('DHCP: 10.20.0.149')
+  await expect(dialog.getByTestId('pin-preview-system-ips')).toContainText('metadata: 10.20.0.150')
+  await expect(dialog.getByTestId('deploy-subnet-pin-confirm-checkbox')).toContainText('I understand the system-port addresses')
+  await dialog.getByTestId('deploy-subnet-pin-confirm-checkbox').click()
+  await dialog.getByTestId('deploy-subnet-pin-submit').click()
+  await expect(dialog).toBeHidden()
+
+  const dialogText = (await dialog.innerText()).trim()
+  expect(dialogText).not.toMatch(/[一-鿿]/)
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(391)
 })

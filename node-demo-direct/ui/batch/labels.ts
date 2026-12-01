@@ -21,6 +21,7 @@ export const BATCH_REASON_LABELS: Readonly<Record<string, string>> = Object.free
   AUTO_STAGE_EXPIRED: '已超過下一段的 30 分鐘啟動期限',
   AUTO_STAGE_FAILED: '無法安全完成階段切換，請核對狀態',
   AUTO_NO_MEMBERS: '沒有機器符合後續步驟資格',
+  AUTO_MEMBER_FAILED: '本段操作未完成',
   // Naming / image / template / ConfigDrive
   BATCH_NAMING_INVALID: '請核對主機命名規則或逐台主機名稱格式與唯一性',
   BATCH_IMAGE_INCONSISTENT: '各節點映像基準不一致，請更新映像目錄',
@@ -89,6 +90,15 @@ export const BATCH_REASON_LABELS: Readonly<Record<string, string>> = Object.free
   INSPECT_STAGE_UNAVAILABLE: '目前狀態不可執行硬體盤點',
   INSPECT_RETRY_SINGLE_NODE: '上次盤點未完成，請到單機頁重新嘗試',
   INVENTORY_EXPIRING: '盤點快過期，請盡快送出；過期的機器會在入場時被擋下',
+  // Batch disk approval (3b)
+  APPROVAL_PILOT_FIXED: '固定試點機器使用既有磁碟設定，不需要核定',
+  APPROVAL_ALREADY_APPROVED: '這台機器的磁碟已核定',
+  APPROVAL_DISKS_INVALID: '無法核對本次盤點的完整磁碟清單，請檢查第 3 步硬體盤點',
+  APPROVAL_REPORT_CHANGED: '盤點報告已變更，請重新核定',
+  APPROVAL_CHILD_CHANGED: '單機核定計畫已失效，請重新準備',
+  BATCH_APPROVE_FAILED: '磁碟核定未完成，請更新節點狀態後核對',
+  BATCH_APPROVE_RESULT_UNCERTAIN: '批次核定結果待核對，請更新節點狀態，本計畫不可重送執行',
+  BATCH_PLAN_NOT_FOUND: '找不到指定的批次核定計畫',
   // Batch erase (step 4)
   BATCH_ERASE_FAILED: '擦除失敗；請到單機頁查看',
   ERASE_STAGE_UNAVAILABLE: '目前狀態不可執行擦除',

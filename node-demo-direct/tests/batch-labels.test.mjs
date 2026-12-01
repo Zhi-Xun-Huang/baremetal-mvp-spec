@@ -7,21 +7,26 @@ import componentsEn from '../ui/locales/components.en.ts'
 
 const root = join(import.meta.dirname, '..')
 
-// Codes emitted by server batch modules. batch-approve.mjs is temporarily
-// excluded: codex is landing its backend (S4) and the UI (BatchApproveDialog)
-// arrives in S4's UI slice, which will add its labels. Re-include once that
-// ships.
+// Codes emitted by server batch modules. Scans literals (add/issue/blocked,
+// batchError/fail status+code, code:/reason:/settle lists), message-table keys
+// (top-level `  CODE:` lines in batch-ip.mjs / batch-approve.mjs) and the
+// singleNodeCodes fallback (`?? 'CODE'`).
 function serverCodes() {
   const files = readdirSync(join(root, 'server'))
-    .filter(f => f.startsWith('batch-') && f.endsWith('.mjs') && f !== 'batch-approve.mjs')
+    .filter(f => f.startsWith('batch-') && f.endsWith('.mjs'))
   const codes = new Set()
   for (const f of files) {
     const text = readFileSync(join(root, 'server', f), 'utf8')
     for (const m of text.matchAll(/\b(?:add|issue|blocked)\('([A-Z][A-Z0-9_]+)'/g)) codes.add(m[1])
     for (const m of text.matchAll(/batchError\(\d+,\s*'([A-Z][A-Z0-9_]+)'/g)) codes.add(m[1])
+    for (const m of text.matchAll(/\bfail\(\d+,\s*'([A-Z][A-Z0-9_]+)'/g)) codes.add(m[1])
     for (const m of text.matchAll(/code:\s*'([A-Z][A-Z0-9_]{4,})'/g)) codes.add(m[1])
     for (const m of text.matchAll(/reason:\s*'([A-Z][A-Z0-9_]{4,})'/g)) codes.add(m[1])
     for (const m of text.matchAll(/settle\([^;]*?'([A-Z][A-Z0-9_]{4,})'/g)) codes.add(m[1])
+    // Message tables and lookup maps declare one key per code (`  CODE: ...`).
+    for (const m of text.matchAll(/^ {2}([A-Z][A-Z0-9_]+):/gm)) codes.add(m[1])
+    // Fallback codes used when a single-node error message cannot be mapped.
+    for (const m of text.matchAll(/\?\?\s*'([A-Z][A-Z0-9_]{4,})'/g)) codes.add(m[1])
     // Dynamic suffix: code: 'BURNIN_' + status.toUpperCase() → BURNIN_WARN/FAIL/INCOMPLETE.
     if (/code:\s*'BURNIN_' \+ status\.toUpperCase\(\)/.test(text)) {
       codes.add('BURNIN_WARN'); codes.add('BURNIN_FAIL'); codes.add('BURNIN_INCOMPLETE')
