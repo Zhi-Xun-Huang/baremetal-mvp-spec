@@ -1264,6 +1264,28 @@ const componentsEn: Record<string, string> = {
   '請確認裸機 PXE 網卡與報告回傳網路路由正常（未被其他網卡 DHCP 預設閘道搶走）後重試。': 'Verify that the bare-metal PXE NIC and report-upload route are healthy (and not hijacked by a default gateway from another DHCP NIC), then retry.',
   'OpenStack 寫入或長時等待結果無法確認（非確定失敗）': 'OpenStack write or long-running wait result could not be confirmed (uncertain, not confirmed failed)',
   '請先重新查詢節點最新狀態或核對 Ironic 實際狀態，切勿在確認前盲目重送破壞性操作。': 'Refresh the node status or verify actual Ironic state first; do not blindly resubmit destructive actions before confirming.',
+  // T179 S0 standalone Batch IP dialog (BatchIpDialog.vue)
+  '批次設定部署 IP': 'Batch Configure Deployment IP',
+  '批次設定部署 IP（非生命週期步驟）': 'Batch Configure Deployment IP (not a lifecycle step)',
+  '批次設定部署 IP（不重擦、不重新盤點；改 IP 後需重新做網路準備）': 'Batch Configure Deployment IP (no re-erase or re-inventory; rerun network prep after changing IP)',
+  '批次設定部署 IP · 選擇機器': 'Batch Configure Deployment IP · Select Machines',
+  '批次設定部署 IP · 核對凍結計畫': 'Batch Configure Deployment IP · Review Frozen Plan',
+  '操作服務尚未啟用（唯讀模式）：所有寫入與批次設定部署 IP 動作已停用。': 'Operation service is disabled (read-only mode); all writes and batch deployment IP actions are disabled.',
+  '勾選設定部署 IP 的機器（已選 {count} / {total} 台）': 'Select Machines to Configure Deployment IP ({count} / {total} selected)',
+  '正在檢查各台機器的部署 IP 資格…': 'Checking deployment IP eligibility for each machine…',
+  '目前子網：': 'Current subnet: ',
+  '新的部署 IP（IPv4）': 'New deployment IP (IPv4)',
+  '請為每台輸入新的部署 IP': 'Enter the new deployment IP for each machine',
+  '部分所選機器未通過前檢查，請先解除勾選或排除問題後再產生計畫': 'Some selected machines failed prechecks; deselect them or resolve the issues before planning',
+  '部分所選機器未通過批次設定部署 IP 前檢查，請檢視各台原因後重新準備。': 'Some selected machines failed the batch deployment IP precheck; review the per-machine reasons and prepare again.',
+  '部署 IP 或網路基準已改變，請重新準備': 'Deployment IP or network baseline changed; please prepare again',
+  '逐台設定明細（共 {count} 台）': 'Per-Machine Configuration Details ({count} total)',
+  '將釋放舊網路；需重做第 5 步': 'Old network will be released; step 5 must be rerun',
+  '我了解此批次設定部署 IP 在獨佔維護時段內執行，期間其他寫入操作將暫停（到期：{time}）。': 'I understand this batch deployment IP update runs in an exclusive maintenance window and pauses other write operations (expires: {time}).',
+  '我了解此批次有機器會釋放舊網路（刪除舊 port／解除 VIF），完成後需重新做網路準備（第 5 步）。': 'I understand some machines in this batch will release the old network (delete old port/detach VIF); after completion, network prep (step 5) must be rerun.',
+  '確認批次設定部署 IP': 'Confirm Batch Deployment IP Update',
+  '產生設定 IP 計畫': 'Generate IP Configuration Plan',
+  '批次只更新部署 IP，不擦除、不重新盤點、不部署；改 IP 後需重新做網路準備（第 5 步）；任一台失敗或結果不明，其餘機器停止派發，需到看板核對後結案；不自動重試。': 'This batch only updates deployment IPs — no erase, no re-inventory, no deploy; rerun network prep (step 5) after changing IPs; if any machine fails or is inconclusive, dispatching to the rest stops; reconcile on the board to close; no automatic retry.',
 }
 
 export default componentsEn

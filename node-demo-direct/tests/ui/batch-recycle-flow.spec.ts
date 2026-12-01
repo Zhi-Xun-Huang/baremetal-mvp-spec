@@ -89,6 +89,7 @@ const buttons = [
   ['batchPrepare', 'batch-prepare-open', 2, 'batch/prepare'],
   ['batchInspect', 'batch-inspect-open', 3, 'batch/inspect'],
   ['batchErase', 'batch-erase-open', 4, 'batch/erase'],
+  ['batchIp', 'batch-ip-open', null, 'batch/ip'],
   ['batchReady', 'batch-ready-open', 5, 'batch/ready'],
   ['batchDeploy', 'batch-open', 6, 'batch-deploy'],
   ['batchAccept', 'batch-accept-open', 7, 'batch/accept'],

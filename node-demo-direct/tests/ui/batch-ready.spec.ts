@@ -361,7 +361,7 @@ test('T58 all batch gates off removes tab and emits no ready requests',async({pa
   expect(c.requests.filter(r=>r.path.startsWith('batch/ready/'))).toEqual([])
 })
 test('T58 ready-only gate shows batch tab and only ready entry',async({page})=>{
-  const s=state();s.capabilities.batchInspect=false;s.capabilities.batchDeploy=false
+  const s=state();s.capabilities.batchInspect=false;s.capabilities.batchDeploy=false;s.capabilities.batchIp=false
   await api(page,s)
   await expect(page.getByRole('tab',{name:'批次操作',exact:true})).toBeVisible()
   await expect(page.getByTestId('batch-actions').getByRole('button')).toHaveText(['5批次網路準備'])

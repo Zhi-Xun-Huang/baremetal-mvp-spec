@@ -52,6 +52,7 @@ import BatchInspectDialog from './components/BatchInspectDialog.vue'
 import BatchReadyDialog from './components/BatchReadyDialog.vue'
 import BatchPrepareDialog from './components/BatchPrepareDialog.vue'
 import BatchEraseDialog from './components/BatchEraseDialog.vue'
+import BatchIpDialog from './components/BatchIpDialog.vue'
 import BatchRecycleDialog from './components/BatchRecycleDialog.vue'
 import BatchAcceptDialog from './components/BatchAcceptDialog.vue'
 import BatchCycleDialog from './components/BatchCycleDialog.vue'
@@ -562,6 +563,7 @@ const batchInspectOpen = ref(false)
 const batchReadyOpen = ref(false)
 const batchPrepareOpen = ref(false)
 const batchEraseOpen = ref(false)
+const batchIpOpen = ref(false)
 const batchRecycleOpen = ref(false)
 const batchAcceptOpen = ref(false)
 const batchCycleOpen = ref(false)
@@ -727,6 +729,12 @@ watch(batchPrepareEnabled, enabled => {
   }
 })
 
+watch(batchIpEnabled, enabled => {
+  if (!enabled) {
+    batchIpOpen.value = false
+  }
+})
+
 watch(batchRecycleEnabled, enabled => {
   if (!enabled) {
     batchRecycleOpen.value = false
@@ -758,6 +766,7 @@ watch(batchAnyEnabled, enabled => {
     batchReadyOpen.value = false
     batchPrepareOpen.value = false
     batchEraseOpen.value = false
+    batchIpOpen.value = false
     batchRecycleOpen.value = false
     batchAcceptOpen.value = false
     batchCycleOpen.value = false
@@ -804,6 +813,11 @@ function openBatchPrepareDialog() {
 function openBatchEraseDialog() {
   if (!batchEraseEnabled.value || !state.value?.capabilities.hardwareEnabled || anyBusy.value) return
   batchEraseOpen.value = true
+}
+
+function openBatchIpDialog() {
+  if (!batchIpEnabled.value || !state.value?.capabilities.hardwareEnabled || anyBusy.value) return
+  batchIpOpen.value = true
 }
 
 function openBatchRecycleDialog() {
@@ -884,6 +898,15 @@ const batchActionButtons = computed<BatchActionButton[]>(() => [
     onClick: openBatchEraseDialog,
   },
   {
+    id: 'batchIp',
+    testId: 'batch-ip-open',
+    label: tr('批次設定部署 IP'),
+    ariaLabel: tr('批次設定部署 IP（非生命週期步驟）'),
+    title: tr('批次設定部署 IP（不重擦、不重新盤點；改 IP 後需重新做網路準備）'),
+    enabled: batchIpEnabled.value,
+    onClick: openBatchIpDialog,
+  },
+  {
     id: 'batchReady',
     step: 5,
     testId: 'batch-ready-open',
@@ -947,6 +970,7 @@ async function onBatchSubmitted(_batchId: string) {
   batchReadyOpen.value = false
   batchPrepareOpen.value = false
   batchEraseOpen.value = false
+  batchIpOpen.value = false
   batchRecycleOpen.value = false
   await loadBatches()
   try {
@@ -1893,6 +1917,16 @@ function fmtDiskSize(bytes: number): string {
             @close="batchEraseOpen = false"
             @submitted="onBatchSubmitted"
             @select-node="id => { batchEraseOpen = false; void onSelectMachine(id) }"
+          />
+          <BatchIpDialog
+            v-if="batchIpEnabled"
+            :open="batchIpOpen"
+            :assets="state.assets"
+            :hardware-enabled="state.capabilities.hardwareEnabled"
+            :busy="anyBusy"
+            @close="batchIpOpen = false"
+            @submitted="onBatchSubmitted"
+            @select-node="id => { batchIpOpen = false; void onSelectMachine(id) }"
           />
           <BatchRecycleDialog
             v-if="batchRecycleEnabled"

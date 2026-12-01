@@ -426,6 +426,7 @@ for (const flags of [{}, { batchInspect: false, batchDeploy: false }]) {
     const entries = [
       [s.capabilities.batchPrepare, 'batch-prepare-open', '2批次回收至可管理'],
       [s.capabilities.batchInspect, 'batch-inspect-open', '3批次盤點'],
+      [s.capabilities.batchIp, 'batch-ip-open', '批次設定部署 IP'],
       [s.capabilities.batchReady, 'batch-ready-open', '5批次網路準備'],
       [s.capabilities.batchDeploy, 'batch-open', '6批次部署'],
     ].filter(([enabled]) => enabled)
