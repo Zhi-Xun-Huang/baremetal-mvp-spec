@@ -84,7 +84,7 @@ const preflightNodes = ref<Map<string, BatchErasePreflightNode>>(new Map())
 const preflightLoading = ref(false)
 const selectedNodeMap = ref<Record<string, boolean>>({})
 const selectedStorageModeMap = ref<Record<string, StorageMode | ''>>({})
-const selectedTargetMap = ref<Record<string, string>>({})
+const selectedRaidMembersMap = ref<Record<string, string[]>>({})
 
 const eligibleIds = computed(() =>
   props.assets.map(asset => asset.machine.id).filter(id => preflightNodes.value.get(id)?.eligible === true),
@@ -118,16 +118,36 @@ function formatDiskShort(wwn: string, disks: Disk[]): string {
   return [d.model, sizeText, shortWwn].filter(Boolean).join(' · ')
 }
 
-function formatRaidTargetOption(target: BatchEraseRaidTarget, disks: Disk[]): string {
-  return target.memberWwns.map(w => formatDiskShort(w, disks)).join(' + ')
+// Per-disk option label for the RAID1 multi-select (same per-disk format as pair labels).
+const raidMemberOptionsCache = computed(() => {
+  const options = new Map<string, Array<{ value: string; label: string }>>()
+  for (const asset of props.assets) {
+    const pf = preflightNodes.value.get(asset.machine.id)
+    if (!pf || !pf.raidTargets.length) continue
+    const allowed = new Set(pf.raidTargets.flatMap(t => [...t.memberWwns]))
+    const seen = new Set<string>()
+    const entries: Array<{ value: string; label: string }> = []
+    for (const disk of asset.machine.disks) {
+      if (!allowed.has(disk.wwn) || seen.has(disk.wwn)) continue
+      seen.add(disk.wwn)
+      entries.push({ value: disk.wwn, label: formatDiskShort(disk.wwn, asset.machine.disks) })
+    }
+    options.set(asset.machine.id, entries)
+  }
+  return options
+})
+
+function raidMemberOptionsFor(nodeUuid: string): Array<{ value: string; label: string }> {
+  return raidMemberOptionsCache.value.get(nodeUuid) ?? []
 }
 
 function resolveChosenRaidTarget(nodeUuid: string): BatchEraseRaidTarget | null {
   const pf = preflightNodes.value.get(nodeUuid)
   if (!pf || !pf.raidTargets.length) return null
-  const selectedKey = selectedTargetMap.value[nodeUuid]
-  if (!selectedKey) return null
-  return pf.raidTargets.find(t => serializeRaidTarget(t) === selectedKey) ?? null
+  const members = selectedRaidMembersMap.value[nodeUuid]
+  if (!members || members.length !== 2 || new Set(members).size !== 2) return null
+  const key = [...members].sort().join('+')
+  return pf.raidTargets.find(t => serializeRaidTarget(t) === key) ?? null
 }
 
 /* ---------- Frozen Plan & Confirmation State ---------- */
@@ -192,7 +212,7 @@ function resetAllState() {
   preflightNodes.value = new Map()
   selectedNodeMap.value = {}
   selectedStorageModeMap.value = {}
-  selectedTargetMap.value = {}
+  selectedRaidMembersMap.value = {}
   frozenPlan.value = null
   planIdempotencyKey.value = ''
   resetConfirmationGates()
@@ -225,12 +245,14 @@ async function runPreflight() {
         const currentMode = selectedStorageModeMap.value[row.nodeUuid]
         if (currentMode && !row.storageModes.includes(currentMode)) {
           selectedStorageModeMap.value[row.nodeUuid] = ''
-          selectedTargetMap.value[row.nodeUuid] = ''
+          selectedRaidMembersMap.value[row.nodeUuid] = []
         }
-        // Verify current target selection still exists in raidTargets
-        const currentTargetKey = selectedTargetMap.value[row.nodeUuid]
-        if (currentTargetKey && !row.raidTargets.some(t => serializeRaidTarget(t) === currentTargetKey)) {
-          selectedTargetMap.value[row.nodeUuid] = ''
+        // Verify current member selection still forms a valid pair within raidTargets
+        const currentMembers = selectedRaidMembersMap.value[row.nodeUuid]
+        if (currentMembers?.length) {
+          const stillValid = currentMembers.length === 2 && new Set(currentMembers).size === 2
+            && row.raidTargets.some(t => serializeRaidTarget(t) === [...currentMembers].sort().join('+'))
+          if (!stillValid) selectedRaidMembersMap.value[row.nodeUuid] = []
         }
       }
       preflightNodes.value = nextMap
@@ -266,7 +288,7 @@ watch(selectedStorageModeMap, () => {
   invalidatePlan()
 }, { deep: true, flush: 'sync' })
 
-watch(selectedTargetMap, () => {
+watch(selectedRaidMembersMap, () => {
   invalidatePlan()
 }, { deep: true, flush: 'sync' })
 
@@ -400,7 +422,7 @@ function onSwitchToNode(nodeUuid: string) {
 
 function onModeChange(nodeUuid: string, newMode: StorageMode | '') {
   if (newMode !== 'raid1') {
-    selectedTargetMap.value[nodeUuid] = ''
+    selectedRaidMembersMap.value[nodeUuid] = []
   }
 }
 
@@ -591,18 +613,20 @@ onBeforeUnmount(() => {
             >
               <label class="batch-field-label">{{ tr('RAID1 成員：') }}</label>
               <el-select
-                v-model="selectedTargetMap[asset.machine.id]"
+                v-model="selectedRaidMembersMap[asset.machine.id]"
+                multiple
+                :multiple-limit="2"
                 :data-testid="`batch-erase-target-${asset.machine.id}`"
                 size="small"
                 class="batch-target-select"
-                :placeholder="tr('請選擇 RAID1 成員磁碟')"
+                :placeholder="tr('選擇兩顆實體磁碟')"
                 :disabled="anyBusy || !selectedNodeMap[asset.machine.id] || !preflightNodes.get(asset.machine.id)?.eligible"
               >
                 <el-option
-                  v-for="target in (preflightNodes.get(asset.machine.id)?.raidTargets ?? [])"
-                  :key="serializeRaidTarget(target)"
-                  :value="serializeRaidTarget(target)"
-                  :label="formatRaidTargetOption(target, asset.machine.disks)"
+                  v-for="entry in raidMemberOptionsFor(asset.machine.id)"
+                  :key="entry.value"
+                  :value="entry.value"
+                  :label="entry.label"
                 />
               </el-select>
             </div>

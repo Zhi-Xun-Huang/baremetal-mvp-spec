@@ -25,7 +25,7 @@ function state({ enabled=true, ip=true }={}): DemoState {
       id:nodeId(i), name:'Synthetic node '+i, vendor:'Synthetic', model:'Fixture', serial:'SYN-'+i,
       managementIp:'192.0.2.'+(20+i), deploymentIp:ipFor(i), mac:'02:00:00:00:00:0'+i, bmcUrl:'',
       cpu:'Synthetic CPU', cpuThreads:8, memoryGiB:32, gpus:[],
-      disks:[0,1].map(j=>({model:'Synthetic NVMe '+j,serial:i+'-DISK-'+j,wwn:'synthetic-'+i+'-'+j,sizeBytes:1e12,role:''})),
+      disks:(i===1?[0,1,2]:[0,1]).map(j=>({model:'Synthetic NVMe '+j,serial:i+'-DISK-'+j,wwn:'synthetic-'+i+'-'+j,sizeBytes:1e12,role:''})),
       provisionState:'manageable', powerState:'power off', lastError:null, raidInterface:'agent',
       disablePowerOff:false, enrolled:true, metadata:{customer:'',site:'',rack:'',owner:'',notes:''},
     }
@@ -48,7 +48,7 @@ const json = (value:unknown):Handler => route=>route.fulfill({json:value})
 function rows(input:BatchAutoDeployRequest, reject?:string) {
   return input.members.map(m=>({nodeUuid:m.nodeUuid,eligible:m.nodeUuid!==reject,mode:'first',restoreAvailable:false,
     reasons:m.nodeUuid===reject?[{code:'AUTO_DISKS_NOT_APPROVED',message:'請先核定這台機器的磁碟'}]:[],
-    warnings:[],provisionState:m.nodeUuid===nodeId(1)?'available':'manageable',powerState:'power off',diskCount:2,
+    warnings:[],provisionState:m.nodeUuid===nodeId(1)?'available':'manageable',powerState:'power off',diskCount:m.nodeUuid===nodeId(1)?3:2,
     prepareRequired:m.nodeUuid===nodeId(1),
     originalIp:ipFor(m.nodeUuid===nodeId(0)?0:1),expectedIp:m.ip ?? ipFor(m.nodeUuid===nodeId(0)?0:1),
     releaseNetwork:Boolean(m.ip)}))
@@ -142,7 +142,11 @@ async function configure(page:Page,{english=false,raid=false}={}) {
   for(const i of [0,1]){
     const useRaid=raid && i===1
     await choose(page,'mode-'+nodeId(i),useRaid ? '建立 OS RAID1' : english ? /direct/i : '單碟部署（direct）')
-    await choose(page,'target-'+nodeId(i),useRaid ? /1-DISK-0.*1-DISK-1/ : new RegExp(i+'-DISK-0'))
+    await choose(page,'target-'+nodeId(i),new RegExp(i+'-DISK-0'))
+    if(useRaid){
+      await page.getByRole('option',{name:/1-DISK-1/}).click()
+      await page.getByText('RAID1 成員：',{exact:true}).click()
+    }
   }
   await field(page,'naming-prefix').fill('rack-')
 }
@@ -192,6 +196,48 @@ test('three-step direct and RAID1 plan freezes visible details and submits exact
   await submit.click()
   await expect(by(page,'chain')).toBeVisible()
   expect(api.at('execute')).toEqual([{method:'POST',path:routeBase+'execute',body:expectedConfirm}])
+})
+
+test('RAID1 member picker lists individual disks, requires two and clears on mode change',async ({page})=>{
+  const api=await open(page)
+  await configure(page)
+  const mode='mode-'+nodeId(1), target='target-'+nodeId(1)
+  const preflight=by(page,'preflight-btn')
+  const option=(index:number)=>page.getByRole('option',{name:new RegExp('1-DISK-'+index)})
+  const label=page.getByText('RAID1 成員：',{exact:true})
+  await choose(page,mode,'建立 OS RAID1')
+  await by(page,target).click()
+  const options=page.getByRole('option')
+  const disks=state().assets[1]!.machine.disks
+  await expect(options).toHaveCount(disks.length)
+  for(const [i,disk] of disks.entries()){
+    await expect(options.nth(i)).toContainText(disk.serial)
+    await expect(options.nth(i)).not.toContainText(' + ')
+  }
+  await option(1).click()
+  await expect(preflight).toBeDisabled()
+  await expect(page.getByText('請選擇 RAID1 成員磁碟',{exact:true})).toBeVisible()
+  expect(api.at('preflight')).toHaveLength(0)
+  await option(0).click()
+  await expect(option(2)).toBeDisabled()
+  await label.click()
+  await expect(preflight).toBeEnabled()
+
+  await choose(page,mode,'單碟部署（direct）')
+  await choose(page,mode,'建立 OS RAID1')
+  await expect(by(page,target)).toContainText('選擇兩顆實體磁碟')
+  await expect(preflight).toBeDisabled()
+  await by(page,target).click()
+  for(let i=0;i<disks.length;i++) await expect(option(i)).not.toHaveAttribute('aria-selected','true')
+  await option(1).click()
+  await option(0).click()
+  await label.click()
+
+  await freeze(page)
+  const expected={...expectedRequest,members:[expectedRequest.members[0],{
+    nodeUuid:nodeId(1),storageMode:'raid1',storageTarget:{kind:'raid',memberWwns:['synthetic-1-0','synthetic-1-1']},
+  }]}
+  for(const path of ['preflight','plans'])expect(api.at(path)).toEqual([{method:'POST',path:routeBase+path,body:expected}])
 })
 
 test('preflight blocks ineligible row until unchecked and explicitly rechecked',async ({page})=>{

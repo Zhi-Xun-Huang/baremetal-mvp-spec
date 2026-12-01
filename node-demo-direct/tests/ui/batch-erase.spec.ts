@@ -6,7 +6,12 @@ import type {
 
 test.use({ serviceWorkers: 'block' })
 
-const origin = 'http://127.0.0.1:5374'
+// Follow the active Playwright config's baseURL (default config → 5374; the
+// temporary T176 config overrides it to 5375 without editing this file).
+// Evaluated per test via test.info(), so it works inside openBatchTab.
+function activeOrigin(): string {
+  return test.info().project.use.baseURL ?? 'http://127.0.0.1:5374'
+}
 const preflightPath = 'batch/erase/preflight'
 const plansPath = 'batch/erase/plans'
 const executePath = 'batch-deploy/execute'
@@ -111,6 +116,7 @@ type ApiCall = { path: string; method: string; body: unknown }
 async function openBatchTab(page: Page, options: { state?: DemoState; batches?: BatchDeployBatch[] } = {}) {
   const state = options.state ?? fixture()
   const rows = preflight(state), requests: ApiCall[] = [], plans: BatchErasePlan[] = []
+  const origin = activeOrigin()
   const control = { rows, plans, batches: options.batches ?? [], calls: (path: string) => requests.filter(call => call.path === path) }
   await page.context().route('**/*', async route => {
     const request = route.request(), url = new URL(request.url())
@@ -181,7 +187,18 @@ async function choose(page: Page, selector: Locator, option: string | RegExp) {
   await list.getByRole('option', { name: option, exact: typeof option === 'string' }).click()
 }
 async function choosePair(page: Page, last: 2 | 3) {
-  await choose(page, target(page, 1), new RegExp(`SYN-NVMe B1.*SYN-NVMe B${last}`))
+  // Multi-select of individual disks: leave exactly B1 + B{last} selected.
+  // Deselect unwanted disks first, because the picker allows at most two.
+  const list = await dropdown(page, target(page, 1))
+  const option = (n: number) => list.getByRole('option', { name: new RegExp(`SYN-NVMe B${n}\\b`) })
+  const wanted = new Set([1, last])
+  for (const n of [1, 2, 3]) {
+    if (!wanted.has(n) && await option(n).getAttribute('aria-selected') === 'true') await option(n).click()
+  }
+  for (const n of wanted) {
+    if (await option(n).getAttribute('aria-selected') !== 'true') await option(n).click()
+  }
+  await page.keyboard.press('Escape')
 }
 async function freeze(page: Page) {
   await control(page, 'plan-create').click()
@@ -242,18 +259,58 @@ test('RAID1 requires an explicit pair and plan uses exact per-machine payload wi
   await choose(page, mode(page, 0), directLabel)
   await choose(page, mode(page, 1), raidLabel)
   await choose(page, mode(page, 2), directLabel)
-  await expect(target(page, 1)).toContainText('請選擇 RAID1 成員磁碟')
+  await expect(target(page, 1)).toContainText('選擇兩顆實體磁碟')
   await expect(control(page, 'target-missing')).toHaveText('請為選擇 RAID1 的機器指定成員磁碟')
   await expect(control(page, 'plan-create')).toBeDisabled()
   expect(api.calls(plansPath)).toEqual([])
   const list = await dropdown(page, target(page, 1))
-  const option = list.getByRole('option', { name: /SYN-NVMe B1.*SYN-NVMe B2/ })
-  await expect(option).toContainText('512 GiB')
-  for (const wwn of raidDisks.slice(0, 2)) await expect(option).toContainText(wwn.slice(-8))
-  await option.click()
+  const options = list.getByRole('option')
+  await expect(options).toHaveCount(3)
+  const first = list.getByRole('option', { name: /SYN-NVMe B1\b/ })
+  await expect(first).toContainText('512 GiB')
+  await expect(first).toContainText(raidDisks[0]!.slice(-8))
+  await expect(first).not.toContainText(' + ')
+  await first.click()
+  await list.getByRole('option', { name: /SYN-NVMe B2\b/ }).click()
+  await page.keyboard.press('Escape')
   await freeze(page)
   expect(api.calls(plansPath)).toEqual([{ method: 'POST', path: plansPath,
     body: { members: [direct(0), raid(), direct(2)], concurrency: 2 } }])
+})
+
+test('RAID1 picker needs two individual disks, caps at two, sorts members and clears on mode change', async ({ page }) => {
+  const api = await openBatchTab(page)
+  await openErase(page)
+  await select(page, 1)
+  await choose(page, mode(page, 1), raidLabel)
+  let list = await dropdown(page, target(page, 1))
+  const option = (n: number) => list.getByRole('option', { name: new RegExp(`SYN-NVMe B${n}\\b`) })
+  for (const n of [1, 2, 3]) await expect(option(n)).not.toContainText(' + ')
+  await option(2).click()
+  await expect(control(page, 'target-missing')).toHaveText('請為選擇 RAID1 的機器指定成員磁碟')
+  await expect(control(page, 'plan-create')).toBeDisabled()
+  await option(1).click()
+  await expect(option(3)).toBeDisabled()
+  await page.keyboard.press('Escape')
+  await expect(control(page, 'target-missing')).toHaveCount(0)
+  await expect(control(page, 'plan-create')).toBeEnabled()
+
+  await choose(page, mode(page, 1), directLabel)
+  await expect(target(page, 1)).toHaveCount(0)
+  await choose(page, mode(page, 1), raidLabel)
+  await expect(target(page, 1)).toContainText('選擇兩顆實體磁碟')
+  await expect(control(page, 'target-missing')).toHaveText('請為選擇 RAID1 的機器指定成員磁碟')
+  await expect(control(page, 'plan-create')).toBeDisabled()
+  expect(api.calls(plansPath)).toEqual([])
+
+  list = await dropdown(page, target(page, 1))
+  for (const n of [1, 2, 3]) await expect(option(n)).not.toHaveAttribute('aria-selected', 'true')
+  await option(2).click()
+  await option(1).click()
+  await page.keyboard.press('Escape')
+  await freeze(page)
+  expect(api.calls(plansPath)).toEqual([{ method: 'POST', path: plansPath,
+    body: { members: [raid()], concurrency: 1 } }])
 })
 
 test('one selected machine produces concurrency one without a direct storageTarget', async ({ page }) => {

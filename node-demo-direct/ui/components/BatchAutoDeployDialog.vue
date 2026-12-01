@@ -163,6 +163,7 @@ const selectedImageId = ref('')
 const selectedNodeMap = ref<Record<string, boolean>>({})
 const selectedStorageModeMap = ref<Record<string, StorageMode | ''>>({})
 const selectedTargetMap = ref<Record<string, string>>({})
+const selectedRaidMembersMap = ref<Record<string, string[]>>({})
 const namingMode = ref<'rule' | 'per-node'>('rule')
 const namingPrefix = ref('')
 const namingStartIndex = ref(1)
@@ -240,24 +241,8 @@ function directTargets(disks: Disk[]): StorageTarget[] {
     .map(d => ({ kind: 'disk' as const, memberWwns: [d.wwn] }))
 }
 
-function raidTargets(disks: Disk[]): StorageTarget[] {
-  const valid = disks.filter(d => typeof d.wwn === 'string' && d.wwn.trim())
-  const res: StorageTarget[] = []
-  for (let i = 0; i < valid.length; i++) {
-    for (let j = i + 1; j < valid.length; j++) {
-      res.push({
-        kind: 'raid',
-        memberWwns: [valid[i]!.wwn, valid[j]!.wwn].sort(),
-      })
-    }
-  }
-  return res
-}
-
-function targetOptionsForNode(nodeUuid: string, mode: StorageMode | '', disks: Disk[]): StorageTarget[] {
-  if (mode === 'direct') return directTargets(disks)
-  if (mode === 'raid1') return raidTargets(disks)
-  return []
+function raidMemberWwns(disks: Disk[]): string[] {
+  return [...new Set(disks.map(disk => disk.wwn).filter(wwn => typeof wwn === 'string' && wwn.trim()))]
 }
 
 function formatDiskShort(wwn: string, disks: Disk[]): string {
@@ -268,18 +253,17 @@ function formatDiskShort(wwn: string, disks: Disk[]): string {
   return [d.model, d.serial, sizeText, shortWwn].filter(Boolean).join(' · ')
 }
 
-function formatTargetOption(target: StorageTarget, disks: Disk[]): string {
-  if (target.kind === 'raid') {
-    return target.memberWwns.map(w => formatDiskShort(w, disks)).join(' + ')
-  }
-  const wwn = target.memberWwns[0] ?? ''
-  return formatDiskShort(wwn, disks)
-}
-
 function resolveChosenTarget(nodeUuid: string, mode: StorageMode | '', disks: Disk[]): StorageTarget | null {
-  const options = targetOptionsForNode(nodeUuid, mode, disks)
-  if (!options.length) return null
-  if (mode === 'direct' && options.length === 1) {
+  if (mode === 'raid1') {
+    const members = selectedRaidMembersMap.value[nodeUuid] ?? []
+    if (members.length !== 2 || members[0] === members[1]) return null
+    const candidates = raidMemberWwns(disks)
+    if (!members.every(wwn => candidates.includes(wwn))) return null
+    return { kind: 'raid', memberWwns: [...members].sort() }
+  }
+  if (mode !== 'direct') return null
+  const options = directTargets(disks)
+  if (options.length === 1) {
     return options[0]!
   }
   const key = selectedTargetMap.value[nodeUuid]
@@ -289,6 +273,7 @@ function resolveChosenTarget(nodeUuid: string, mode: StorageMode | '', disks: Di
 
 function onModeChange(nodeUuid: string, newMode: StorageMode | '') {
   selectedTargetMap.value[nodeUuid] = ''
+  selectedRaidMembersMap.value[nodeUuid] = []
   if (newMode === 'direct') {
     const asset = props.assets.find(a => a.machine.id === nodeUuid)
     const options = asset ? directTargets(asset.machine.disks) : []
@@ -510,6 +495,7 @@ function clearSensitiveAndReset() {
   selectedNodeMap.value = {}
   selectedStorageModeMap.value = {}
   selectedTargetMap.value = {}
+  selectedRaidMembersMap.value = {}
   namingMode.value = 'rule'
   namingPrefix.value = ''
   namingStartIndex.value = 1
@@ -1024,25 +1010,44 @@ onBeforeUnmount(() => {
                 {{ selectedStorageModeMap[asset.machine.id] === 'raid1' ? tr('RAID1 成員：') : tr('OS 目標碟：') }}
               </label>
               <el-select
+                v-if="selectedStorageModeMap[asset.machine.id] === 'raid1'"
+                v-model="selectedRaidMembersMap[asset.machine.id]"
+                :data-testid="`batch-auto-deploy-target-${asset.machine.id}`"
+                multiple
+                :multiple-limit="2"
+                size="small"
+                class="batch-target-select"
+                :placeholder="tr('選擇兩顆實體磁碟')"
+                :disabled="anyBusy || !selectedNodeMap[asset.machine.id]"
+              >
+                <el-option
+                  v-for="wwn in raidMemberWwns(asset.machine.disks)"
+                  :key="wwn"
+                  :value="wwn"
+                  :label="formatDiskShort(wwn, asset.machine.disks)"
+                />
+              </el-select>
+              <el-select
+                v-else
                 v-model="selectedTargetMap[asset.machine.id]"
                 :data-testid="`batch-auto-deploy-target-${asset.machine.id}`"
                 size="small"
                 class="batch-target-select"
-                :placeholder="selectedStorageModeMap[asset.machine.id] === 'raid1' ? tr('請選擇 RAID1 成員磁碟') : tr('請明確選擇 OS 目標碟')"
-                :disabled="
-                  anyBusy
-                    || !selectedNodeMap[asset.machine.id]
-                    || (selectedStorageModeMap[asset.machine.id] === 'direct' && directTargets(asset.machine.disks).length === 1)
-                "
+                :placeholder="tr('請明確選擇 OS 目標碟')"
+                :disabled="anyBusy || !selectedNodeMap[asset.machine.id] || directTargets(asset.machine.disks).length === 1"
               >
                 <el-option
-                  v-for="target in targetOptionsForNode(asset.machine.id, selectedStorageModeMap[asset.machine.id]!, asset.machine.disks)"
+                  v-for="target in directTargets(asset.machine.disks)"
                   :key="serializeTarget(target)"
                   :value="serializeTarget(target)"
-                  :label="formatTargetOption(target, asset.machine.disks)"
+                  :label="formatDiskShort(target.memberWwns[0] ?? '', asset.machine.disks)"
                 />
               </el-select>
             </div>
+            <small v-if="selectedNodeMap[asset.machine.id] && selectedStorageModeMap[asset.machine.id] === 'raid1'
+                         && selectedRaidMembersMap[asset.machine.id]?.length === 1">
+              {{ tr('請選擇 RAID1 成員磁碟') }}
+            </small>
 
             <!-- Per-node Hostname (when namingMode === 'per-node') -->
             <div
