@@ -1,5 +1,6 @@
+import { childBase, frozenBase, verifyChildBase } from './batch-gate.mjs'
 import { createHash } from 'node:crypto'
-import { snapshotHash, storageTarget } from './domain.mjs'
+import { storageTarget } from './domain.mjs'
 import { currentIpa } from './ipa-baseline.mjs'
 import { normalizeBatchMac, normalizeBatchIPv4, renderBatchConfigDrives, batchTemplateIsValid, validateHostname } from './batch-configdrive.mjs'
 import { batchDigest, batchError, uuid, only } from './batch-core.mjs'
@@ -61,8 +62,7 @@ function captureDeployment(input, fleet, { ipaBaseline = currentIpa } = {}) {
     const inventory = store.get('inventory')
     if (!uuid(inventory?.report?.run_id)) throw batchError(409, 'BATCH_INVENTORY_RUN_REQUIRED', '盤點缺少可追溯的 run ID，請重新盤點')
     return {
-      nodeUuid: requested.nodeUuid, nodeName: profile.nodeName, cycleNumber: store.cycleNumber(),
-      profileHash: batchDigest(profile), snapshotHash: snapshotHash(store.get('snapshot')),
+      ...frozenBase(requested.nodeUuid, controller),
       inventoryRun: inventory.report.run_id, inventoryCapturedAt: inventory.report.captured_at, inventoryHash: batchDigest(inventory),
       storageMode: row.storageMode, storageTarget: target, storageReceiptHash: batchDigest(store.get('storageReceipt')),
       vifId: store.get('snapshot').vifs[0].ID.toLowerCase(), ip: normalizeBatchIPv4(profile.ip), mac: normalizeBatchMac(profile.mac),
@@ -140,9 +140,7 @@ export const deployBatchAction = Object.freeze({
   verify({plan, frozen, child, controller, fleet}) {
     const saved = controller.store.getPlan(child.id)
       verifyDeploymentMember(plan, frozen, fleet)
-      if (!saved || saved.action !== 'deploy' || saved.nodeUuid !== frozen.nodeUuid || saved.cycleNumber !== frozen.cycleNumber
-          || saved.profileHash !== controller.profileHash || batchDigest(controller.profile) !== frozen.profileHash
-          || saved.snapshotHash !== frozen.snapshotHash || saved.retryOf
+      if (!verifyChildBase('deploy', frozen, saved, controller)
           || saved.storageMode !== frozen.storageMode || batchDigest(saved.storageTarget) !== batchDigest(frozen.storageTarget)
           || batchDigest(saved.image) !== batchDigest(plan.image) || saved.configDrive?.sha256 !== frozen.configDrive.sha256
           || saved.configDrive.id !== controller.configDriveVersion().id) {
@@ -152,8 +150,7 @@ export const deployBatchAction = Object.freeze({
   },
   executeFlags: Object.freeze({exclusiveWindow:true, overwriteDisks:true}),
   matchesChild(frozen, child, job) {
-    return Boolean(frozen && child && child.action === 'deploy' && child.nodeUuid === frozen.nodeUuid
-      && child.cycleNumber === frozen.cycleNumber && job.cycle_number === frozen.cycleNumber)
+    return childBase('deploy', frozen, child) && job.cycle_number === frozen.cycleNumber
   },
   failureOutcome(controller, job) {
     const outcome=controller.store.get('jobWriteOutcome:' + job.id)

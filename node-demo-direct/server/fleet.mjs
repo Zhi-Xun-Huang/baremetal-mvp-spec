@@ -161,7 +161,7 @@ export class Fleet {
     state.connection={connected:false,checkedAt:null,error:null,historical:false}
     Object.assign(state.capabilities, this.batchCapabilities())
     state.stages=state.stages.map(s=>({...s,status:'pending',enabled:false,reason:'尚未入庫任何機器；請先完成首次入庫。'}))
-    state.fleetEnabled=true;state.fleetBlockers=[]
+    state.fleetEnabled=true;state.fleetBlockers=[];state.batchBlocked=false
     state.onboardingStatus={pendingOperations:this.operations().filter(op=>['running','unknown'].includes(op.status)).map(op=>({...this.publicOperation(op),nodeName:op.identity.nodeName})),oldRemovalPending:this.store.get('oldRemovalPending'),editPending:this.store.get('registrationEditPending'),editPendingNodeUuid:null}
     return state
   }
@@ -185,8 +185,9 @@ export class Fleet {
     state.fleetBlockers=[...this.controllers.values()].flatMap(x=>{const p=x.store.unresolved();return p?[{nodeUuid:x.profile.nodeUuid,nodeName:x.baseMachine.name,jobId:p.id,action:p.action,status:p.status}]:[]})
     // Other nodes' jobs are informational; only this node's admission or a shared
     // administrative operation can prevent a new lifecycle action here.
+    state.batchBlocked=!holdInconsistent && Boolean(this.batchBlocker())
     if(holdInconsistent) return state
-    if(this.batchBlocker()) state.stages=state.stages.map(s=>({...s,enabled:false,reason:'批次進行中或待核對，其他寫入暫停。'}))
+    if(state.batchBlocked) state.stages=state.stages.map(s=>({...s,enabled:false,reason:'批次進行中或待核對，其他寫入暫停。'}))
     else if(this.executingNodes.has(id)) state.stages=state.stages.map(s=>({...s,enabled:false,reason:'這台機器正在核對執行請求，請等待目前工作。'}))
     else if(this.administrativePending()) state.stages=state.stages.map(s=>s.local?s:{...s,enabled:false,reason:'有執行中或結果未知的行政工作，請先核對原工作。'})
     return state

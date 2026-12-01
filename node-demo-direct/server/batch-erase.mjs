@@ -1,5 +1,6 @@
-import { CUSTOMER_HOLD_REASON, snapshotHash, storageTarget } from './domain.mjs'
-import { batchDigest, batchError, only, uuid, MAX_BATCH_NODES } from './batch-core.mjs'
+import { commonGate, frozenBase, parsePreflightIds } from './batch-gate.mjs'
+import { storageTarget } from './domain.mjs'
+import { batchDigest, batchError, only, uuid } from './batch-core.mjs'
 import { currentIpa } from './ipa-baseline.mjs'
 
 function invalid() {
@@ -46,34 +47,16 @@ function raidCandidates(wwns) {
 
 function inspectMember(nodeUuid, fleet, now, liveState) {
   const row = { nodeUuid, eligible: false, reasons: [], warnings: [], provisionState: null, powerState: null,
-    newMachine: false, storageModes: [], raidTargets: [], diskCount: 0, raidReason: null }
+    newMachine: false, storageModes: [], raidTargets: [], raidMemberWwns: [], diskCount: 0, raidReason: null }
   const add = (code, message) => row.reasons.push({ code, message })
-  if (fleet.administrativePending()) {
-    add('ADMINISTRATIVE_PENDING', '行政工作進行中')
-    return { row }
-  }
-  const controller = fleet.controllers.get(nodeUuid)
-  if (!controller || controller.profile.nodeUuid !== nodeUuid) {
-    add('NODE_NOT_FOUND', '找不到指定節點')
-    return { row }
-  }
+  const { controller, snapshot, node, reasons } = commonGate(fleet, nodeUuid, now, { action: 'erase' })
+  row.reasons.push(...reasons)
+  if (!controller) return { row }
   const { profile, store } = controller
-  const snapshot = store.get('snapshot'), node = snapshot?.node, pending = store.unresolved()
   const inventory = store.get('inventory'), state = liveState ?? controller.state()
-  const age = now - Date.parse(snapshot?.checkedAt), controllerAge = now - Date.parse(controller.checkedAt)
-  const fresh = controller.connected === true && !!node && age >= -60_000 && age <= 60_000
-    && controllerAge >= -60_000 && controllerAge <= 60_000
   row.provisionState = node?.provision_state ?? null
   row.powerState = node?.power_state ?? null
   row.newMachine = profile.inventoryOnly === true
-  if (store.customerHoldState().blocked) add('CUSTOMER_HOLD', CUSTOMER_HOLD_REASON)
-  if (store.get('enrolled', false) !== true) add('NODE_NOT_ENROLLED', '請先完成機器入庫')
-  if (!controller.hardwareEnabled) add('HARDWARE_DISABLED', '操作服務尚未啟用')
-  if (pending?.status === 'unknown') add('JOB_UNKNOWN', '上次操作結果不明，請先逐台核對')
-  else if (pending || fleet.executingNodes.has(nodeUuid)) add('JOB_IN_PROGRESS', '本機正在受理或執行工作')
-  if (store.get('burninOpen')) add('BURNIN_OPEN', CUSTOMER_HOLD_REASON)
-  if (!fresh) add('SNAPSHOT_REFRESH_REQUIRED', '需更新狀態')
-  else if (node.uuid !== nodeUuid || node.name !== profile.nodeName) add('SNAPSHOT_IDENTITY_MISMATCH', '節點快照身分不符')
   if (node && (row.provisionState !== 'manageable' || row.powerState !== 'power off' || node.maintenance)) {
     add('ERASE_REQUIRES_MANAGEABLE_OFF', '擦除需要 manageable、關機且非 maintenance 的機器')
   }
@@ -83,7 +66,8 @@ function inspectMember(nodeUuid, fleet, now, liveState) {
   const approval = approvalFor(controller, state, inventory)
   if (!approval) add('ERASE_DISKS_NOT_APPROVED', '請先到單機頁核定這台的磁碟')
   row.diskCount = approval?.diskWwns.length ?? 0
-  row.raidTargets = state.capabilities.raidEnabled ? raidCandidates(approval?.diskWwns ?? []) : []
+  row.raidMemberWwns = approval?.diskWwns ?? []
+  row.raidTargets = state.capabilities.raidEnabled ? raidCandidates(row.raidMemberWwns) : []
   row.storageModes = row.raidTargets.length ? ['direct', 'raid1'] : ['direct']
   if (!row.raidTargets.length) row.raidReason = state.capabilities.raidEnabled
     ? 'OS RAID1 需要至少兩顆已核定的磁碟' : state.capabilities.raidReason
@@ -155,10 +139,7 @@ function inspectMembers(members, fleet, now, liveState) {
 }
 
 export function batchErasePreflight(input, fleet, { now = Date.now() } = {}) {
-  if (!only(input, ['nodeUuids']) || !Array.isArray(input.nodeUuids) || !input.nodeUuids.length
-      || input.nodeUuids.length > MAX_BATCH_NODES || !input.nodeUuids.every(uuid)
-      || new Set(input.nodeUuids.map(id => id.toLowerCase())).size !== input.nodeUuids.length) invalid()
-  const members = input.nodeUuids.map(id => ({ nodeUuid: id.toLowerCase() }))
+  const members = parsePreflightIds(input, invalid).map(nodeUuid => ({ nodeUuid }))
   const nodes = inspectMembers(members, fleet, now).map(item => item.row)
   return { eligible: nodes.every(row => row.eligible), nodes }
 }
@@ -170,14 +151,14 @@ function capture(request, fleet, { ipaBaseline = currentIpa, liveState } = {}) {
   const members = captured.map(({ row, approval, inventory, controller, snapshot }, index) => {
     const requested = request.members[index]
     const mode = requested.storageMode
-    const target = mode === 'raid1' ? requested.storageTarget : undefined
-    if (!row.storageModes.includes(mode) || (mode === 'raid1' && !row.raidTargets.some(candidate =>
-      batchDigest(candidate) === batchDigest(target)))) {
+    let target
+    try {
+      if (!row.storageModes.includes(mode)) throw new Error()
+      if (mode === 'raid1') target = storageTarget(requested.storageTarget, controller.profile.disks, 'raid1')
+    } catch {
       throw batchError(400, 'BATCH_STORAGE_TARGET_INVALID', '請逐台選擇可用的儲存模式與已核定的 RAID1 成員')
     }
-    const { profile, store } = controller
-    return { nodeUuid: row.nodeUuid, nodeName: profile.nodeName, cycleNumber: store.cycleNumber(),
-      profileHash: batchDigest(profile), snapshotHash: snapshotHash(snapshot),
+    return { ...frozenBase(row.nodeUuid, controller, { snapshot }),
       provisionState: row.provisionState, powerState: row.powerState, newMachine: row.newMachine,
       storageMode: mode, ...(target ? { storageTarget: target } : {}),
       storageApproval: approval, inventoryHash: batchDigest(inventory), diskCount: row.diskCount, warnings: row.warnings }

@@ -98,7 +98,7 @@ export type BatchPreparePlanResponse = {eligible:false; nodes:BatchPreparePrefli
   | {eligible:true; nodes:BatchPreparePreflightNode[]; plan:BatchPreparePlan};
 export interface BatchErasePreflightRequest { nodeUuids: string[] }
 export interface BatchErasePreflightNode extends BatchPreparePreflightNode {
-  storageModes: StorageMode[]; raidTargets: BatchEraseRaidTarget[]; diskCount: number; raidReason: string|null;
+  storageModes: StorageMode[]; raidTargets: BatchEraseRaidTarget[]; raidMemberWwns?: string[]; diskCount: number; raidReason: string|null;
 }
 export interface BatchErasePreflightResponse { eligible: boolean; nodes: BatchErasePreflightNode[] }
 export interface BatchEraseRaidTarget extends StorageTarget { kind: 'raid'; memberWwns: [string, string] }
@@ -339,6 +339,7 @@ export interface BurninView {configured:boolean;image:{name:string;version:strin
 export interface DemoState {
   burnin?:BurninView;
   fleetEnabled?:boolean;
+  batchBlocked?:boolean;
   // Blank fleet (AIDC_PILOT_NODE=0) before the first enrollment: placeholder state only.
   noNodes?:boolean;
   storageApproval?: StorageApprovalView;

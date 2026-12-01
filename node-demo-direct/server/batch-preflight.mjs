@@ -1,5 +1,5 @@
 import { effectiveImages } from './image-approvals.mjs'
-import { CUSTOMER_HOLD_REASON } from './domain.mjs'
+import { commonGate } from './batch-gate.mjs'
 import { normalizeBatchMac, normalizeBatchIPv4 } from './batch-configdrive.mjs'
 import { inventoryFresh, retryIdle, stagesFor, storageTarget } from './domain.mjs'
 import { checkRaidDeploymentTopology } from './storage-deployment-gate.mjs'
@@ -74,31 +74,15 @@ function checkStorage(row, profile, mode, receipt) {
   }
 }
 
-function checkNode(row, controller, imageId, policy, now, admitting) {
+function checkNode(row, { controller, snapshot, node, enrolled, fresh, identityMatches }, imageId, policy) {
   const { profile, store } = controller
   const add = (code, message) => row.reasons.push({ code, message })
-  const snapshot = store.get('snapshot')
   const inventory = store.get('inventory')
-  const node = snapshot?.node
   const mode = store.get('storageMode', 'direct')
-  const enrolled = store.get('enrolled', false) === true
-  const pending = store.unresolved()
-  const age = now - Date.parse(snapshot?.checkedAt)
-  const fresh = controller.connected === true && !!node && age >= -60_000 && age <= 60_000
 
-  if (store.customerHoldState?.().blocked) add('CUSTOMER_HOLD', CUSTOMER_HOLD_REASON)
-  if (!enrolled) add('NODE_NOT_ENROLLED', '請先完成機器入庫')
-  if (profile.inventoryOnly) add('INVENTORY_ONLY', '請先核定這台機器的儲存與部署設定')
-  if (!controller.hardwareEnabled) add('HARDWARE_DISABLED', '操作服務尚未啟用')
-  if (pending?.status === 'unknown') add('JOB_UNKNOWN', '上次操作結果不明，請先逐台核對')
-  else if (pending || admitting) add('JOB_IN_PROGRESS', '本機正在受理或執行工作')
-  if (store.get('burninOpen')) add('BURNIN_OPEN', CUSTOMER_HOLD_REASON)
-  if (!fresh) add('SNAPSHOT_REFRESH_REQUIRED', '需更新狀態')
-  else if (node.uuid !== row.nodeUuid || node.name !== profile.nodeName) {
-    add('SNAPSHOT_IDENTITY_MISMATCH', '節點快照身分不符')
-  } else if (node.provision_state !== 'available' || node.power_state !== 'power off'
+  if (identityMatches && (node.provision_state !== 'available' || node.power_state !== 'power off'
       || !retryIdle(snapshot) || node.maintenance !== false || node.deploy_interface !== 'direct'
-      || node.automated_clean !== false || node.last_error || node.image_source) {
+      || node.automated_clean !== false || node.last_error || node.image_source)) {
     add('NODE_NOT_READY', '需要閒置、關機且可部署的 available 節點')
   }
   const freshInventory = inventoryFresh(inventory)
@@ -150,18 +134,12 @@ export function batchPreflight(input, {
     storageTargets: [], configDrive: 'pending-template',
   }))
   const identities = new Map()
+  const fleet = { controllers, executingNodes, administrativePending: () => administrativePending }
   for (const row of nodes) {
-    if (administrativePending) {
-      row.reasons.push({ code: 'ADMINISTRATIVE_PENDING', message: '行政工作進行中' })
-      continue
-    }
-    const controller = controllers.get(row.nodeUuid)
-    if (!controller || controller.profile.nodeUuid !== row.nodeUuid) {
-      row.reasons.push({ code: 'NODE_NOT_FOUND', message: '找不到指定節點' })
-      continue
-    }
     if (identities.has(row.nodeUuid)) continue
-    identities.set(row.nodeUuid, checkNode(row, controller, imageId, policy, now, executingNodes.has(row.nodeUuid)))
+    const gate = commonGate(fleet, row.nodeUuid, now, { action: 'deploy' })
+    row.reasons.push(...gate.reasons)
+    if (gate.controller) identities.set(row.nodeUuid, checkNode(row, gate, imageId, policy))
   }
 
   if (!administrativePending) {

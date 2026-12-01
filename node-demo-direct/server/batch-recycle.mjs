@@ -1,7 +1,8 @@
+import { commonGate, frozenBase, parsePreflightIds } from './batch-gate.mjs'
 import { acceptanceDigest } from './recycle-acceptance.mjs'
 import { createHash, randomUUID } from 'node:crypto'
-import { batchDigest, batchError, MAX_BATCH_NODES, only, uuid } from './batch-core.mjs'
-import { CUSTOMER_HOLD_REASON, earlyRecycleNotice, invalidRecycleAcceptance, snapshotHash } from './domain.mjs'
+import { batchDigest, batchError, only, uuid } from './batch-core.mjs'
+import { earlyRecycleNotice, invalidRecycleAcceptance } from './domain.mjs'
 import { currentIpa } from './ipa-baseline.mjs'
 
 const invalid = () => { throw batchError(400, 'BATCH_INPUT_INVALID', '請核對批次退役回收的節點與參數') }
@@ -38,15 +39,11 @@ function inspectMember(nodeUuid, fleet, now, { liveState, admission = false } = 
   const row = { nodeUuid, eligible: false, reasons: [], warnings: [], provisionState: null,
     powerState: null, diskCount: 0, storageMode: null, accepted: false, earlyRecycle:false }
   const add = (code, message) => row.reasons.push({ code, message })
-  const controller = fleet.controllers.get(nodeUuid)
-  if (!controller || controller.profile.nodeUuid !== nodeUuid) {
-    add('NODE_NOT_FOUND', '找不到指定節點')
-    return { row }
-  }
+  const { controller, snapshot, node, reasons } = commonGate(fleet, nodeUuid, now, { action: 'recycle', admitting: admission })
+  row.reasons.push(...reasons)
+  if (!controller) return { row }
   const { profile, store } = controller
-  const snapshot = store.get('snapshot'), node = snapshot?.node, pending = store.unresolved()
   const inventory = store.get('inventory'), state = liveState ?? controller.state()
-  const fresh = date => Math.abs(now - Date.parse(date)) <= 60_000
   const stage = state.stages.find(item => item.id === 'recycle')
   const approval = approvalFor(profile, state, inventory)
   row.provisionState = node?.provision_state ?? null
@@ -56,17 +53,6 @@ function inspectMember(nodeUuid, fleet, now, { liveState, admission = false } = 
   row.accepted = acceptanceHash !== null
   row.earlyRecycle = stage.earlyRecycle === true
   row.diskCount = approval?.diskWwns.length ?? 0
-  if (fleet.administrativePending()) add('ADMINISTRATIVE_PENDING', '行政工作進行中')
-  // The dispatcher verifies the current member's own reservation before Store.begin.
-  if (!admission && fleet.batchNodeReserved(nodeUuid)) add('BATCH_NODE_RESERVED', '批次仍保留這台機器，請等待批次結束或完成核對。')
-  if (store.customerHoldState().blocked) add('CUSTOMER_HOLD', CUSTOMER_HOLD_REASON)
-  if (store.get('burninOpen')) add('BURNIN_OPEN', CUSTOMER_HOLD_REASON)
-  if (store.get('enrolled', false) !== true) add('NODE_NOT_ENROLLED', '請先完成機器入庫')
-  if (!controller.hardwareEnabled) add('HARDWARE_DISABLED', '操作服務尚未啟用')
-  if (pending?.status === 'unknown') add('JOB_UNKNOWN', '上次操作結果不明，請先逐台核對')
-  else if (pending || fleet.executingNodes.has(nodeUuid)) add('JOB_IN_PROGRESS', '本機正在受理或執行工作')
-  if (!controller.connected || !node || !fresh(snapshot.checkedAt) || !fresh(controller.checkedAt)) add('SNAPSHOT_REFRESH_REQUIRED', '需更新狀態')
-  else if (node.uuid !== nodeUuid || node.name !== profile.nodeName) add('SNAPSHOT_IDENTITY_MISMATCH', '節點快照身分不符')
   if (!stage.enabled) add('RECYCLE_STAGE_UNAVAILABLE', stage.reason)
   if (!row.accepted && !row.earlyRecycle) add('RECYCLE_ACCEPTANCE_INVALID', invalidRecycleAcceptance)
   if (row.earlyRecycle) row.warnings.push({ code:'EARLY_RECYCLE',message:earlyRecycleNotice })
@@ -125,17 +111,13 @@ function inspectMembers(members, fleet, now) {
 }
 
 function freezeMember({ row, controller, snapshot, approval, inventory, acceptanceHash, storageTarget }) {
-  return { nodeUuid: row.nodeUuid, nodeName: controller.profile.nodeName, cycleNumber: controller.store.cycleNumber(),
-    profileHash: profileHash(controller.profile), snapshotHash: snapshotHash(snapshot), provisionState: row.provisionState,
+  return { ...frozenBase(row.nodeUuid, controller, { snapshot, profileHash: profileHash(controller.profile) }), provisionState: row.provisionState,
     powerState: row.powerState, storageMode: row.storageMode, storageApproval: approval, ...(storageTarget ? { storageTarget } : {}),
     inventoryHash: batchDigest(inventory ?? null), acceptanceHash, diskCount: row.diskCount, accepted: row.accepted, earlyRecycle:row.earlyRecycle, warnings: row.warnings }
 }
 
 export function batchRecyclePreflight(input, fleet, { now = Date.now() } = {}) {
-  if (!only(input, ['nodeUuids']) || !Array.isArray(input.nodeUuids) || !input.nodeUuids.length
-      || input.nodeUuids.length > MAX_BATCH_NODES || !input.nodeUuids.every(uuid)
-      || new Set(input.nodeUuids.map(id => id.toLowerCase())).size !== input.nodeUuids.length) invalid()
-  const members = input.nodeUuids.map(id => ({ nodeUuid: id.toLowerCase() }))
+  const members = parsePreflightIds(input, invalid).map(nodeUuid => ({ nodeUuid }))
   const nodes = inspectMembers(members, fleet, now).map(item => item.row)
   return { eligible: nodes.every(row => row.eligible), nodes }
 }

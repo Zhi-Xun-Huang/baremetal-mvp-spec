@@ -1,6 +1,6 @@
-import { CUSTOMER_HOLD_REASON } from './domain.mjs'
-import { batchDigest, batchError, only, uuid, MAX_BATCH_NODES } from './batch-core.mjs'
-import { snapshotHash, stagesFor } from './domain.mjs'
+import { commonGate, frozenBase, parsePreflightIds, childBase, verifyChildBase } from './batch-gate.mjs'
+import { batchDigest, batchError, only, uuid } from './batch-core.mjs'
+import { stagesFor } from './domain.mjs'
 import { currentIpa } from './ipa-baseline.mjs'
 
 function invalidInput() {
@@ -34,35 +34,12 @@ function inspectStage(controller, snapshot, enrolled) {
 }
 
 export function batchInspectPreflight(input, fleet, { now = Date.now() } = {}) {
-  if (!only(input, ['nodeUuids']) || !Array.isArray(input.nodeUuids) || !input.nodeUuids.length
-      || input.nodeUuids.length > MAX_BATCH_NODES || !input.nodeUuids.every(uuid)
-      || new Set(input.nodeUuids.map(id => id.toLowerCase())).size !== input.nodeUuids.length) invalidInput()
-  const nodes = input.nodeUuids.map(raw => {
-    const nodeUuid = raw.toLowerCase()
+  const nodes = parsePreflightIds(input, invalidInput).map(nodeUuid => {
     const row = { nodeUuid, eligible: false, reasons: [], warnings: [], mode: 'first', restoreAvailable: false }
     const add = (code, message) => row.reasons.push({ code, message })
-    if (fleet.administrativePending()) {
-      add('ADMINISTRATIVE_PENDING', '行政工作進行中')
-      return row
-    }
-    const controller = fleet.controllers.get(nodeUuid)
-    if (!controller || controller.profile.nodeUuid !== nodeUuid) {
-      add('NODE_NOT_FOUND', '找不到指定節點')
-      return row
-    }
-    const { store } = controller, snapshot = store.get('snapshot'), node = snapshot?.node
-    const enrolled = store.get('enrolled', false) === true, pending = store.unresolved()
-    const age = now - Date.parse(snapshot?.checkedAt)
-    const controllerAge = now - Date.parse(controller.checkedAt)
-    const fresh = controller.connected === true && !!node && age >= -60_000 && age <= 60_000 && controllerAge <= 60_000
-    if (store.customerHoldState?.().blocked) add('CUSTOMER_HOLD', CUSTOMER_HOLD_REASON)
-    if (!enrolled) add('NODE_NOT_ENROLLED', '請先完成機器入庫')
-    if (!controller.hardwareEnabled) add('HARDWARE_DISABLED', '操作服務尚未啟用')
-    if (pending?.status === 'unknown') add('JOB_UNKNOWN', '上次操作結果不明，請先逐台核對')
-    else if (pending || fleet.executingNodes.has(nodeUuid)) add('JOB_IN_PROGRESS', '本機正在受理或執行工作')
-    if (store.get('burninOpen')) add('BURNIN_OPEN', CUSTOMER_HOLD_REASON)
-    if (!fresh) add('SNAPSHOT_REFRESH_REQUIRED', '需更新狀態')
-    else if (node.uuid !== nodeUuid || node.name !== controller.profile.nodeName) add('SNAPSHOT_IDENTITY_MISMATCH', '節點快照身分不符')
+    const { controller, snapshot, node, enrolled, fresh, reasons } = commonGate(fleet, nodeUuid, now)
+    row.reasons.push(...reasons)
+    if (!controller) return row
     const stage = inspectStage(controller, fresh ? snapshot : null, enrolled)
     row.mode = stage.refreshInventory ? 'refresh' : 'first'
     row.restoreAvailable = node?.provision_state === 'available'
@@ -80,12 +57,11 @@ function capture(request, fleet, { ipaBaseline = currentIpa } = {}) {
   return {
     ...preflight, concurrency: request.concurrency, ipaBaseline: structuredClone(ipaBaseline),
     members: preflight.nodes.map(row => {
-      const { profile, store } = fleet.controllers.get(row.nodeUuid)
+      const controller = fleet.controllers.get(row.nodeUuid)
       return {
-        nodeUuid: row.nodeUuid, nodeName: profile.nodeName, cycleNumber: store.cycleNumber(),
-        profileHash: batchDigest(profile), snapshotHash: snapshotHash(store.get('snapshot')),
+        ...frozenBase(row.nodeUuid, controller),
         mode: row.mode, restoreAvailable: row.restoreAvailable,
-        provisionState: store.get('snapshot').node.provision_state, warnings: row.warnings,
+        provisionState: controller.store.get('snapshot').node.provision_state, warnings: row.warnings,
       }
     }),
   }
@@ -107,17 +83,13 @@ export const inspectBatchAction = Object.freeze({
   },
   verify({ frozen, child, controller }) {
     const saved = controller.store.getPlan(child.id)
-    if (!saved || saved.action !== 'inspect' || saved.nodeUuid !== frozen.nodeUuid
-        || saved.cycleNumber !== frozen.cycleNumber || saved.profileHash !== controller.profileHash
-        || batchDigest(controller.profile) !== frozen.profileHash || saved.snapshotHash !== frozen.snapshotHash
-        || saved.retryOf || Boolean(saved.refreshInventory) !== (frozen.mode === 'refresh')
+    if (!verifyChildBase('inspect', frozen, saved, controller) || Boolean(saved.refreshInventory) !== (frozen.mode === 'refresh')
         || Boolean(saved.restoreAvailable) !== frozen.restoreAvailable) {
       throw batchError(409, 'BATCH_CHILD_PLAN_MISMATCH', '子計畫與盤點凍結值不符')
     }
   },
   matchesChild(frozen, child, job) {
-    return Boolean(child && child.action === 'inspect' && child.nodeUuid === frozen.nodeUuid
-      && child.cycleNumber === frozen.cycleNumber && job.cycle_number === frozen.cycleNumber)
+    return childBase('inspect', frozen, child) && job.cycle_number === frozen.cycleNumber
   },
   failureOutcome: () => ({ code: 'BATCH_INSPECT_FAILED', unsafe: false }),
   memberMessage: status => status === 'succeeded' ? '盤點完成；新機請切換至該機核定磁碟' : null,

@@ -1,6 +1,7 @@
+import { commonGate, frozenBase, parsePreflightIds } from './batch-gate.mjs'
 import { randomUUID } from 'node:crypto'
 import { batchDigest, batchError, only, uuid, MAX_BATCH_NODES } from './batch-core.mjs'
-import { snapshotHash, CUSTOMER_HOLD_REASON } from './domain.mjs'
+import { snapshotHash } from './domain.mjs'
 
 const messages = {
   IP_INVALID: '請輸入私有 IPv4 位址',
@@ -72,7 +73,7 @@ function parse(input) {
 
 function preflightRequest(input) {
   if (only(input, ['nodeUuids']) && Array.isArray(input.nodeUuids)) {
-    return membersOf(input.nodeUuids.map(nodeUuid => ({ nodeUuid })))
+    return parsePreflightIds(input, invalid).map(nodeUuid => ({ nodeUuid }))
   }
   if (!only(input, ['members'])) invalid()
   return membersOf(parse(input).members)
@@ -89,27 +90,15 @@ function localMember(member, fleet, { admitting = false } = {}) {
   const row = { nodeUuid, eligible: false, reasons: [], warnings: [], currentIp: null, currentSubnetId: null, subnetId: null,
     networkAttached: false, subnetCidr: null, allocationPools: [], gatewayIp: null, provisionState: null, unchanged: false }
   const add = (code, fallback) => row.reasons.push(issue(code, fallback))
-  const c = fleet.controllers.get(nodeUuid)
-  if (!c || c.profile.nodeUuid !== nodeUuid) { add('NODE_NOT_FOUND', '找不到指定節點'); return { row } }
-  const { profile, store } = c, snap = store.get('snapshot'), node = snap?.node, pending = store.unresolved()
-  const age = Date.now() - Date.parse(snap?.checkedAt), observedAge = Date.now() - Date.parse(c.checkedAt)
+  const { controller: c, snapshot: snap, node, reasons } = commonGate(fleet, nodeUuid, Date.now(), { action: 'ip', admitting })
+  row.reasons.push(...reasons)
+  if (!c) return { row }
+  const { profile } = c
   row.currentIp = profile.ip
   row.currentSubnetId = profile.subnet ?? null
   row.unchanged = ip !== undefined && ip === profile.ip && (member.subnetId === undefined || member.subnetId.toLowerCase() === profile.subnet)
   row.provisionState = node?.provision_state ?? null
   row.networkAttached = Array.isArray(snap?.vifs) && snap.vifs.length > 0
-  if (fleet.administrativePending()) add('ADMINISTRATIVE_PENDING', '行政工作進行中')
-  if (!profile.registeredNode) add('IP_PILOT_FIXED')
-  if (store.get('enrolled', false) !== true) add('NODE_NOT_ENROLLED', '請先完成機器入庫')
-  if (!c.hardwareEnabled) add('HARDWARE_DISABLED', '操作服務尚未啟用')
-  if (!admitting && fleet.batchNodeReserved(nodeUuid)) add('BATCH_NODE_RESERVED', '批次仍保留這台機器')
-  if (pending?.status === 'unknown') add('JOB_UNKNOWN', '上次操作結果不明，請先逐台核對')
-  else if (pending || fleet.executingNodes.has(nodeUuid)) add('JOB_IN_PROGRESS', '本機正在受理或執行工作')
-  if (store.customerHoldState().blocked) add('CUSTOMER_HOLD', CUSTOMER_HOLD_REASON)
-  if (store.get('burninOpen')) add('BURNIN_OPEN', CUSTOMER_HOLD_REASON)
-  if (!c.connected || !node || !(age >= -60_000 && age <= 60_000 && observedAge >= -60_000 && observedAge <= 60_000)) {
-    add('SNAPSHOT_REFRESH_REQUIRED', '需更新狀態')
-  } else if (node.uuid !== nodeUuid || node.name !== profile.nodeName) add('SNAPSHOT_IDENTITY_MISMATCH', '節點快照身分不符')
   if (node && (!['manageable', 'available', ...(profile.inventoryOnly ? ['enroll'] : [])].includes(node.provision_state)
       || node.power_state !== 'power off' || node.maintenance !== false
       || ['reservation','target_power_state','target_provision_state','instance_uuid','allocation_uuid'].some(key => node[key])
@@ -181,8 +170,7 @@ function capture(request, fleet, { ipObservations } = {}) {
         } else {
           Object.assign(row, { networkAttached: o.networkAttached, subnetCidr: o.subnetCidr, allocationPools: o.allocationPools,
             gatewayIp: o.gatewayIp, subnetId: o.subnetId ?? c.profile.subnet ?? null })
-          members.push({ nodeUuid: row.nodeUuid, nodeName: c.profile.nodeName, profileHash: read.profileHash,
-            snapshotHash: snapshotHash(snap), cycleNumber: c.store.cycleNumber(), oldIp: o.oldIp, newIp: o.newIp,
+          members.push({ ...frozenBase(row.nodeUuid, c, { snapshot: snap, profileHash: read.profileHash }), oldIp: o.oldIp, newIp: o.newIp,
             ...(o.subnetId ? { oldSubnetId: o.oldSubnetId ?? c.profile.subnet, subnetId: o.subnetId } : {}),
             releaseNetwork: o.releaseNetwork, unchanged: row.unchanged, warnings: [], networkHash: batchDigest(o) })
         }

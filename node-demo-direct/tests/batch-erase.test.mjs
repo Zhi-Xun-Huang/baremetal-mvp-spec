@@ -160,6 +160,9 @@ test('mixed batch erases the full approved sets and creates RAID only on the sel
   const pre = r.preflight()
   assert.equal(pre.eligible, true)
   assert.deepEqual(pre.nodes.map(row => row.storageModes), [['direct'], ['direct', 'raid1']])
+  assert.deepEqual(pre.nodes.map(row => row.raidMemberWwns), [
+    r.node(0).profile.disks.map(disk => disk.wwn).sort(), [...wwns].sort(),
+  ])
   assert.deepEqual(pre.nodes[0].raidTargets, [])
   assert.match(pre.nodes[0].raidReason, /至少兩顆/)
   assert.deepEqual(pre.nodes[1].raidTargets, [raid(wwns[0], wwns[1]), raid(wwns[0], wwns[2]), raid(wwns[1], wwns[2])])
@@ -258,6 +261,12 @@ test('erase plan requires exact per-node mode and a pair from the approved WWNs'
   checkCode(() => r.make({ ...r.input, storageMode: 'direct' }), 'BATCH_INPUT_INVALID')
   checkCode(() => r.make({ members: [{ nodeUuid, storageMode: 'raid1', storageTarget: raid(wwns[0], 'eui.foreign') }] }),
     'BATCH_STORAGE_TARGET_INVALID')
+  const [row] = r.preflight().nodes
+  for (const target of row.raidTargets) {
+    const reversed = { ...target, memberWwns: [...target.memberWwns].reverse() }
+    const plan = r.make({ members: [{ nodeUuid, storageMode: 'raid1', storageTarget: reversed }] })
+    assert.deepEqual(plan.members[0].storageTarget, target)
+  }
   assert.equal(r.calls.length, 0)
 })
 
