@@ -412,3 +412,49 @@ test('English dark 390px shows all three steps and progress without untranslated
   await expect(by(page,'step-prepare')).toContainText('Step 2: Return to Manageable')
   await fits390(page,'chain')
 })
+
+/* ---------- T195 Q2: apply one storage mode to the whole batch ---------- */
+
+test('T195 Q2 apply-to-batch: direct fills selected machines; raid1 only raid-capable and never picks members',async ({page})=>{
+  const api=await open(page)
+  await by(page,'open').click()
+  await choose(page,'image-select',/Synthetic Rocky/)
+  await by(page,'select-all').click()
+
+  // No default mode (invariant preserved): both machines show the placeholder.
+  await expect(by(page,'mode-'+nodeId(0))).toContainText('請選擇儲存方式')
+
+  // Direct: fills every selected machine and clears any target/members.
+  await by(page,'apply-mode-direct').click()
+  for(const i of [0,1]) await expect(by(page,'mode-'+nodeId(i))).toContainText('單碟部署（direct）')
+  // Multi-disk machines keep explicit target choice (no auto-fill invariant).
+  await expect(by(page,'target-'+nodeId(0))).toContainText('請明確選擇 OS 目標碟')
+
+  // Pick a partial RAID on node 1 first so the later raid1 apply proves clearing.
+  await choose(page,'mode-'+nodeId(1),'建立 OS RAID1')
+  await choose(page,'target-'+nodeId(1),new RegExp('1-DISK-1'))
+
+  // RAID1: every machine with >=2 candidate disks flips to raid1 (both here);
+  // NO members auto-picked — pickers show the placeholder, preflight blocked.
+  await by(page,'apply-mode-raid1').click()
+  for(const i of [0,1]){
+    await expect(by(page,'mode-'+nodeId(i))).toContainText('建立 OS RAID1')
+    await expect(by(page,'target-'+nodeId(i))).toContainText('選擇兩顆實體磁碟')
+  }
+  await expect(by(page,'preflight-btn')).toBeDisabled()
+
+  // Direct apply again clears both modes back to direct; targets stay explicit.
+  await by(page,'apply-mode-direct').click()
+  for(const i of [0,1]) await expect(by(page,'mode-'+nodeId(i))).toContainText('單碟部署（direct）')
+  expect(api.at('plans')).toHaveLength(0)
+
+  // Operator flow still completes with the exact payload (explicit targets + naming).
+  await choose(page,'target-'+nodeId(0),new RegExp('0-DISK-0'))
+  await choose(page,'target-'+nodeId(1),new RegExp('1-DISK-0'))
+  await field(page,'naming-prefix').fill('rack-')
+  await freeze(page)
+  const plans=api.at('plans')
+  expect(plans).toHaveLength(1)
+  expect(plans[0]!.body).toEqual({imageId:image.id,template,concurrency:2,namingRule:{prefix:'rack-',startIndex:1,padWidth:2},
+    members:[0,1].map(i=>({nodeUuid:nodeId(i),storageMode:'direct',storageTarget:{kind:'disk',memberWwns:['synthetic-'+i+'-0']}}))})
+})

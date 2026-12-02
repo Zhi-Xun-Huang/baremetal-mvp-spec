@@ -4,6 +4,7 @@ import { tr } from '../i18n'
 import { demoApi } from '../client'
 import BatchStepShell from './batch/BatchStepShell.vue'
 import BatchConfigDriveTemplatePicker from './BatchConfigDriveTemplatePicker.vue'
+import { diskTargetLabel, serializeStorageTarget } from '../storage-targets'
 import type {
   BatchDeployPlan,
   BatchNamingRule,
@@ -67,17 +68,16 @@ const namingNumberKey = computed(() =>
   ((shellRef.value?.anyBusy || props.busy) || !namingPrefix.value.trim()) ? 'naming-off' : 'naming-on',
 )
 
+// Target serialization shared with the server-parity helper in ui/storage-targets.ts.
 function serializeTarget(target: StorageTarget): string {
-  return `${target.kind}:${[...target.memberWwns].sort().join('+')}`
+  return serializeStorageTarget(target)
 }
 
 function formatTargetOption(target: StorageTarget, disks: Disk[]): string {
   if (target.kind === 'raid') {
     return `OS RAID1 · ${target.memberWwns.join(' + ')}`
   }
-  const wwn = target.memberWwns[0] ?? ''
-  const disk = disks.find(d => d.wwn === wwn)
-  return disk ? `${disk.model} · ${disk.serial} · ${disk.wwn}` : wwn
+  return diskTargetLabel(target.memberWwns[0] ?? '', disks)
 }
 
 function resolveChosenTarget(nodeUuid: string): StorageTarget | null {

@@ -594,3 +594,70 @@ test('RAID1 picker also works when preflight returns S2 raidMemberWwns without r
   expect(api.calls(plansPath)).toEqual([{ method: 'POST', path: plansPath,
     body: { members: [raid(0, 2)], concurrency: 1 } }])
 })
+
+/* ---------- T195 Q2: apply one storage mode to the whole batch ---------- */
+
+test('T195 Q2 apply-to-batch: direct fills every selected machine and clears raid members; plan payload unchanged', async ({ page }) => {
+  const api = await openBatchTab(page)
+  await openErase(page)
+  await select(page, 0)
+  await select(page, 1)
+
+  // Machines start with no default mode (invariant preserved by the buttons).
+  await expect(mode(page, 0)).toContainText('請選擇儲存方式')
+
+  // Direct application fills every selected machine, including raid-capable ones.
+  await control(page, 'apply-mode-direct').click()
+  for (const index of [0, 1]) {
+    await expect(mode(page, index)).toContainText(directLabel)
+    await expect(target(page, index)).toHaveCount(0)
+  }
+  await expect(control(page, 'mode-missing')).toHaveCount(0)
+
+  // RAID members of a previously picked pair are cleared by applying direct.
+  await choose(page, mode(page, 1), raidLabel)
+  await choosePair(page, 3)
+  await control(page, 'apply-mode-direct').click()
+  await expect(mode(page, 1)).toContainText(directLabel)
+  await expect(target(page, 1)).toHaveCount(0)
+
+  await freeze(page)
+  expect(api.calls(plansPath)).toEqual([{ method: 'POST', path: plansPath,
+    body: { members: [direct(0), direct(1)], concurrency: 2 } }])
+})
+
+test('T195 Q2 apply-to-batch: raid1 only touches raid-capable machines and never picks members', async ({ page }) => {
+  const api = await openBatchTab(page)
+  await openErase(page)
+  await select(page, 0)
+  await select(page, 1)
+
+  await control(page, 'apply-mode-raid1').click()
+  // Node 1 supports raid1; node 0 stays untouched (no mode mis-set).
+  await expect(mode(page, 1)).toContainText(raidLabel)
+  await expect(mode(page, 0)).toContainText('請選擇儲存方式')
+  // Deliberately no auto-picking: the picker is empty and node 1 still misses
+  // its members while node 0 still misses its mode (hints stay honest).
+  await expect(control(page, 'mode-missing')).toBeVisible()
+  await expect(control(page, 'plan-create')).toBeDisabled()
+  expect(api.calls(plansPath)).toEqual([])
+
+  // Operator picks the missing pieces per machine; then the plan can freeze.
+  await choosePair(page, 2)
+  await choose(page, mode(page, 0), directLabel)
+  await choosePair(page, 2)
+  await freeze(page)
+  expect(api.calls(plansPath)).toEqual([{ method: 'POST', path: plansPath,
+    body: { members: [direct(0), raid(0, 1)], concurrency: 2 } }])
+})
+
+test('T195 Q2 apply-to-batch: with no explicit selection it applies to all eligible machines', async ({ page }) => {
+  const api = await openBatchTab(page)
+  await openErase(page)
+  await control(page, 'apply-mode-direct').click()
+  for (const index of [0, 1, 2]) {
+    await expect(mode(page, index)).toContainText(directLabel)
+  }
+  await expect(control(page, 'mode-missing')).toHaveCount(0)
+  expect(api.calls(plansPath)).toEqual([])
+})

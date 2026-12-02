@@ -1383,6 +1383,11 @@ const componentsEn: Record<string, string> = {
   'SYSTEM_PORT_PIN_REJECTED': 'Neutron rejected the system-port update; the completed steps are listed in the errors',
   'SYSTEM_PORT_PIN_UNCERTAIN': 'The system-port update result is unknown; re-read the subnet before retrying',
   'SYSTEM_PORTS_NOT_READY': 'The system ports are not ready yet; wait a moment and press "Pin system-port addresses" again',
+  // T195 S6 / Q2: shared storage components and batch-apply storage mode
+  '整批套用儲存方式：': 'Apply storage mode to whole batch: ',
+  '整批套用：單碟直裝': 'Apply to batch: single-disk (direct)',
+  '整批套用：建立 OS RAID1': 'Apply to batch: create OS RAID1',
+  'RAID1 成員仍須逐台選滿 2 顆，不會自動挑碟。': 'RAID1 members still need 2 disks picked per machine; they are never picked automatically.',
 }
 
 export default componentsEn

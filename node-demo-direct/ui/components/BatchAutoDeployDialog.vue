@@ -5,6 +5,9 @@ import { BATCH_REASON_LABELS as labels, formatIssue as formatIssueShared } from 
 import { formatResultError as safeErrorMessageShared, fmtTime as fmtTimeShared } from '../batch/format'
 import { demoApi, operationId, type DeploySubnetSummary } from '../client'
 import BatchConfigDriveTemplatePicker from './BatchConfigDriveTemplatePicker.vue'
+import ConsentGates from './shared/ConsentGates.vue'
+import RaidMemberPicker from './shared/RaidMemberPicker.vue'
+import StorageModeSelect from './shared/StorageModeSelect.vue'
 import { isPrivateV4, parseIpv4 } from '../ip-utils'
 import { findSubnetForIp, formatSubnetPoolsText, normalizePoolList } from '../deploy-subnet-utils'
 import type {
@@ -190,6 +193,57 @@ function onModeChange(nodeUuid: string, newMode: StorageMode | '') {
       selectedTargetMap.value[nodeUuid] = serializeTarget(options[0]!)
     }
   }
+}
+
+/* ---------- Q2: apply one storage mode to the whole selection ---------- */
+// Explicit operator action (plan §7 Q2): direct fills every selected machine and
+// clears its target/members; raid1 only touches machines with ≥2 candidate
+// disks and deliberately leaves member picking per machine (no auto-picking).
+// Opening the dialog still defaults every machine to no mode.
+function applyModeTargets(): string[] {
+  return selectedNodeUuids.value.length ? selectedNodeUuids.value : [...allAssetIds.value]
+}
+
+function applyModeDirect() {
+  const nextModes = { ...selectedStorageModeMap.value }
+  const nextTargets = { ...selectedTargetMap.value }
+  const nextMembers = { ...selectedRaidMembersMap.value }
+  for (const nodeUuid of applyModeTargets()) {
+    const asset = props.assets.find(a => a.machine.id === nodeUuid)
+    if (!asset?.machine.disks.length) continue
+    nextModes[nodeUuid] = 'direct'
+    nextTargets[nodeUuid] = ''
+    nextMembers[nodeUuid] = []
+    const options = directTargets(asset.machine.disks)
+    if (options.length === 1) {
+      nextTargets[nodeUuid] = serializeTarget(options[0]!)
+    }
+  }
+  selectedStorageModeMap.value = nextModes
+  selectedTargetMap.value = nextTargets
+  selectedRaidMembersMap.value = nextMembers
+  invalidatePlan()
+}
+
+function applyModeRaid1() {
+  const nextModes = { ...selectedStorageModeMap.value }
+  const nextTargets = { ...selectedTargetMap.value }
+  const nextMembers = { ...selectedRaidMembersMap.value }
+  for (const nodeUuid of applyModeTargets()) {
+    const asset = props.assets.find(a => a.machine.id === nodeUuid)
+    // Only machines with ≥2 candidate disks become raid1; others stay untouched.
+    if (!asset || raidMemberWwns(asset.machine.disks).length < 2) continue
+    nextModes[nodeUuid] = 'raid1'
+    nextTargets[nodeUuid] = ''
+    // Stale member picks (picked under an older mode) reset with the mode change,
+    // matching the per-node onModeChange behavior; the operator still picks 2
+    // per machine — nothing is auto-selected.
+    nextMembers[nodeUuid] = []
+  }
+  selectedStorageModeMap.value = nextModes
+  selectedTargetMap.value = nextTargets
+  selectedRaidMembersMap.value = nextMembers
+  invalidatePlan()
 }
 
 function subnetById(id?: string | null): DeploySubnetSummary | null {
@@ -844,6 +898,28 @@ onBeforeUnmount(() => {
         {{ tr('全部勾選（{count} 台）', { count: allAssetIds.length }) }}
       </el-checkbox>
 
+      <!-- Q2: apply one storage mode to the whole selection (explicit operator action) -->
+      <div class="apply-mode-row" data-testid="batch-auto-deploy-apply-mode-group">
+        <span class="apply-mode-label">{{ tr('整批套用儲存方式：') }}</span>
+        <el-button
+          size="small"
+          data-testid="batch-auto-deploy-apply-mode-direct"
+          :disabled="anyBusy"
+          @click="applyModeDirect"
+        >
+          {{ tr('整批套用：單碟直裝') }}
+        </el-button>
+        <el-button
+          size="small"
+          data-testid="batch-auto-deploy-apply-mode-raid1"
+          :disabled="anyBusy"
+          @click="applyModeRaid1"
+        >
+          {{ tr('整批套用：建立 OS RAID1') }}
+        </el-button>
+        <span class="apply-mode-hint">{{ tr('RAID1 成員仍須逐台選滿 2 顆，不會自動挑碟。') }}</span>
+      </div>
+
       <div class="batch-node-list">
         <div
           v-for="asset in assets"
@@ -888,26 +964,13 @@ onBeforeUnmount(() => {
           <div class="batch-node-storage">
             <div class="batch-field-row">
               <label class="batch-field-label">{{ tr('儲存方式：') }}</label>
-              <el-select
+              <StorageModeSelect
                 v-model="selectedStorageModeMap[asset.machine.id]"
-                :data-testid="`batch-auto-deploy-mode-${asset.machine.id}`"
-                size="small"
-                class="batch-mode-select"
-                :placeholder="tr('請選擇儲存方式')"
+                :test-id="`batch-auto-deploy-mode-${asset.machine.id}`"
                 :disabled="anyBusy || !selectedNodeMap[asset.machine.id]"
-                @change="(val: StorageMode | '') => onModeChange(asset.machine.id, val)"
-              >
-                <el-option
-                  value="direct"
-                  :disabled="!asset.machine.disks.length"
-                  :label="tr('單碟部署（direct）')"
-                />
-                <el-option
-                  value="raid1"
-                  :disabled="asset.machine.disks.length < 2"
-                  :label="tr('建立 OS RAID1')"
-                />
-              </el-select>
+                :raid-enabled="asset.machine.disks.length >= 2"
+                @update:model-value="(val: StorageMode | '') => onModeChange(asset.machine.id, val)"
+              />
             </div>
 
             <div
@@ -918,24 +981,14 @@ onBeforeUnmount(() => {
               <label class="batch-field-label">
                 {{ selectedStorageModeMap[asset.machine.id] === 'raid1' ? tr('RAID1 成員：') : tr('OS 目標碟：') }}
               </label>
-              <el-select
+              <RaidMemberPicker
                 v-if="selectedStorageModeMap[asset.machine.id] === 'raid1'"
                 v-model="selectedRaidMembersMap[asset.machine.id]"
-                :data-testid="`batch-auto-deploy-target-${asset.machine.id}`"
-                multiple
-                :multiple-limit="2"
-                size="small"
-                class="batch-target-select"
-                :placeholder="tr('選擇兩顆實體磁碟')"
+                :disks="asset.machine.disks"
+                :candidate-wwns="raidMemberWwns(asset.machine.disks)"
+                :test-id="`batch-auto-deploy-target-${asset.machine.id}`"
                 :disabled="anyBusy || !selectedNodeMap[asset.machine.id]"
-              >
-                <el-option
-                  v-for="wwn in raidMemberWwns(asset.machine.disks)"
-                  :key="wwn"
-                  :value="wwn"
-                  :label="formatDiskShort(wwn, asset.machine.disks)"
-                />
-              </el-select>
+              />
               <el-select
                 v-else
                 v-model="selectedTargetMap[asset.machine.id]"
@@ -1265,33 +1318,22 @@ onBeforeUnmount(() => {
         </div>
 
         <div class="batch-confirm-gates">
-          <el-checkbox
-            v-model="confirmWindow"
-            data-testid="batch-auto-deploy-confirm-window"
-            class="confirm-check"
+          <ConsentGates
+            v-model:window="confirmWindow"
+            v-model:overwrite="confirmOverwrite"
+            v-model:force-off="confirmRelease"
+            show-overwrite
+            :show-force-off="Boolean(frozenPlan.releaseNetworkRequired)"
+            :test-ids="{
+              window: 'batch-auto-deploy-confirm-window',
+              overwrite: 'batch-auto-deploy-confirm-overwrite',
+              forceOff: 'batch-auto-deploy-confirm-release',
+            }"
+            :window-text="tr('我了解此全自動批次部署在獨佔維護時段內執行，期間其他寫入操作將暫停（到期：{time}）。', { time: fmtTime(frozenPlan.expiresAt) })"
+            :overwrite-text="tr('我了解這些磁碟會被擦除並覆寫')"
+            :force-off-text="tr('我確認釋放舊 Neutron port 與解除舊 VIF（此動作不可逆）。')"
             :disabled="anyBusy || planExpired"
-          >
-            {{ tr('我了解此全自動批次部署在獨佔維護時段內執行，期間其他寫入操作將暫停（到期：{time}）。', { time: fmtTime(frozenPlan.expiresAt) }) }}
-          </el-checkbox>
-
-          <el-checkbox
-            v-model="confirmOverwrite"
-            data-testid="batch-auto-deploy-confirm-overwrite"
-            class="confirm-check"
-            :disabled="anyBusy || planExpired"
-          >
-            {{ tr('我了解這些磁碟會被擦除並覆寫') }}
-          </el-checkbox>
-
-          <el-checkbox
-            v-if="frozenPlan.releaseNetworkRequired"
-            v-model="confirmRelease"
-            data-testid="batch-auto-deploy-confirm-release"
-            class="confirm-check"
-            :disabled="anyBusy || planExpired"
-          >
-            {{ tr('我確認釋放舊 Neutron port 與解除舊 VIF（此動作不可逆）。') }}
-          </el-checkbox>
+          />
         </div>
       </template>
     </div>
@@ -1637,5 +1679,23 @@ onBeforeUnmount(() => {
     min-width: 0;
     overflow-wrap: anywhere;
   }
+}
+.apply-mode-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 8px;
+  min-width: 0;
+}
+.apply-mode-label {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--navy-800);
+}
+.apply-mode-hint {
+  font-size: 12px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
 }
 </style>

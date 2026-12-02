@@ -4,6 +4,7 @@ import { tr } from '../i18n'
 import { demoApi } from '../client'
 import { formatIssue as formatIssueShared, formatResultError as formatResultErrorShared } from '../batch/labels'
 import BatchLocalShell, { type LocalPreflightNode } from './batch/BatchLocalShell.vue'
+import AcceptanceChecklist from './shared/AcceptanceChecklist.vue'
 import type {
   BatchAcceptPreflightNode,
   BatchAcceptRequest,
@@ -45,9 +46,7 @@ const formatResultError = (res: BatchLocalResult): string => {
 /* ---------- Form state (step-specific) ---------- */
 const preflightNodes = ref<Map<string, BatchAcceptPreflightNode>>(new Map())
 const selectedNodeUuids = ref<string[]>([])
-const submitting = ref(false)
 
-// Checkbox items
 const checks = ref({
   boot: false,
   network: false,
@@ -175,55 +174,19 @@ async function onSelectNode(nodeUuid: string) {
     </template>
 
     <template #form>
-      <!-- Human Checklist Section -->
+      <!-- Shared human acceptance checklist (T178 S6): keeps batch-accept-* testids -->
       <div class="batch-checklist-section">
         <div class="checklist-title">{{ tr('人工檢查項目（整批適用）') }}</div>
-        <div class="checklist-items">
-          <el-checkbox v-model="checks.boot" data-testid="batch-accept-boot">
-            {{ tr('開機：節點可完成開機自我測試並進入預期狀態，無致命錯誤。') }}
-          </el-checkbox>
-          <el-checkbox v-model="checks.network" data-testid="batch-accept-network">
-            {{ tr('網路：管理網路與部署網路連線正常，可達預期端點。') }}
-          </el-checkbox>
-          <el-checkbox v-model="checks.rootDisk" data-testid="batch-accept-root-disk">
-            {{ tr('系統碟：由預期的系統碟（root disk）開機，非其他磁碟。') }}
-          </el-checkbox>
-          <el-checkbox v-model="checks.gpu" data-testid="batch-accept-gpu">
-            {{ tr('GPU：所有預期 GPU 已被作業系統列舉且無錯誤。') }}
-          </el-checkbox>
-          <el-checkbox v-if="hasRaidSelected" v-model="checks.excludedDisk" data-testid="batch-accept-excluded-disk">
-            {{ tr('磁碟角色（RAID1）：所選兩顆為預期的 OS RAID1 成員，沒有任何資料碟或 data RAID。') }}
-          </el-checkbox>
-          <el-checkbox v-else v-model="checks.excludedDisk" data-testid="batch-accept-excluded-disk">
-            {{ tr('排除磁碟：另一顆盤仍可列舉，但沒有被當成根磁碟，也沒有被本次 OS 部署寫入。') }}
-          </el-checkbox>
-          <el-checkbox v-if="hasRaidSelected" v-model="checks.raid" data-testid="batch-accept-raid">
-            {{ tr('RAID1：已人工確認 md 成員正確、陣列非降級、同步已完成，且重啟後仍維持；相關證據已記錄於備註。') }}
-          </el-checkbox>
-        </div>
-
-        <div class="attestation-gate">
-          <el-checkbox v-model="checks.attestedEach" data-testid="batch-accept-attested">
-            <strong>{{ tr('我已逐台確認以上項目') }}</strong>
-          </el-checkbox>
-        </div>
-      </div>
-
-      <!-- Notes input -->
-      <div class="batch-notes-section">
-        <el-input
-          v-model="notes"
-          class="accept-notes"
-          type="textarea"
-          :rows="3"
-          :maxlength="maxNotesLength"
-          show-word-limit
-          :placeholder="tr('必填（至少 3 字）：請記錄觀察到的現象及證據')"
-          data-testid="batch-accept-notes"
+        <AcceptanceChecklist
+          v-model="checks"
+          v-model:notes="notes"
+          testid-prefix="batch-accept"
+          :show-raid="hasRaidSelected"
+          show-attested-each
+          show-notes
+          :notes-maxlength="maxNotesLength"
+          :notes-suffix-text="tr('送出時會自動加上後綴：「{suffix}」；本文上限為 {max} 字。', { suffix: suffix, max: maxNotesLength })"
         />
-        <div class="notes-suffix-hint" data-testid="batch-accept-notes-suffix">
-          {{ tr('送出時會自動加上後綴：「{suffix}」；本文上限為 {max} 字。', { suffix: suffix, max: maxNotesLength }) }}
-        </div>
       </div>
     </template>
   </BatchLocalShell>
@@ -238,46 +201,5 @@ async function onSelectNode(nodeUuid: string) {
 .checklist-title {
   font-weight: 600;
   margin-bottom: 8px;
-}
-.checklist-items {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.checklist-items :deep(.el-checkbox) {
-  height: auto;
-  white-space: normal;
-  align-items: flex-start;
-}
-.checklist-items :deep(.el-checkbox__label) {
-  white-space: normal;
-  overflow-wrap: anywhere;
-  line-height: 1.4;
-}
-.attestation-gate {
-  margin-top: 10px;
-  padding: 8px 10px;
-  background: var(--surface-subtle);
-  border-radius: 6px;
-  border: 1px solid var(--line);
-}
-.attestation-gate :deep(.el-checkbox) {
-  height: auto;
-  white-space: normal;
-  align-items: flex-start;
-}
-.attestation-gate :deep(.el-checkbox__label) {
-  white-space: normal;
-  overflow-wrap: anywhere;
-  line-height: 1.4;
-}
-.batch-notes-section {
-  margin-top: 8px;
-}
-.notes-suffix-hint {
-  font-size: 12px;
-  color: var(--muted);
-  margin-top: 4px;
-  line-height: 1.4;
 }
 </style>

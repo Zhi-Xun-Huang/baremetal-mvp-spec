@@ -3,6 +3,8 @@ import { computed, ref, shallowRef, watch } from 'vue'
 import { tr } from '../i18n'
 import { demoApi } from '../client'
 import BatchStepShell from './batch/BatchStepShell.vue'
+import RaidMemberPicker from './shared/RaidMemberPicker.vue'
+import StorageModeSelect from './shared/StorageModeSelect.vue'
 import type {
   BatchEraseMember,
   BatchErasePlan,
@@ -28,7 +30,8 @@ const emit = defineEmits<{
 }>()
 
 const MAX_CONCURRENCY = 2
-const shellRef = ref<{ invalidatePlan: () => void } | null>(null)
+const shellRef = ref<{ invalidatePlan: () => void; selectedNodeUuids: string[] } | null>(null)
+const shellSelectedNodeUuids = computed(() => shellRef.value?.selectedNodeUuids ?? [])
 const preflightMap = shallowRef<Map<string, BatchErasePreflightNode>>(new Map())
 const selectedStorageModeMap = ref<Record<string, StorageMode | ''>>({})
 const selectedRaidMembersMap = ref<Record<string, string[]>>({})
@@ -135,6 +138,46 @@ function onModeChange(nodeUuid: string, mode: StorageMode | '') {
   }
 }
 
+/* ---------- Q2: apply one storage mode to the whole selection ---------- */
+// The apply buttons are an explicit operator action (plan §7 Q2): direct fills
+// every selected machine and clears its RAID members; raid1 only touches
+// machines that support it and deliberately leaves member picking per machine.
+// Opening the dialog still defaults every machine to no mode (batch-erase.spec:222).
+function applyModeTargets(selectedIds: string[]): string[] {
+  return selectedIds.length ? selectedIds : [...preflightMap.value.values()]
+    .filter(row => row.eligible)
+    .map(row => row.nodeUuid)
+    .filter(id => props.assets.some(a => a.machine.id === id))
+}
+
+function applyModeDirect(selectedIds: string[]) {
+  const next = { ...selectedStorageModeMap.value }
+  const nextMembers = { ...selectedRaidMembersMap.value }
+  for (const nodeUuid of applyModeTargets(selectedIds)) {
+    if (!preflightMap.value.get(nodeUuid)?.eligible) continue
+    next[nodeUuid] = 'direct'
+    nextMembers[nodeUuid] = []
+  }
+  selectedStorageModeMap.value = next
+  selectedRaidMembersMap.value = nextMembers
+  shellRef.value?.invalidatePlan()
+}
+
+function applyModeRaid1(selectedIds: string[]) {
+  const next = { ...selectedStorageModeMap.value }
+  const nextMembers = { ...selectedRaidMembersMap.value }
+  for (const nodeUuid of applyModeTargets(selectedIds)) {
+    const pf = preflightMap.value.get(nodeUuid)
+    // Only machines that actually support raid1 change; others stay untouched.
+    if (!pf?.eligible || !pf.storageModes.includes('raid1')) continue
+    next[nodeUuid] = 'raid1'
+    // Deliberately do NOT auto-pick RAID members; the operator picks 2 per machine.
+  }
+  selectedStorageModeMap.value = next
+  selectedRaidMembersMap.value = nextMembers
+  shellRef.value?.invalidatePlan()
+}
+
 function resetExtra() {
   preflightMap.value = new Map()
   selectedStorageModeMap.value = {}
@@ -224,26 +267,43 @@ function warningItemClass(code: string): Record<string, boolean> {
       </el-tag>
     </template>
 
+    <template #batch-config="{ disabled }: { disabled: boolean }">
+      <!-- Q2: apply one storage mode to the whole selection (explicit operator action) -->
+      <div class="apply-mode-row" data-testid="batch-erase-apply-mode-group">
+        <span class="apply-mode-label">{{ tr('整批套用儲存方式：') }}</span>
+        <el-button
+          size="small"
+          data-testid="batch-erase-apply-mode-direct"
+          :disabled="disabled"
+          @click="applyModeDirect(shellSelectedNodeUuids)"
+        >
+          {{ tr('整批套用：單碟直裝') }}
+        </el-button>
+        <el-button
+          size="small"
+          data-testid="batch-erase-apply-mode-raid1"
+          :disabled="disabled"
+          @click="applyModeRaid1(shellSelectedNodeUuids)"
+        >
+          {{ tr('整批套用：建立 OS RAID1') }}
+        </el-button>
+        <span class="apply-mode-hint">{{ tr('RAID1 成員仍須逐台選滿 2 顆，不會自動挑碟。') }}</span>
+      </div>
+    </template>
+
     <template #member-config="{ asset, node, selected, disabled }: { asset: DemoState['assets'][number]; node: BatchErasePreflightNode | undefined; selected: boolean; disabled: boolean }">
       <div v-if="node?.eligible" class="batch-node-storage">
         <div class="batch-field-row">
           <label class="batch-field-label">{{ tr('儲存方式：') }}</label>
-          <el-select
+          <StorageModeSelect
             v-model="selectedStorageModeMap[asset.machine.id]"
-            :data-testid="`batch-erase-mode-${asset.machine.id}`"
-            size="small"
-            class="batch-mode-select"
-            :placeholder="tr('請選擇儲存方式')"
+            :test-id="`batch-erase-mode-${asset.machine.id}`"
             :disabled="disabled || !selected"
-            @change="(val: StorageMode | '') => onModeChange(asset.machine.id, val)"
-          >
-            <el-option value="direct" :label="tr('只擦除（單碟部署）')" />
-            <el-option
-              v-if="node.storageModes?.includes('raid1')"
-              value="raid1"
-              :label="tr('擦除並建立 OS RAID1')"
-            />
-          </el-select>
+            :raid-enabled="node.storageModes?.includes('raid1')"
+            :direct-label="tr('只擦除（單碟部署）')"
+            :raid-label="tr('擦除並建立 OS RAID1')"
+            @update:model-value="(val: StorageMode | '') => onModeChange(asset.machine.id, val)"
+          />
           <span
             v-if="!node.storageModes?.includes('raid1') && node.raidReason"
             class="batch-raid-reason op-note"
@@ -258,23 +318,14 @@ function warningItemClass(code: string): Record<string, boolean> {
           style="margin-top: 6px"
         >
           <label class="batch-field-label">{{ tr('RAID1 成員：') }}</label>
-          <el-select
+          <RaidMemberPicker
             v-model="selectedRaidMembersMap[asset.machine.id]"
-            multiple
-            :multiple-limit="2"
-            :data-testid="`batch-erase-target-${asset.machine.id}`"
-            size="small"
-            class="batch-target-select"
-            :placeholder="tr('選擇兩顆實體磁碟')"
+            :disks="asset.machine.disks"
+            :candidate-wwns="raidMemberOptionsFor(asset.machine.id).map(entry => entry.value)"
+            :test-id="`batch-erase-target-${asset.machine.id}`"
             :disabled="disabled || !selected"
-          >
-            <el-option
-              v-for="entry in raidMemberOptionsFor(asset.machine.id)"
-              :key="entry.value"
-              :value="entry.value"
-              :label="entry.label"
-            />
-          </el-select>
+            label-style="compact"
+          />
         </div>
       </div>
     </template>
@@ -319,6 +370,24 @@ function warningItemClass(code: string): Record<string, boolean> {
 </template>
 
 <style scoped>
+.apply-mode-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 8px;
+  min-width: 0;
+}
+.apply-mode-label {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--navy-800);
+}
+.apply-mode-hint {
+  font-size: 12px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
 .is-warning {
   color: var(--color-warning-500, #f79009);
 }
