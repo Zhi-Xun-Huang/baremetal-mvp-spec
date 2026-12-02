@@ -350,25 +350,27 @@ export interface DeploySubnetView {
   ports:{ip:string; subnetId?:string; portId:string; deviceOwner:string; deviceId:string; name:string; status:string; machine:{nodeUuid:string;nodeName:string}|null; inPool:boolean; deletable:boolean; deleteBlockReason:string|null}[]
   machines:{nodeUuid:string;nodeName:string;deployIp:string;subnetId?:string;inSelectedSubnet?:boolean;bmcAddress:string;deployIpInPool:boolean}[]
 }
-export interface DeploySubnetPoolsRequest { subnetId?:string; name?:string; pools?:DeploySubnetPool[]; gatewayIp?:string|null; dnsNameservers?:string[]; expectedPoolsDigest:string; confirmed:boolean }
-export interface DeploySubnetCreateRequest { name:string; cidr:string; pools:DeploySubnetPool[]; gatewayIp?:string|null; dnsNameservers?:string[]; confirmed?:boolean }
+export interface DeploySubnetPoolsRequest { subnetId?:string; name?:string; pools?:DeploySubnetPool[]; gatewayIp?:string|null; dnsNameservers?:string[]; expectedPoolsDigest:string; confirmed:boolean; acknowledgeOutsideRange?:boolean }
+export interface DeploySubnetCreateRequest { name:string; cidr:string; pools:DeploySubnetPool[]; gatewayIp?:string|null; dnsNameservers?:string[]; confirmed?:boolean; acknowledgeOutsideRange?:boolean }
 export interface DeploySubnetCreateResult {
   ok:boolean; errors:DeploySubnetIssue[]; warnings:DeploySubnetIssue[];
   subnet?:DeploySubnetView['subnet']; netmask?:string; usage:DeploySubnetUsage; poolsDigest?:string;
   after?:DeploySubnetPool[]; afterOperatorPools?:DeploySubnetPool[]; systemIps?:DeploySubnetSystemIps|null;
+  requiresOutsideAck?:boolean;
   verifiedNetwork?:{gateway:string|null;dns:string[];netmask:string}
 }
 export interface DeploySubnetDeleteRequest { expectedCidr:string; confirmed:true }
 export interface DeploySubnetDeleteResult { ok:boolean; errors:DeploySubnetIssue[]; warnings:DeploySubnetIssue[] }
 export interface DeploySubnetPortDeleteRequest { expectedIp:string; subnetId?:string; confirmed:true }
 export interface DeploySubnetPortDeleteResult { ok:boolean; errors:DeploySubnetIssue[]; warnings:DeploySubnetIssue[] }
-export interface DeploySubnetIssue { code:string; message:string; ips?:string[] }
+export interface DeploySubnetIssue { code:string; message:string; ips?:string[]; machines?:{ip:string;nodeName:string|null}[] }
 export interface DeploySubnetSettings { name?:string; pools:DeploySubnetPool[]; gatewayIp:string|null; dnsNameservers:string[] }
 export interface DeploySubnetPoolsResult {
   beforeSettings?:{name?:string;gatewayIp:string|null;dnsNameservers:string[]}; afterSettings?:{name?:string;gatewayIp:string|null;dnsNameservers:string[]}
   ok:boolean; errors:DeploySubnetIssue[]; warnings:DeploySubnetIssue[]; before:DeploySubnetPool[]|DeploySubnetSettings; after:DeploySubnetPool[]|DeploySubnetSettings; unchanged?:boolean
   usage:DeploySubnetUsage; poolsDigest?:string
   afterOperatorPools?:DeploySubnetPool[]; systemIps?:DeploySubnetSystemIps|null
+  requiresOutsideAck?:boolean
 }
 // New-node storage approval: the full disk set from this node's own fresh report.
 export interface StorageApprovalView {

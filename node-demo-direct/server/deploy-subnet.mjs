@@ -5,7 +5,14 @@ import { configDriveDefaults } from './configdrive.mjs'
 const issue = (code,message) => ({code,message})
 const busy = issue('NETWORK_WORK_IN_PROGRESS','有未結束或待核對的工作，請稍後修改')
 const uncertain = issue('SYSTEM_PORT_PIN_UNCERTAIN','系統 port 固定結果需核對，請重新讀取子網')
-const auditSettings = (settings, systemIps) => JSON.stringify(systemIps ? {...settings,systemIps} : settings??null)
+const outsideAck = issue('OUTSIDE_RANGE_ACK_REQUIRED','請確認保留位於新分配範圍外的已使用位址')
+function auditSettings(settings, result) {
+  const outsideRangeIps = result.warnings?.find(warning=>warning.code==='USED_IP_OUTSIDE_RANGE')?.ips
+  return JSON.stringify(result.systemIps || outsideRangeIps?.length ? {...settings,
+    ...(result.systemIps ? {systemIps:result.systemIps} : {}),
+    ...(outsideRangeIps?.length ? {outsideRangeIps} : {}),
+  } : settings??null)
+}
 function auditResult(result) {
   if (result.ok) return 'verified'
   return result.errors.map(({code,message})=>{
@@ -130,7 +137,7 @@ export class DeploySubnet {
           VALUES(?,?,?,'checking')`).run(who,new Date().toISOString(),targetSubnetId ?? 'invalid').lastInsertRowid
       }
       const settings=['name','pools','gatewayIp','dnsNameservers']
-      const keys=['subnetId','expectedPoolsDigest','confirmed',...(pin?[]:settings)]
+      const keys=['subnetId','expectedPoolsDigest','confirmed','acknowledgeOutsideRange',...(pin?[]:settings)]
       if (Object.keys(body).some(k=>!keys.includes(k)) ||
           !targetSubnetId || (pin && !uuid(body.subnetId)) ||
           (Object.hasOwn(body,'name') && typeof body.name!=='string') ||
@@ -141,11 +148,12 @@ export class DeploySubnet {
         result=await this.invoke(pin?'pin-preview':'preview',body)
         if (this.blocked()) result=reject(busy)
         if (write && !this.fleet.hardwareEnabled) result=reject(issue('WRITES_DISABLED','請先啟用操作服務'))
+        if (write && result.ok && result.requiresOutsideAck && body.acknowledgeOutsideRange!==true) result=reject(outsideAck)
         if (write && result.ok) {
           this.fleet.claimed=true
           claimed=true
           this.db.prepare("UPDATE deploy_subnet_audit SET before_pools=?,after_pools=?,before_settings=?,after_settings=?,result='pending_readback' WHERE id=?")
-            .run(JSON.stringify(result.before),JSON.stringify(result.after),auditSettings(result.beforeSettings),auditSettings(result.afterSettings,result.systemIps),audit)
+            .run(JSON.stringify(result.before),JSON.stringify(result.after),JSON.stringify(result.beforeSettings??null),auditSettings(result.afterSettings,result),audit)
           submitted=true
           const written=await this.invoke(pin?'pin':'update',body)
           if (typeof written?.ok!=='boolean' || !Array.isArray(written.errors)) throw Error('Missing write result')
@@ -164,7 +172,7 @@ export class DeploySubnet {
     } finally {
       if (claimed) this.fleet.claimed=false
       if (audit) this.db.prepare('UPDATE deploy_subnet_audit SET before_pools=?,after_pools=?,before_settings=?,after_settings=?,result=? WHERE id=?')
-        .run(JSON.stringify(result.before),JSON.stringify(result.after),auditSettings(result.beforeSettings),auditSettings(result.afterSettings,result.systemIps),
+        .run(JSON.stringify(result.before),JSON.stringify(result.after),JSON.stringify(result.beforeSettings??null),auditSettings(result.afterSettings,result),
           // Keep the HTTP status Neutron returned in the audit.
           auditResult(result),audit)
     }
@@ -202,7 +210,7 @@ export class DeploySubnet {
   async createSubnet(body,who,write) {
     let result={...empty(),subnet:undefined}, audit, claimed=false, submitted=false
     const reject=error=>({...result,ok:false,errors:[...(result.errors??[]),error]})
-    const keys=['name','cidr','pools','gatewayIp','dnsNameservers','confirmed']
+    const keys=['name','cidr','pools','gatewayIp','dnsNameservers','confirmed','acknowledgeOutsideRange']
     try {
       if (write) {
         audit=this.db.prepare("INSERT INTO deploy_subnet_audit(who,at,subnet_id,result) VALUES(?,?,'creating','checking')")
@@ -216,11 +224,12 @@ export class DeploySubnet {
         result=await this.invoke('create-preview',request)
         if (this.blocked()) result=reject(busy)
         if (write && !this.fleet.hardwareEnabled) result=reject(issue('WRITES_DISABLED','請先啟用操作服務'))
+        if (write && result.ok && result.requiresOutsideAck && body.acknowledgeOutsideRange!==true) result=reject(outsideAck)
         if (write && result.ok) {
           this.fleet.claimed=true
           claimed=true
           this.db.prepare("UPDATE deploy_subnet_audit SET after_pools=?,after_settings=?,result='pending_create' WHERE id=?")
-            .run(JSON.stringify(result.after??body.pools),auditSettings({name:body.name,cidr:body.cidr,gatewayIp:body.gatewayIp??null,dnsNameservers:body.dnsNameservers??[]},result.systemIps),audit)
+            .run(JSON.stringify(result.after??body.pools),auditSettings({name:body.name,cidr:body.cidr,gatewayIp:body.gatewayIp??null,dnsNameservers:body.dnsNameservers??[]},result),audit)
           submitted=true
           result=await this.invoke('create',{...request,confirmed:true})
           if (result.ok && result.subnet?.id && result.verifiedNetwork) {

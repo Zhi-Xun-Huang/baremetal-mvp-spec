@@ -116,6 +116,13 @@ def contains(ranges, ip):
     return any(start <= point <= end for start, end in ranges)
 
 
+def occupied_ports(ports, pools, excluded_by=None):
+    rows = [(p['ip'], p['portId'], (p['machine'] or {}).get('nodeName'))
+            for p in ports if p['deviceOwner'] not in SYSTEM_OWNERS and contains(pools, p['ip'])
+            and (excluded_by is None or not contains(excluded_by, p['ip']))]
+    return sorted(rows, key=lambda row: (address(row[0]), row[1], row[2] or ''))
+
+
 def usage(ranges, ports):
     size = sum(int(end) - int(start) + 1 for start, end in ranges)
     used = len({p['ip'] for p in ports if contains(ranges, p['ip'])})
@@ -252,7 +259,7 @@ def observe(api, profile, machines, *, selected_subnet_id=None, show_delete=Fals
     all_ports = api.network_ports(network_id=profile['network'])
     systems = system_ports(all_ports, profile['network'], target)
     digest_fields = [target, subnet.get('name') or '', pools, subnet['gateway_ip'], subnet['dns_nameservers'], systems]
-    digest = hashlib.sha256(json.dumps(digest_fields, sort_keys=True).encode()).hexdigest()
+    settings_digest = hashlib.sha256(json.dumps(digest_fields, sort_keys=True).encode()).hexdigest()
     for port in all_ports:
         if port['network_id'] != profile['network']:
             raise ValueError('Unexpected port network')
@@ -275,6 +282,9 @@ def observe(api, profile, machines, *, selected_subnet_id=None, show_delete=Fals
                 row.update(deletable=reason is None,deleteBlockReason=reason)
             if local:
                 local_ports.append(row)
+    # Bind existing allocations to the read digest before an operator confirms.
+    occupancy_digest = hashlib.sha256(json.dumps(occupied_ports(local_ports, ranges)).encode()).hexdigest()
+    digest = settings_digest + ':' + occupancy_digest
     view = dict(subnet=dict(id=subnet['id'], name=subnet.get('name') or '', cidr=str(cidr),
                             gatewayIp=subnet['gateway_ip'], dnsNameservers=subnet['dns_nameservers'],
                             hostRoutes=normalize_host_routes(subnet.get('host_routes')),
@@ -310,11 +320,18 @@ def validate(view, ports, request):
     subnet = view['subnet']
     cidr = ipaddress.IPv4Network(subnet['cidr'])
     result = dict(ok=False, errors=[], warnings=[], before=subnet['allocationPools'],
-                  after=[], afterOperatorPools=[], systemIps=None, usage=view['usage'])
+                  after=[], afterOperatorPools=[], systemIps=None, usage=view['usage'],
+                  requiresOutsideAck=False)
     def issue(code, message, **detail):
         result['errors'].append(dict(code=code, message=message, **detail))
-    if request.get('expectedPoolsDigest') != view['poolsDigest']:
-        issue('POOLS_DIGEST_CHANGED', '分配範圍已變更，請重新讀取')
+    expected_digest = request.get('expectedPoolsDigest')
+    if expected_digest != view['poolsDigest']:
+        same_settings = (isinstance(expected_digest, str) and isinstance(view['poolsDigest'], str)
+                         and expected_digest.partition(':')[0] == view['poolsDigest'].partition(':')[0])
+        if same_settings:
+            issue('POOLS_CHANGED', '已使用的位址已變更，請重新讀取並預覽')
+        else:
+            issue('POOLS_DIGEST_CHANGED', '分配範圍已變更，請重新讀取')
     name = subnet['name']
     if 'name' in request:
         raw_name = request.get('name')
@@ -387,11 +404,14 @@ def validate(view, ports, request):
                          and p['ip'] in system_ips.values()})
     if collisions:
         issue('SYSTEM_IP_IN_USE', '系統保留位址已由其他 port 使用', ips=collisions)
-    excluded = [p for p in ports if p['deviceOwner'] not in SYSTEM_OWNERS
-                and p['inPool'] and not contains(ranges, p['ip'])]
+    excluded = occupied_ports(ports, canonical(result['before']), ranges)
     if excluded:
-        labels = [p['ip']+'（'+(p['machine']['nodeName'] if p['machine'] else '其他')+'）' for p in excluded]
-        issue('USED_IP_EXCLUDED', '無法排除已使用位址：'+'、'.join(labels), ips=[p['ip'] for p in excluded])
+        machines = [dict(ip=ip, nodeName=name) for ip, _, name in excluded]
+        labels = [ip + '（' + (name or '其他') + '）' for ip, _, name in excluded]
+        result['warnings'].append(dict(code='USED_IP_OUTSIDE_RANGE',
+                                       message='已使用位址將位於新分配範圍外：'+'、'.join(labels),
+                                       ips=[row['ip'] for row in machines], machines=machines))
+        result['requiresOutsideAck'] = True
     outside = [m['deployIp'] for m in view['machines'] if m.get('inSelectedSubnet',True) and not contains(ranges,m['deployIp'])]
     if outside:
         result['warnings'].append(dict(code='DEPLOY_IP_OUTSIDE_POOLS', message='機器部署 IP 位於新範圍外', ips=outside))
@@ -399,6 +419,14 @@ def validate(view, ports, request):
         result['usage'] = usage(ranges, ports)
     result['ok'] = not result['errors']
     return result
+
+
+def outside_acknowledged(result, request):
+    if not result['requiresOutsideAck'] or request.get('acknowledgeOutsideRange') is True:
+        return True
+    result['ok'] = False
+    result['errors'].append(dict(code='OUTSIDE_RANGE_ACK_REQUIRED', message='請確認保留位於新分配範圍外的已使用位址'))
+    return False
 
 
 def failure(code,message=None):
@@ -549,6 +577,8 @@ def create(api,profile,req,view):
         return dict(ok=True, result=result)
     if req.get('confirmed') is not True:
         return failure('CONFIRMATION_REQUIRED')
+    if not outside_acknowledged(result, req):
+        return dict(ok=True, result=result)
     progress = []
     try:
         expected_routes = sibling_host_routes(network, gw, [s['cidr'] for s in view['subnets']])
@@ -625,6 +655,8 @@ def handle(api, profile, request, update_settings):
             return dict(ok=True, result=result)
         if action not in ('deploy-subnet-update', 'deploy-subnet-pin') or request.get('confirmed') is not True:
             return pin_failed(result, progress, 'CONFIRMATION_REQUIRED', '請先確認修改')
+        if not outside_acknowledged(result, request):
+            return dict(ok=True, result=result)
         if type(revision) is not int:
             return pin_failed(result, progress, 'SUBNET_REVISION_UNAVAILABLE', '無法核對子網版本')
         desired = {'name': result['afterSettings']['name'], 'allocation_pools': result['after'],
@@ -669,9 +701,11 @@ def verify_pool_readback(view, result, request, expected_routes=None):
     if expected_routes is not None and subnet['hostRoutes'] != expected_routes:
         raise PinStop('SYSTEM_PORT_PIN_UNCERTAIN', '子網 host routes 回讀不符，請重新讀取')
     before = canonical(result['before'])
-    excluded = any(p['deviceOwner'] not in SYSTEM_OWNERS and not p['inPool'] and contains(before, p['ip'])
-                   for p in view['ports'])
-    if (subnet['allocationPools'] != result['after'] or excluded
+    excluded = [dict(ip=ip, nodeName=name) for ip, _, name in
+                occupied_ports(view['ports'], before, canonical(result['after']))]
+    approved = next((warning['machines'] for warning in result['warnings']
+                     if warning['code'] == 'USED_IP_OUTSIDE_RANGE'), [])
+    if (subnet['allocationPools'] != result['after'] or excluded != approved
             or any(subnet[key] != value for key, value in result['afterSettings'].items())
             or not validate(view, view['ports'], {**request, 'pools': result['afterOperatorPools'],
                                                  'expectedPoolsDigest': view['poolsDigest']})['ok']):

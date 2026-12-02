@@ -1442,6 +1442,13 @@ const componentsEn: Record<string, string> = {
   'ENDPOINT_WRITE_UNCERTAIN': 'The write result could not be verified; re-read the status. It will not retry automatically',
   'ENDPOINT_CATALOG_UNREADABLE': 'The current service catalog could not be read',
   "只修改主機；通訊協定、連接埠與路徑沿用目前值。目前：{before}": "Only the host changes; scheme, port and path keep their current values. Current: {before}",
+  // T199 allow IP outside range
+  '這些機器的 IP 將位於新範圍外。Neutron 會保留其 port 與 DHCP 位址，已部署的 OS 不受影響；之後替這些機器改 IP 或重做網路準備時，需改選新範圍內的位址。': 'These machines\' IPs will sit outside the new range. Neutron keeps their ports and DHCP addresses and deployed OSes are unaffected; when you later change their IP or redo network prep, pick an address inside the new range.',
+  '我了解上列機器 IP 將位於範圍外': 'I understand the machines listed above will have IPs outside the range',
+  '請先勾選「我了解上列機器 IP 將位於範圍外」再送出': 'Tick "I understand the machines listed above will have IPs outside the range" before submitting',
+  'OUTSIDE_RANGE_ACK_REQUIRED': 'The outside-range acknowledgement was not ticked; tick it and submit again',
+  '已使用位址將位於新分配範圍外': 'In-use addresses will sit outside the new allocation pools',
+  'USED_IP_OUTSIDE_RANGE': 'In-use addresses will sit outside the new allocation pools',
 }
 
 export default componentsEn

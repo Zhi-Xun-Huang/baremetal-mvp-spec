@@ -11,6 +11,7 @@ import {
   type DeploySubnetCreateResult,
   type DeploySubnetMachine,
   type DeploySubnetPool,
+  type DeploySubnetOutsideRangeRow,
   type DeploySubnetPoolIssue,
   type DeploySubnetPoolsPreviewResponse,
   type DeploySubnetPoolsRequest,
@@ -421,6 +422,9 @@ const dialogError = ref('')
 const dialogErrorTitle = ref('')
 const digestStale = ref(false)
 const confirmed = ref(false)
+// T199: outside-range acknowledgement — shown when the preview warns
+// USED_IP_OUTSIDE_RANGE; required before submit, sent as literal true.
+const outsideAck = ref(false)
 
 const ipVersion = computed(() => data.value?.subnet.ipVersion ?? 4)
 const nameValidationError = computed(() =>
@@ -475,13 +479,40 @@ const previewHasDigestError = computed(() => hasDigestMismatchIssue(previewError
 const canConfirmPreview = computed(() =>
   Boolean(preview.value && preview.value.ok && previewErrors.value.length === 0 && !digestStale.value),
 )
+const requiresOutsideAck = computed(() => preview.value?.requiresOutsideAck === true)
+
+// T199: the USED_IP_OUTSIDE_RANGE warning rows (ip + machine name) for display.
+const outsideRangeRows = computed<DeploySubnetOutsideRangeRow[]>(() => {
+  if (!requiresOutsideAck.value) return []
+  const rows: DeploySubnetOutsideRangeRow[] = []
+  for (const warning of previewWarnings.value) {
+    if (warning.code !== 'USED_IP_OUTSIDE_RANGE') continue
+    if (Array.isArray(warning.machines) && warning.machines.length) {
+      rows.push(...warning.machines)
+      continue
+    }
+    // Older servers may only carry ips without machines; fall back to ip-only rows.
+    for (const ip of warning.ips ?? []) rows.push({ ip, nodeName: null })
+  }
+  return rows
+})
+
+const outsideRangeText = computed(() =>
+  tr('這些機器的 IP 將位於新範圍外。Neutron 會保留其 port 與 DHCP 位址，已部署的 OS 不受影響；之後替這些機器改 IP 或重做網路準備時，需改選新範圍內的位址。'),
+)
+
 const canSubmit = computed(() =>
-  canConfirmPreview.value && confirmed.value && !previewing.value && !submitting.value,
+  canConfirmPreview.value
+  && confirmed.value
+  && (!requiresOutsideAck.value || outsideAck.value)
+  && !previewing.value
+  && !submitting.value,
 )
 
 function invalidatePreview() {
   preview.value = null
   confirmed.value = false
+  outsideAck.value = false
   dialogError.value = ''
   dialogErrorTitle.value = ''
 }
@@ -564,6 +595,9 @@ function buildUpdateRequest(): DeploySubnetPoolsRequest {
     pools: draftPools.value.map(row => ({ start: row.start.trim(), end: row.end.trim() })),
     expectedPoolsDigest: expectedPoolsDigest.value,
     confirmed: true,
+    // T199: literal true only when the preview warned USED_IP_OUTSIDE_RANGE and
+    // the operator ticked the acknowledgement; the field is absent otherwise.
+    ...(requiresOutsideAck.value && outsideAck.value ? { acknowledgeOutsideRange: true as const } : {}),
   }
   const origName = initialName.value.trim()
   const nextName = draftName.value.trim()
@@ -591,6 +625,10 @@ function handleApiError(err: unknown, titleKey: string) {
       dialogError.value = tr('範圍已被其他人修改，請重新載入')
       return
     }
+    if (err.code === 'OUTSIDE_RANGE_ACK_REQUIRED') {
+      dialogError.value = tr('請先勾選「我了解上列機器 IP 將位於範圍外」再送出')
+      return
+    }
     dialogError.value = tr(err.message)
     return
   }
@@ -598,6 +636,10 @@ function handleApiError(err: unknown, titleKey: string) {
   if (isDigestMismatchText(undefined, msg)) {
     digestStale.value = true
     dialogError.value = tr('範圍已被其他人修改，請重新載入')
+    return
+  }
+  if (msg.includes('OUTSIDE_RANGE_ACK_REQUIRED')) {
+    dialogError.value = tr('請先勾選「我了解上列機器 IP 將位於範圍外」再送出')
     return
   }
   dialogError.value = tr(msg)
@@ -610,6 +652,7 @@ async function onPreviewPools() {
   dialogErrorTitle.value = ''
   digestStale.value = false
   confirmed.value = false
+  outsideAck.value = false
   try {
     const res = await demoApi.previewDeploySubnetPools(buildUpdateRequest())
     preview.value = {
@@ -622,6 +665,7 @@ async function onPreviewPools() {
       afterSettings: res.afterSettings,
       afterOperatorPools: Array.isArray(res.afterOperatorPools) ? res.afterOperatorPools : undefined,
       systemIps: res.systemIps ?? undefined,
+      requiresOutsideAck: res.requiresOutsideAck === true,
       usage: res.usage ?? { poolSize: 0, used: 0, free: 0 },
     }
     if (hasDigestMismatchIssue(preview.value.errors)) {
@@ -653,9 +697,11 @@ async function onSubmitPools() {
         afterSettings: res.afterSettings ?? preview.value?.afterSettings,
         afterOperatorPools: Array.isArray(res.afterOperatorPools) ? res.afterOperatorPools : preview.value?.afterOperatorPools,
         systemIps: res.systemIps ?? preview.value?.systemIps,
+        requiresOutsideAck: res.requiresOutsideAck === true || preview.value?.requiresOutsideAck === true,
         usage: res.usage ?? preview.value?.usage ?? { poolSize: 0, used: 0, free: 0 },
       }
       confirmed.value = false
+      outsideAck.value = false
       if (hasDigestMismatchIssue(preview.value.errors)) {
         digestStale.value = true
         dialogErrorTitle.value = tr('送出失敗')
@@ -760,6 +806,8 @@ const createPreviewing = ref(false)
 const createSubmitting = ref(false)
 const createDialogError = ref('')
 const createConfirmed = ref(false)
+// T199: outside-range acknowledgement for the create flow.
+const createOutsideAck = ref(false)
 
 const createValidation = computed(() =>
   validateCreateSubnetDrafts(
@@ -780,13 +828,34 @@ const createPreviewHasErrors = computed(() =>
 const canConfirmCreate = computed(() =>
   Boolean(createPreview.value && createPreview.value.ok && createPreviewErrors.value.length === 0),
 )
+// T199: rows and gate for the create-flow outside-range warning.
+const createRequiresOutsideAck = computed(() => createPreview.value?.requiresOutsideAck === true)
+const createOutsideRangeRows = computed<DeploySubnetOutsideRangeRow[]>(() => {
+  if (!createRequiresOutsideAck.value) return []
+  const rows: DeploySubnetOutsideRangeRow[] = []
+  for (const warning of createPreviewWarnings.value) {
+    if (warning.code !== 'USED_IP_OUTSIDE_RANGE') continue
+    if (Array.isArray(warning.machines) && warning.machines.length) {
+      rows.push(...warning.machines)
+      continue
+    }
+    for (const ip of warning.ips ?? []) rows.push({ ip, nodeName: null })
+  }
+  return rows
+})
+
 const canSubmitCreate = computed(() =>
-  canConfirmCreate.value && createConfirmed.value && !createPreviewing.value && !createSubmitting.value,
+  canConfirmCreate.value
+  && createConfirmed.value
+  && (!createRequiresOutsideAck.value || createOutsideAck.value)
+  && !createPreviewing.value
+  && !createSubmitting.value,
 )
 
 function invalidateCreatePreview() {
   createPreview.value = null
   createConfirmed.value = false
+  createOutsideAck.value = false
   createDialogError.value = ''
 }
 
@@ -860,6 +929,7 @@ async function onPreviewCreateSubnet() {
   createPreviewing.value = true
   createDialogError.value = ''
   createConfirmed.value = false
+  createOutsideAck.value = false
   try {
     const res = await demoApi.previewCreateDeploySubnet(buildCreateRequest())
     createPreview.value = {
@@ -870,6 +940,7 @@ async function onPreviewCreateSubnet() {
       netmask: res.netmask,
       usage: res.usage ?? { poolSize: 0, used: 0, free: 0 },
       poolsDigest: res.poolsDigest,
+      requiresOutsideAck: res.requiresOutsideAck === true,
     }
   } catch (err) {
     createPreview.value = null
@@ -887,6 +958,9 @@ async function onSubmitCreateSubnet() {
     const res = await demoApi.createDeploySubnet({
       ...buildCreateRequest(),
       confirmed: true,
+      // T199: literal true only when the create preview warned and the
+      // operator ticked the acknowledgement; absent otherwise.
+      ...(createRequiresOutsideAck.value && createOutsideAck.value ? { acknowledgeOutsideRange: true as const } : {}),
     })
     if (res && res.ok === false) {
       createPreview.value = {
@@ -896,8 +970,10 @@ async function onSubmitCreateSubnet() {
         subnet: res.subnet ?? createPreview.value?.subnet,
         netmask: res.netmask ?? createPreview.value?.netmask,
         usage: res.usage ?? createPreview.value?.usage ?? { poolSize: 0, used: 0, free: 0 },
+        requiresOutsideAck: res.requiresOutsideAck === true || createPreview.value?.requiresOutsideAck === true,
       }
       createConfirmed.value = false
+      createOutsideAck.value = false
       return
     }
     const createdId = res.subnet?.id
@@ -1918,6 +1994,18 @@ async function onConfirmDeleteSubnet() {
                 <div v-if="issue.ips?.length" class="subnet-issue-ips mono">
                   {{ tr('相關 IP：{ips}', { ips: issue.ips.join(', ') }) }}
                 </div>
+                <div
+                  v-if="issue.code === 'USED_IP_OUTSIDE_RANGE'"
+                  class="subnet-outside-range-note"
+                  data-testid="preview-outside-range-note"
+                >
+                  {{ outsideRangeText }}
+                </div>
+              </li>
+            </ul>
+            <ul v-if="outsideRangeRows.length" class="subnet-issue-list" data-testid="preview-outside-range-rows">
+              <li v-for="row in outsideRangeRows" :key="`outside-${row.ip}`" class="subnet-issue-ips mono">
+                {{ row.ip }}（{{ row.nodeName || tr('其他') }}）
               </li>
             </ul>
           </div>
@@ -1932,6 +2020,15 @@ async function onConfirmDeleteSubnet() {
               <span class="subnet-confirm-text">
                 {{ tr('我了解這會改變之後部署使用的網路設定，已部署的機器不會自動更新') }}
               </span>
+            </el-checkbox>
+            <el-checkbox
+              v-if="requiresOutsideAck"
+              v-model="outsideAck"
+              :disabled="submitting"
+              data-testid="deploy-subnet-outside-ack"
+              class="subnet-outside-ack"
+            >
+              <span class="subnet-confirm-text">{{ tr('我了解上列機器 IP 將位於範圍外') }}</span>
             </el-checkbox>
           </div>
         </div>
@@ -2310,6 +2407,18 @@ async function onConfirmDeleteSubnet() {
             <ul class="subnet-issue-list">
               <li v-for="(issue, idx) in createPreviewWarnings" :key="`cwarn-${idx}`">
                 <div>{{ formatIssueLine(issue) }}</div>
+                <div
+                  v-if="issue.code === 'USED_IP_OUTSIDE_RANGE'"
+                  class="subnet-outside-range-note"
+                  data-testid="create-subnet-outside-range-note"
+                >
+                  {{ outsideRangeText }}
+                </div>
+              </li>
+            </ul>
+            <ul v-if="createOutsideRangeRows.length" class="subnet-issue-list" data-testid="create-subnet-outside-range-rows">
+              <li v-for="row in createOutsideRangeRows" :key="`coutside-${row.ip}`" class="subnet-issue-ips mono">
+                {{ row.ip }}（{{ row.nodeName || tr('其他') }}）
               </li>
             </ul>
           </div>
@@ -2323,6 +2432,15 @@ async function onConfirmDeleteSubnet() {
               <span class="subnet-confirm-text">
                 {{ tr('我了解新增子網將在佈建網路建立新的 L3 網段，請確認交換器與閘道已配置對應路由') }}
               </span>
+            </el-checkbox>
+            <el-checkbox
+              v-if="createRequiresOutsideAck"
+              v-model="createOutsideAck"
+              :disabled="createSubmitting"
+              data-testid="create-subnet-outside-ack"
+              class="subnet-outside-ack"
+            >
+              <span class="subnet-confirm-text">{{ tr('我了解上列機器 IP 將位於範圍外') }}</span>
             </el-checkbox>
           </div>
         </div>
@@ -2928,6 +3046,14 @@ async function onConfirmDeleteSubnet() {
   white-space: normal;
   line-height: 1.45;
   color: var(--text);
+}
+.subnet-outside-ack {
+  margin-top: 4px;
+}
+.subnet-outside-range-note {
+  margin-top: 4px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
 }
 .subnet-delete-summary {
   display: flex;

@@ -314,13 +314,113 @@ class DeploySubnetTests(unittest.TestCase):
 
     def test_used_protected_and_outside_deploy_ip_warns_only(self):
         self.with_system_ports()
-        err=self.call('update',pools=[pool(14,20)])['result']['errors'][0]
-        self.assertEqual(err['ips'],['192.0.2.12','192.0.2.13'])
-        self.assertIn('A',err['message'])
+        preview=self.call('preview',pools=[pool(14,20)])['result']
+        self.assertTrue(preview['ok'],preview)
+        self.assertTrue(preview['requiresOutsideAck'])
+        warning=next(w for w in preview['warnings'] if w['code']=='USED_IP_OUTSIDE_RANGE')
+        self.assertEqual(warning['ips'],['192.0.2.12','192.0.2.13'])
+        self.assertEqual(warning['machines'],[dict(ip='192.0.2.12',nodeName='A'),dict(ip='192.0.2.13',nodeName='A')])
+        self.assertIn('A',warning['message'])
+        denied=self.call('update',pools=[pool(14,20)])['result']
+        self.assertEqual(denied['errors'][0]['code'],'OUTSIDE_RANGE_ACK_REQUIRED')
+        self.api.update_network_port_fixed_ips.assert_not_called()
         preview=self.call('preview')['result']
         self.assertTrue(preview['ok'])
         self.assertEqual(preview['warnings'][0]['ips'],['192.0.2.19'])
         self.api.update_subnet_settings.assert_not_called()
+
+    def test_ack_keeps_machine_ports_and_moves_only_system_ports(self):
+        self.with_system_ports()
+        self.mock_subnet_write()
+        original=deepcopy(self.api.network_ports.return_value[:4])
+        result=self.call('update',pools=[pool(14,20)],acknowledgeOutsideRange=True)['result']
+        self.assertTrue(result['ok'],result)
+        self.assertEqual(result['after'],[pool(14,18)])
+        self.assertEqual(result['systemIps'],dict(dhcp='192.0.2.19',metadata='192.0.2.20'))
+        self.assertEqual(self.api.network_ports.return_value[:4],original)
+        self.assertEqual([c.args[0] for c in self.api.update_network_port_fixed_ips.call_args_list],['dhcp','metadata'])
+        current=self.call('read')['view']
+        self.assertTrue(current['subnet']['systemPinned'])
+        preview=self.call('preview',pools=[pool(14,20)],expectedPoolsDigest=current['poolsDigest'])['result']
+        self.assertTrue(preview['ok'],preview)
+        self.assertFalse(preview['requiresOutsideAck'])
+
+    def test_occupancy_drift_between_preview_and_confirmation_stops_before_writing(self):
+        self.with_system_ports()
+        preview=self.call('preview',pools=[pool(14,20)])['result']
+        self.assertTrue(preview['requiresOutsideAck'])
+        self.api.network_ports.return_value[0]['fixed_ips'].append(dict(subnet_id='s',ip_address='192.0.2.11'))
+        result=self.call('update',pools=[pool(14,20)],acknowledgeOutsideRange=True)['result']
+        self.assertEqual(result['errors'][0]['code'],'POOLS_CHANGED')
+        self.api.update_subnet_settings.assert_not_called()
+        self.api.update_network_port_fixed_ips.assert_not_called()
+
+    def test_outside_range_warning_is_scoped_to_the_selected_subnet(self):
+        attrs=self.routed_secondary()
+        created=self.call('create',**attrs,gatewayIp='192.168.0.254')['result']
+        self.assertTrue(created['ok'],created)
+        sid=created['subnet']['id']
+        for port_id, subnet, ip in [('secondary-port',sid,'192.168.0.20'),('primary-port','s','192.168.2.12')]:
+            self.api.network_port_data[port_id]=dict(id=port_id,network_id='net',device_owner='baremetal',status='DOWN',
+                                                    fixed_ips=[dict(subnet_id=subnet,ip_address=ip)])
+        pools=[dict(start='192.168.0.21',end='192.168.0.29')]
+        old_ports=deepcopy({port_id:self.api.network_port_data[port_id] for port_id in ('secondary-port','primary-port')})
+        digest=self.call('read',subnetId=sid)['view']['poolsDigest']
+        args=dict(subnetId=sid,pools=pools,expectedPoolsDigest=digest)
+        preview=self.call('preview',**args)['result']
+        warning=next(w for w in preview['warnings'] if w['code']=='USED_IP_OUTSIDE_RANGE')
+        self.assertEqual(warning['machines'],[dict(ip='192.168.0.20',nodeName=None)])
+        result=self.call('update',**args,acknowledgeOutsideRange=True)['result']
+        self.assertTrue(result['ok'],result)
+        self.assertEqual({port_id:self.api.network_port_data[port_id] for port_id in old_ports},old_ports)
+
+    def test_batch_ip_worker_allows_a_current_address_outside_the_pool_to_move(self):
+        from test_batch_ip import BatchIpWorkerTests
+        fixture=BatchIpWorkerTests()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        subnet=fixture.api.subnet_data[fixture.profile['subnet']]
+        subnet['allocation_pools']=[dict(start='10.81.0.40',end='10.81.0.60')]
+        rejected=fixture.preview('10.81.0.70')
+        self.assertEqual(rejected['reason'],'IP_OUTSIDE_ALLOCATION_POOL')
+        preview=fixture.preview()
+        self.assertTrue(preview['ok'],preview)
+        self.assertEqual(preview['observation']['oldIp'],'10.81.0.15')
+        updated=fixture.execute(preview['observation'])
+        self.assertTrue(updated['ok'],updated)
+        self.assertEqual(updated['ip'],'10.81.0.51')
+
+    def test_network_ready_reuses_vif_outside_the_pool(self):
+        import remote
+        from test_batch_ip import BatchIpWorkerTests
+        from test_remote import inventory, node as ready_node
+        from jobengine import JobEngine
+        from uuid import uuid4
+
+        fixture=BatchIpWorkerTests()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        p=dict(fixture.profile,kernel='SYN-K',ramdisk='SYN-R',storageApproval={},disks=[
+            dict(wwn='eui.synthetic',serial='SYN',model='SYN NVMe',transport='nvme',size_bytes=10**12)])
+        api=fixture.api
+        api.subnet_data[p['subnet']]['allocation_pools']=[dict(start='10.81.0.40',end='10.81.0.60')]
+        live=ready_node(p)
+        api.node_data[p['nodeUuid']]['driver_info'].update(live.pop('driver_info'))
+        api.node_data[p['nodeUuid']].update(live)
+        api.network_port_data[fixture.vif].update(port_security_enabled=False,security_group_ids=[])
+        fixed=deepcopy(api.network_port_data[fixture.vif]['fixed_ips'])
+        engine=JobEngine(Path(fixture.temp.name)/'ready.sqlite',runs_dir=Path(fixture.temp.name)/'runs')
+        self.addCleanup(engine.close)
+        args=dict(api=api,engine=engine,emit=lambda _: None)
+        expected=remote.run(dict(action='snapshot',profile=p),**args)
+        self.assertTrue(expected['ok'],expected)
+        with patch.object(remote,'tools'),patch.object(remote,'ensure_ipa'):
+            result=remote.run(dict(action='ready',profile=p,inventory=inventory(p),expected=expected['snapshot'],
+                                   jobId=str(uuid4()),authorized=True,exclusiveWindow=True),**args)
+        self.assertTrue(result['ok'],result)
+        self.assertEqual(result['result']['vif'],fixture.vif)
+        self.assertEqual(api.network_port_data[fixture.vif]['fixed_ips'],fixed)
+        self.assertEqual(fixture.mutations(),['set_node_provision_state'])
 
     def test_digest_drift_and_wrong_subnet(self):
         self.subnet['allocation_pools']=[pool(10,21)]

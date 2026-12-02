@@ -135,6 +135,9 @@ export interface DeploySubnetPoolsRequest {
   dnsNameservers?: string[]
   expectedPoolsDigest: string
   confirmed: true
+  // T199: sent (true) only when the preview warned USED_IP_OUTSIDE_RANGE and
+  // the operator ticked the outside-range acknowledgement.
+  acknowledgeOutsideRange?: true
 }
 
 export interface DeploySubnetCreateRequest {
@@ -144,6 +147,8 @@ export interface DeploySubnetCreateRequest {
   gatewayIp?: string | null
   dnsNameservers?: string[]
   confirmed?: boolean
+  // T199: same rule as the pools update request.
+  acknowledgeOutsideRange?: true
 }
 
 export interface DeploySubnetCreateResult {
@@ -154,6 +159,8 @@ export interface DeploySubnetCreateResult {
   netmask?: string
   usage: DeploySubnetUsage
   poolsDigest?: string
+  // T199: true when the create preview warns USED_IP_OUTSIDE_RANGE.
+  requiresOutsideAck?: boolean
 }
 
 export interface DeploySubnetDeleteRequest {
@@ -171,6 +178,14 @@ export interface DeploySubnetPoolIssue {
   code: string
   message: string
   ips?: string[]
+  // T199: USED_IP_OUTSIDE_RANGE carries the affected machine per IP.
+  machines?: Array<{ ip: string; nodeName: string | null }>
+}
+
+// T199: the OUTSIDE_RANGE warning row, unpacked for display.
+export interface DeploySubnetOutsideRangeRow {
+  ip: string
+  nodeName: string | null
 }
 
 export interface DeploySubnetPreviewSnapshot {
@@ -205,6 +220,9 @@ export interface DeploySubnetPoolsPreviewResponse {
   // reserved system-port IPs (server-computed; optional until the backend lands).
   afterOperatorPools?: DeploySubnetPool[]
   systemIps?: DeploySubnetSystemIps | null
+  // T199: true when the preview warns USED_IP_OUTSIDE_RANGE; the submit must
+  // then carry acknowledgeOutsideRange: true.
+  requiresOutsideAck?: boolean
   usage: DeploySubnetUsage
 }
 

@@ -139,6 +139,15 @@ test('subnet create: preview has no audit, write needs confirmation and stores v
   assert.equal(fleet.claimed,false)
 })
 
+test('a secondary subnet accepts and forwards acknowledgement when no existing IP is excluded',async t=>{
+  const {service,calls}=fixture(t)
+  const body={name:'rack-b',cidr:'203.0.113.0/26',pools:[{start:'203.0.113.10',end:'203.0.113.14'}],
+    confirmed:true,acknowledgeOutsideRange:true}
+  const result=await service.createSubnet(body,'tester',true)
+  assert.equal(result.ok,true)
+  assert.equal(calls.find(call=>call.action==='deploy-subnet-create').payload.acknowledgeOutsideRange,true)
+})
+
 test('subnet create is fenced by running work and records uncertain transport without replay',async t=>{
   const {service,fleet,calls,db}=fixture(t)
   const body={name:'rack-b',cidr:'203.0.113.0/26',pools:[{start:'203.0.113.10',end:'203.0.113.14'}],confirmed:true}

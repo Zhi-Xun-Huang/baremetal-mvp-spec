@@ -190,6 +190,8 @@ async function setupApi(page: Page, initialSubnet = subnetFixture()) {
     deletePortHandler: null as null | ((portId: string, body: Record<string, unknown>) => { status: number; json: unknown }),
     pinPreviewHandler: null as null | ((body: Record<string, unknown>) => { status: number; json: unknown }),
     pinHandler: null as null | ((body: Record<string, unknown>) => { status: number; json: unknown }),
+    subnetsPreviewHandler: null as null | ((body: Record<string, unknown>) => { status: number; json: unknown }),
+    subnetsCreateHandler: null as null | ((body: Record<string, unknown>) => { status: number; json: unknown }),
   }
 
   await page.route('**/demo-api/**', async route => {
@@ -301,6 +303,17 @@ async function setupApi(page: Page, initialSubnet = subnetFixture()) {
       return
     }
     if (path === 'network/deploy-subnet/subnets/preview' || path === 'network/deploy-subnet/subnets') {
+      const isCreateWrite = path === 'network/deploy-subnet/subnets'
+      if (control.subnetsPreviewHandler && !isCreateWrite) {
+        const res = control.subnetsPreviewHandler(body as Record<string, unknown>)
+        await route.fulfill({ status: res.status, json: res.json })
+        return
+      }
+      if (control.subnetsCreateHandler && isCreateWrite) {
+        const res = control.subnetsCreateHandler(body as Record<string, unknown>)
+        await route.fulfill({ status: res.status, json: res.json })
+        return
+      }
       const reqBody = body as { name: string; cidr: string; pools: Array<{ start: string; end: string }>; gatewayIp?: string | null; dnsNameservers?: string[] }
       const write = path === 'network/deploy-subnet/subnets'
       const res = {
@@ -1318,4 +1331,227 @@ test('T197 controller VIP shows in subnet detail and CONTROLLER_VIP_IN_POOL gets
   await expect(dialog.getByTestId('preview-errors')).toContainText('控制節點 VIP：192.168.2.24')
   await expect(dialog.getByTestId('preview-errors')).toContainText('分配範圍不可包含控制節點 VIP')
   await expect(dialog.getByTestId('deploy-subnet-submit')).toBeDisabled()
+})
+
+/* ---------- T199: allow IPs outside the range (ack interface) ---------- */
+
+function outsideRangePreviewBody(control: { subnet: DeploySubnetResponse }) {
+  return {
+    ok: true,
+    errors: [],
+    warnings: [{
+      code: 'USED_IP_OUTSIDE_RANGE',
+      message: '已使用位址將位於新分配範圍外：10.20.0.10（SYN-GPU-01）、10.20.0.88（SYN-GPU-02）',
+      ips: ['10.20.0.10', '10.20.0.88'],
+      machines: [
+        { ip: '10.20.0.10', nodeName: 'SYN-GPU-01' },
+        { ip: '10.20.0.88', nodeName: 'SYN-GPU-02' },
+      ],
+    }],
+    before: control.subnet.subnet.allocationPools,
+    after: control.subnet.subnet.allocationPools,
+    requiresOutsideAck: true,
+    usage: control.subnet.usage,
+  }
+}
+
+test('T199 outside-range warning shows rows and note; submit gated on the ack; payload carries acknowledgeOutsideRange', async ({ page }) => {
+  const { requests, control } = await setupApi(page)
+  control.previewHandler = () => ({ status: 200, json: outsideRangePreviewBody(control) })
+
+  await page.goto('/')
+  await page.getByTestId('tab-network').click()
+  await page.getByTestId('deploy-subnet-edit-open').click()
+  const dialog = page.getByTestId('deploy-subnet-edit-dialog')
+  await dialog.getByTestId('deploy-subnet-preview').click()
+
+  // Yellow warning box with the per-machine rows and the fixed explanation.
+  await expect(dialog.getByTestId('preview-warnings')).toContainText('USED_IP_OUTSIDE_RANGE')
+  await expect(dialog.getByTestId('preview-outside-range-note')).toContainText('這些機器的 IP 將位於新範圍外。Neutron 會保留其 port 與 DHCP 位址')
+  await expect(page.getByTestId('preview-outside-range-rows')).toContainText('10.20.0.10（SYN-GPU-01）')
+  await expect(page.getByTestId('preview-outside-range-rows')).toContainText('10.20.0.88（SYN-GPU-02）')
+
+  // Submit gated: base consent alone is not enough; the outside-ack is required.
+  await dialog.getByTestId('deploy-subnet-confirm-checkbox').click()
+  await expect(dialog.getByTestId('deploy-subnet-submit')).toBeDisabled()
+  await dialog.getByTestId('deploy-subnet-outside-ack').click()
+  await expect(dialog.getByTestId('deploy-subnet-submit')).toBeEnabled()
+
+  const subnetLoadsBefore = requests.filter(r => r.path === 'network/deploy-subnet').length
+  await dialog.getByTestId('deploy-subnet-submit').click()
+  await expect(dialog).toBeHidden()
+
+  const applyCall = requests.find(r => r.method === 'POST' && r.path === 'network/deploy-subnet/pools')!
+  expect(applyCall.body).toEqual({
+    pools: control.subnet.subnet.allocationPools,
+    expectedPoolsDigest: 'digest-v1-aaaa',
+    confirmed: true,
+    acknowledgeOutsideRange: true,
+  })
+  expect(Object.keys(applyCall.body as Record<string, unknown>)).toContain('acknowledgeOutsideRange')
+  await expect.poll(() => requests.filter(r => r.path === 'network/deploy-subnet').length).toBeGreaterThan(subnetLoadsBefore)
+})
+
+test('T199 without the outside-range warning the payload omits acknowledgeOutsideRange and no ack box shows', async ({ page }) => {
+  const { requests, control } = await setupApi(page)
+  control.previewHandler = () => ({
+    status: 200,
+    json: {
+      ok: true,
+      errors: [],
+      warnings: [{ code: 'USED_IP_OUTSIDE_POOL', message: '部分已使用 IP 不在新範圍內', ips: ['10.20.0.88'] }],
+      before: control.subnet.subnet.allocationPools,
+      after: control.subnet.subnet.allocationPools,
+      usage: control.subnet.usage,
+    },
+  })
+
+  await page.goto('/')
+  await page.getByTestId('tab-network').click()
+  await page.getByTestId('deploy-subnet-edit-open').click()
+  const dialog = page.getByTestId('deploy-subnet-edit-dialog')
+  await dialog.getByTestId('deploy-subnet-preview').click()
+
+  // Regular warning renders; no outside-range note/rows/ack box.
+  await expect(dialog.getByTestId('preview-warnings')).toContainText('部分已使用 IP 不在新範圍內')
+  await expect(dialog.getByTestId('preview-outside-range-note')).toHaveCount(0)
+  await expect(page.getByTestId('preview-outside-range-rows')).toHaveCount(0)
+  await expect(dialog.getByTestId('deploy-subnet-outside-ack')).toHaveCount(0)
+
+  await dialog.getByTestId('deploy-subnet-confirm-checkbox').click()
+  await dialog.getByTestId('deploy-subnet-submit').click()
+  await expect(dialog).toBeHidden()
+  const applyCall = requests.find(r => r.method === 'POST' && r.path === 'network/deploy-subnet/pools')!
+  expect(Object.keys(applyCall.body as Record<string, unknown>)).not.toContain('acknowledgeOutsideRange')
+})
+
+test('T199 OUTSIDE_RANGE_ACK_REQUIRED error from the server shows its Chinese explanation', async ({ page }) => {
+  const { control } = await setupApi(page)
+  control.previewHandler = () => ({ status: 200, json: outsideRangePreviewBody(control) })
+  control.applyHandler = () => ({
+    status: 409,
+    json: {
+      ok: false,
+      errors: [{ code: 'OUTSIDE_RANGE_ACK_REQUIRED', message: '請確認保留位於新分配範圍外的已使用位址' }],
+      warnings: [],
+      before: control.subnet.subnet.allocationPools,
+      after: control.subnet.subnet.allocationPools,
+      usage: control.subnet.usage,
+    },
+  })
+
+  await page.goto('/')
+  await page.getByTestId('tab-network').click()
+  await page.getByTestId('deploy-subnet-edit-open').click()
+  const dialog = page.getByTestId('deploy-subnet-edit-dialog')
+  await dialog.getByTestId('deploy-subnet-preview').click()
+  await dialog.getByTestId('deploy-subnet-confirm-checkbox').click()
+  await dialog.getByTestId('deploy-subnet-outside-ack').click()
+  await dialog.getByTestId('deploy-subnet-submit').click()
+
+  // The structured 409 lands in the preview errors (existing behaviour for
+  // ok:false apply responses), showing the fixed code with its message.
+  await expect(dialog.getByTestId('preview-errors')).toContainText('OUTSIDE_RANGE_ACK_REQUIRED')
+  await expect(dialog.getByTestId('preview-errors')).toContainText('請確認保留位於新分配範圍外的已使用位址')
+  await expect(dialog).toBeVisible()
+})
+
+test('T199 create flow: outside-range warning rows, ack gate, payload carries the field; English 390px clean', async ({ page }) => {
+  const { control } = await setupApi(page)
+  const createCalls: Array<Record<string, unknown>> = []
+  await page.goto('/')
+  await page.getByTestId('tab-network').click()
+  await page.getByTestId('deploy-subnet-create-open').click()
+  await page.getByTestId('create-subnet-name').fill('tenant-d-subnet')
+  await page.getByTestId('create-subnet-cidr').fill('10.20.50.0/24')
+  await page.getByTestId('create-pool-start-0').fill('10.20.50.10')
+  await page.getByTestId('create-pool-end-0').fill('10.20.50.60')
+
+  control.subnetsPreviewHandler = () => ({
+    status: 200,
+    json: {
+      ok: true,
+      errors: [],
+      warnings: [{
+        code: 'USED_IP_OUTSIDE_RANGE',
+        message: '已使用位址將位於新分配範圍外：10.20.50.10（SYN-GPU-01）',
+        ips: ['10.20.50.10'],
+        machines: [{ ip: '10.20.50.10', nodeName: 'SYN-GPU-01' }],
+      }],
+      subnet: {
+        id: '', name: 'tenant-d-subnet', cidr: '10.20.50.0/24', gatewayIp: null,
+        dnsNameservers: [], ipVersion: 4,
+        allocationPools: [{ start: '10.20.50.10', end: '10.20.50.60' }], isPrimary: false,
+      },
+      netmask: '255.255.255.0',
+      usage: { poolSize: 49, used: 0, free: 49 },
+      requiresOutsideAck: true,
+    },
+  })
+  await page.getByTestId('create-subnet-preview').click()
+
+  await expect(page.getByTestId('create-subnet-preview-warnings')).toContainText('USED_IP_OUTSIDE_RANGE')
+  await expect(page.getByTestId('create-subnet-outside-range-note')).toContainText('這些機器的 IP 將位於新範圍外')
+  await expect(page.getByTestId('create-subnet-outside-range-rows')).toContainText('10.20.50.10（SYN-GPU-01）')
+  await expect(page.getByTestId('create-subnet-submit')).toBeDisabled()
+
+  await page.getByTestId('create-subnet-confirm-checkbox').click()
+  await expect(page.getByTestId('create-subnet-submit')).toBeDisabled()
+  await page.getByTestId('create-subnet-outside-ack').click()
+  await expect(page.getByTestId('create-subnet-submit')).toBeEnabled()
+
+  control.subnetsCreateHandler = (body: Record<string, unknown>) => {
+    createCalls.push(structuredClone(body))
+    return { status: 201, json: { ok: true, errors: [], warnings: [] } }
+  }
+  await page.getByTestId('create-subnet-submit').click()
+  await expect(page.getByTestId('deploy-subnet-create-dialog')).toBeHidden()
+  expect(createCalls[0]).toEqual({
+    name: 'tenant-d-subnet',
+    cidr: '10.20.50.0/24',
+    pools: [{ start: '10.20.50.10', end: '10.20.50.60' }],
+    gatewayIp: null,
+    dnsNameservers: [],
+    confirmed: true,
+    acknowledgeOutsideRange: true,
+  })
+
+  // English + 390px dark: the create dialog has no Chinese left and fits.
+  // The EN preview uses an English synthetic backend message so the no-Han
+  // assertion covers the whole dialog (backend strings are data, not UI).
+  await page.getByTestId('language-toggle').click()
+  await page.getByTestId('theme-toggle').click()
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.getByTestId('deploy-subnet-create-open').click()
+  await page.getByTestId('create-subnet-name').fill('tenant-e-subnet')
+  await page.getByTestId('create-subnet-cidr').fill('10.20.60.0/24')
+  await page.getByTestId('create-pool-start-0').fill('10.20.60.10')
+  await page.getByTestId('create-pool-end-0').fill('10.20.60.60')
+  control.subnetsPreviewHandler = () => ({
+    status: 200,
+    json: {
+      ok: true,
+      errors: [],
+      warnings: [{
+        code: 'USED_IP_OUTSIDE_RANGE',
+        message: 'In-use addresses will sit outside the new allocation pools: 10.20.50.10 (SYN-GPU-01)',
+        ips: ['10.20.50.10'],
+        machines: [{ ip: '10.20.50.10', nodeName: 'SYN-GPU-01' }],
+      }],
+      subnet: {
+        id: '', name: 'tenant-e-subnet', cidr: '10.20.60.0/24', gatewayIp: null,
+        dnsNameservers: [], ipVersion: 4,
+        allocationPools: [{ start: '10.20.60.10', end: '10.20.60.60' }], isPrimary: false,
+      },
+      netmask: '255.255.255.0',
+      usage: { poolSize: 49, used: 0, free: 49 },
+      requiresOutsideAck: true,
+    },
+  })
+  await page.getByTestId('create-subnet-preview').click()
+  await expect(page.getByTestId('create-subnet-outside-range-note')).toContainText('These machines\' IPs will sit outside the new range')
+  await expect(page.getByTestId('create-subnet-outside-range-rows')).toContainText('10.20.50.10（SYN-GPU-01）')
+  const dialogText = (await page.getByTestId('deploy-subnet-create-dialog').innerText()).trim()
+  expect(dialogText).not.toMatch(/[一-鿿]/)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(391)
 })

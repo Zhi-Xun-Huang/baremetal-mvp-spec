@@ -116,6 +116,35 @@ test('pin rejection retains the planned system IPs and HTTP status in audit with
   assert.deepEqual(JSON.parse(audit.after_settings).systemIps,systemIps)
 })
 
+test('subnet update requires outside-range acknowledgement and records the retained IPs',async t=>{
+  const {fleet,service,calls,db}=fixture(t)
+  const invoke=fleet.legacy.bridge.invoke
+  const ips=['192.0.2.10']
+  const warning={code:'USED_IP_OUTSIDE_RANGE',message:'既有位址會留在分配範圍外',ips,
+    machines:[{ip:ips[0],nodeName:'lab'}]}
+  fleet.legacy.bridge.invoke=async (action,payload)=>{
+    if (action==='deploy-subnet-update') assert.equal(payload.acknowledgeOutsideRange,true)
+    const reply=await invoke(action,payload)
+    Object.assign(reply.result,{requiresOutsideAck:true,warnings:[warning]})
+    return reply
+  }
+  const preview=await service.check(input,'tester',false)
+  assert.equal(preview.ok,true)
+  assert.equal(preview.requiresOutsideAck,true)
+  assert.deepEqual(preview.warnings,[warning])
+  for (const ack of [undefined,false,'true']) {
+    const result=await service.check({...input,acknowledgeOutsideRange:ack},'tester',true)
+    assert.equal(result.errors[0].code,'OUTSIDE_RANGE_ACK_REQUIRED')
+  }
+  assert.ok(!calls.includes('deploy-subnet-update'))
+  const result=await service.check({...input,acknowledgeOutsideRange:true},'tester',true)
+  assert.equal(result.ok,true)
+  assert.equal(calls.filter(action=>action==='deploy-subnet-update').length,1)
+  const audit=db.prepare('SELECT result,after_settings FROM deploy_subnet_audit ORDER BY id DESC LIMIT 1').get()
+  assert.equal(audit.result,'verified')
+  assert.deepEqual(JSON.parse(audit.after_settings).outsideRangeIps,ips)
+})
+
 test('unfinished batch, auto chain and unverified node each block the SDK write',async t=>{
   const {service,db,calls,fleet}=fixture(t)
   db.exec('CREATE TABLE batch_runs(status TEXT); CREATE TABLE batch_auto_chains(phase TEXT)')
