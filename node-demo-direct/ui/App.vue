@@ -60,6 +60,7 @@ import BatchCycleDialog from './components/BatchCycleDialog.vue'
 import BatchProgressBoard from './components/BatchProgressBoard.vue'
 import BatchAutoDeployDialog from './components/BatchAutoDeployDialog.vue'
 import BatchAutoDeployProgress from './components/BatchAutoDeployProgress.vue'
+import MachineSelectBar from './components/MachineSelectBar.vue'
 import { writeBatchWorkset } from './batch/workset'
 import {machineRemovalApi,onboardingApi,storageApprovalApi} from './onboarding-client'
 
@@ -560,15 +561,15 @@ interface BatchStepDef {
   label?: string
   ariaLabel?: string
   title?: string
-  autoMode?: boolean // also shown in auto mode (Q3: new-machine setup plus 7, 8 and new cycle)
+  autoMode?: boolean // also shown in auto mode: 7, 8 and new cycle (Q3 setup buttons removed by operator decision)
   countsForTab?: boolean // keeps the batch tab visible on its own
   loadsCatalog?: boolean // needs the image list and default ConfigDrive template
   local?: boolean // synchronous local write: closing refreshes state instead of a batch run
 }
 const BATCH_STEPS: BatchStepDef[] = [
-  { id: 'batchPrepare', capability: 'batchPrepare', step: 2, testId: 'batch-prepare-open', label: '批次回收至可管理', ariaLabel: '第 2 步：批次回收至可管理', title: '第 2 步：把機器退回 manageable；已部署的機器請用批次退役回收', autoMode: true, countsForTab: true },
-  { id: 'batchInspect', capability: 'batchInspect', step: 3, testId: 'batch-inspect-open', label: '批次盤點', ariaLabel: '第 3 步：批次盤點', title: '第 3 步：批次盤點', autoMode: true, countsForTab: true },
-  { id: 'batchApprove', capability: 'batchApprove', testId: 'batch-approve-open', label: '3b 批次磁碟核定', ariaLabel: '3b 批次磁碟核定（非編號生命週期步驟）', title: '3b 批次磁碟核定：把每台本次盤點的完整磁碟集合寫入核定紀錄；不擦除、不開關機', autoMode: true, local: true },
+  { id: 'batchPrepare', capability: 'batchPrepare', step: 2, testId: 'batch-prepare-open', label: '批次回收至可管理', ariaLabel: '第 2 步：批次回收至可管理', title: '第 2 步：把機器退回 manageable；已部署的機器請用批次退役回收', countsForTab: true },
+  { id: 'batchInspect', capability: 'batchInspect', step: 3, testId: 'batch-inspect-open', label: '批次盤點', ariaLabel: '第 3 步：批次盤點', title: '第 3 步：批次盤點', countsForTab: true },
+  { id: 'batchApprove', capability: 'batchApprove', testId: 'batch-approve-open', label: '3b 批次磁碟核定', ariaLabel: '3b 批次磁碟核定（非編號生命週期步驟）', title: '3b 批次磁碟核定：把每台本次盤點的完整磁碟集合寫入核定紀錄；不擦除、不開關機', local: true },
   { id: 'batchErase', capability: 'batchErase', step: 4, testId: 'batch-erase-open', label: '批次擦除', ariaLabel: '第 4 步：批次擦除', title: '第 4 步：批次擦除', countsForTab: true },
   { id: 'batchIp', capability: 'batchIp', testId: 'batch-ip-open', label: '批次設定部署 IP', ariaLabel: '批次設定部署 IP（非生命週期步驟）', title: '批次設定部署 IP（不重擦、不重新盤點；改 IP 後需重新做網路準備）' },
   { id: 'batchReady', capability: 'batchReady', step: 5, testId: 'batch-ready-open', label: '批次網路準備', ariaLabel: '第 5 步：批次網路準備', title: '第 5 步：批次網路準備', countsForTab: true },
@@ -1839,9 +1840,15 @@ function fmtDiskSize(bytes: number): string {
           <section v-if="state.fleetEnabled || machine" v-show="showMachineCard" class="machine-card" :class="{ 'is-collapsed': !machineCardOpen }" data-testid="machine-card">
         <div class="panel-head machine-card-head">
           <h3>{{ tr('操作機器') }}</h3>
-          <el-select v-if="state.fleetEnabled" :model-value="state.machine.id" :aria-label="tr('操作機器')" class="machine-select" :disabled="switchBusy" @change="onSelectMachine">
-            <el-option v-for="asset in state.assets" :key="asset.machine.id" :label="asset.machine.name" :value="asset.machine.id" />
-          </el-select>
+          <MachineSelectBar
+            v-if="state.fleetEnabled"
+            class="machine-select"
+            :assets="state.assets"
+            :current-machine-id="activeAssetId"
+            :fleet-blockers="state.fleetBlockers"
+            :disabled="switchBusy"
+            @select-node="onSelectMachine"
+          />
           <span v-else-if="machine && !machineCardOpen" class="machine-compact-name">{{ machine.name }}</span>
           <div v-if="machine && !machineCardOpen" class="machine-status machine-status-compact" data-testid="machine-compact-status">
             <el-tag type="primary" effect="light">{{ tr('佈建狀態：') }}{{ machine.provisionState }}</el-tag>

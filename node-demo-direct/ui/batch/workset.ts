@@ -54,3 +54,17 @@ export function applyInitialSelection(
   }
   selectedNodeMap.value = next
 }
+
+// D1 MachineSelectBar helper: returns the IDs of all fleet assets sharing the
+// currently viewed machine's provisionState (fleet state has no per-machine
+// stage breakdown).
+export function sameProvisionStateIds(
+  assets: ReadonlyArray<{ machine: { id: string; provisionState: string } }>,
+  currentMachineId: string,
+): string[] {
+  const current = assets.find(a => a.machine.id === currentMachineId)
+  if (!current) return []
+  return assets
+    .filter(a => a.machine.provisionState === current.machine.provisionState)
+    .map(a => a.machine.id)
+}

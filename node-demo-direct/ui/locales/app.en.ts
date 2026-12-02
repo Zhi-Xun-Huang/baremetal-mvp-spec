@@ -355,6 +355,18 @@ const messages: Record<string, string> = {
   '下一步：批次驗收（帶入 {count} 台成功機器）': 'Next: batch acceptance (carries {count} succeeded machines)',
   '部署完成，待交付驗收（可用「第 7 步：批次驗收」整批處理；送出前請逐台透過 KVM／OS 查證）。': 'Deployed; awaiting handover acceptance (use "Step 7: Batch acceptance" for the whole batch; verify each machine via KVM/OS before submitting).',
   '部署完成的機器仍待人工驗收': 'Deployed machines still await manual acceptance',
+  // D1 MachineSelectBar
+  '機器選擇列': 'Machine selection bar',
+  '已勾選 {count} / {total} 台': '{count} / {total} selected',
+  '全選': 'Select all',
+  '選取同狀態的機器': 'Select same state',
+  '清除': 'Clear',
+  '待核對': 'Pending check',
+  '唯讀': 'Read-only',
+  '顯示全部（共 {count} 台）': 'Show all ({count} total)',
+  '收合清單': 'Collapse list',
+  '勾選操作對象：{name}': 'Select target machine: {name}',
+  '切換檢視：{name}': 'View machine: {name}',
 }
 
 export default messages
