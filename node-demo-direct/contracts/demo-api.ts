@@ -320,7 +320,7 @@ export interface DeploySubnetView {
   subnets?:DeploySubnetSummary[]
   configDrive:{gateway:string|null;dns:string[];netmask:string;source:'database'|'environment'}
   warnings:DeploySubnetIssue[]
-  subnet:DeploySubnetOperatorPools & {id:string; name:string; cidr:string; gatewayIp:string|null; dnsNameservers:string[]; ipVersion:number; allocationPools:DeploySubnetPool[]; isPrimary?:boolean}
+  subnet:DeploySubnetOperatorPools & {id:string; name:string; cidr:string; gatewayIp:string|null; dnsNameservers:string[]; ipVersion:number; allocationPools:DeploySubnetPool[]; isPrimary?:boolean; hostRoutes?:Array<{destination:string;nexthop:string}>}
   poolsDigest:string
   usage:DeploySubnetUsage
   ports:{ip:string; subnetId?:string; portId:string; deviceOwner:string; deviceId:string; name:string; status:string; machine:{nodeUuid:string;nodeName:string}|null; inPool:boolean; deletable:boolean; deleteBlockReason:string|null}[]

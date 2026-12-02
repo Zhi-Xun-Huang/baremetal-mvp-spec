@@ -36,6 +36,39 @@ def wire(ranges):
     return [{'start': str(start), 'end': str(end)} for start, end in ranges]
 
 
+def sibling_prefixes(cidr, sibling_cidrs):
+    target = ipaddress.IPv4Network(cidr)
+    prefixes = set()
+    for value in sibling_cidrs:
+        network = ipaddress.IPv4Network(value)
+        if network != target:
+            prefixes.update(network.subnets(prefixlen_diff=1) if network.prefixlen < 32 else [network])
+    return sorted(prefixes, key=lambda net: (net.network_address, net.prefixlen))
+
+
+def sibling_host_routes(cidr, gateway_ip, sibling_cidrs):
+    if not gateway_ip:
+        return []
+    nexthop = str(address(gateway_ip))
+    return [dict(destination=str(net), nexthop=nexthop) for net in sibling_prefixes(cidr, sibling_cidrs)]
+
+
+def normalize_host_routes(rows):
+    pairs = {(ipaddress.ip_network(row['destination'], strict=False), ipaddress.ip_address(row['nexthop']))
+             for row in rows or []}
+    ordered = sorted(pairs, key=lambda pair: (pair[0].version, int(pair[0].network_address), pair[0].prefixlen,
+                                              pair[1].version, int(pair[1])))
+    return [dict(destination=str(network), nexthop=str(hop)) for network, hop in ordered]
+
+
+def updated_host_routes(view, gateway):
+    subnet = view['subnet']
+    cidrs = [s['cidr'] for s in view['subnets'] if s['id'] != subnet['id']]
+    generated_destinations = {str(net) for net in sibling_prefixes(subnet['cidr'], cidrs)}
+    custom = [row for row in subnet['hostRoutes'] if row['destination'] not in generated_destinations]
+    return normalize_host_routes([*custom, *sibling_host_routes(subnet['cidr'], gateway, cidrs)])
+
+
 def contains(ranges, ip):
     try:
         point = address(ip)
@@ -205,6 +238,7 @@ def observe(api, profile, machines, *, selected_subnet_id=None, show_delete=Fals
                 local_ports.append(row)
     view = dict(subnet=dict(id=subnet['id'], name=subnet.get('name') or '', cidr=str(cidr),
                             gatewayIp=subnet['gateway_ip'], dnsNameservers=subnet['dns_nameservers'],
+                            hostRoutes=normalize_host_routes(subnet.get('host_routes')),
                             isPrimary=target==primary, ipVersion=4, allocationPools=pools, **system_view(ranges, systems, cidr)),
                 poolsDigest=digest, netmask=str(cidr.netmask), usage=usage(ranges, local_ports), ports=ports,
                 machines=[{**{k:m[k] for k in ('nodeUuid','nodeName','deployIp','bmcAddress')},
@@ -280,7 +314,8 @@ def validate(view, ports, request):
         raw = machine['bmcAddress']
         if raw:
             reserved.add(urlsplit(raw if '://' in raw else '//'+raw).hostname)
-    if gw is not None or "gatewayIp" in request:
+    # A secondary subnet may explicitly remove its gateway and its generated routes.
+    if gw is not None or ('gatewayIp' in request and subnet.get('isPrimary', True)):
         try:
             if address(gw) not in cidr or gw in reserved or contains(ranges,gw):
                 raise ValueError
@@ -471,9 +506,11 @@ def create(api,profile,req,view):
         return failure('CONFIRMATION_REQUIRED')
     progress = []
     try:
+        expected_routes = sibling_host_routes(network, gw, [s['cidr'] for s in view['subnets']])
+        subnet['hostRoutes'] = expected_routes
         created = api.create_subnet(name=name, network_id=profile['network'], project_id=profile['project'], ip_version=4,
             cidr=str(network), allocation_pools=subnet['allocationPools'], gateway_ip=gw, dns_nameservers=dns,
-            enable_dhcp=True, service_types=list(STATIC_SERVICE_TYPES))
+            host_routes=expected_routes, enable_dhcp=True, service_types=list(STATIC_SERVICE_TYPES))
         result['subnet'] = {**subnet, 'id': created['id']}
         actual = api.get_subnet(created['id'])
         if (set(actual.get('service_types') or ()) != set(STATIC_SERVICE_TYPES)
@@ -481,11 +518,12 @@ def create(api,profile,req,view):
                 or actual.get('enable_dhcp', actual.get('is_dhcp_enabled')) is not True
                 or actual.get('project_id') != profile['project'] or actual.get('network_id') != profile['network']
                 or actual.get('cidr') != str(network)
+                or normalize_host_routes(actual.get('host_routes')) != expected_routes
                 or wire(canonical(actual['allocation_pools'])) != result['after']):
             raise PinStop('SYSTEM_PORT_PIN_UNCERTAIN', '新建子網回讀不符，請重新讀取')
         progress.append('pool')
         latest = wait_for_system_ports(api, profile, req, created['id'])
-        verify_pool_readback(latest, result, check)
+        verify_pool_readback(latest, result, check, expected_routes)
         moves = plan_port_moves(latest, result, req)
         execute_port_moves(api, latest, result, moves, progress, profile['network'])
         latest, _, _ = observe(api, profile, req['machines'], selected_subnet_id=created['id'])
@@ -547,16 +585,21 @@ def handle(api, profile, request, update_settings):
         before = {'name': view['subnet']['name'], 'allocation_pools': result['before'],
                   'gateway_ip': view['subnet']['gatewayIp'], 'dns_nameservers': view['subnet']['dnsNameservers']}
         changes = {key: value for key, value in desired.items() if before[key] != value}
+        expected_routes = None
+        if action == 'deploy-subnet-update' and not view['subnet']['isPrimary']:
+            expected_routes = updated_host_routes(view, desired['gateway_ip'])
+            if expected_routes != view['subnet']['hostRoutes']:
+                changes['host_routes'] = expected_routes
         # Fence the revision even if the pool did not change but port writes are required.
         if changes or moves:
             update_settings(changes or {'allocation_pools': result['after']}, revision)
         latest, _, _ = observe(api, profile, request['machines'], selected_subnet_id=request.get('subnetId'))
-        verify_pool_readback(latest, result, request)
+        verify_pool_readback(latest, result, request, expected_routes)
         progress.append('pool')
         execute_port_moves(api, view, result, moves, progress, profile['network'])
         if moves:
             latest, _, _ = observe(api, profile, request['machines'], selected_subnet_id=request.get('subnetId'))
-            verify_pool_readback(latest, result, request)
+            verify_pool_readback(latest, result, request, expected_routes)
         if not pinned_as_requested(latest, result):
             raise PinStop('SYSTEM_PORT_PIN_UNCERTAIN', '系統 port 最終位址回讀不符')
         verified = {**result, 'poolsDigest': latest['poolsDigest'], 'usage': latest['usage']}
@@ -574,8 +617,10 @@ def handle(api, profile, request, update_settings):
         return pin_failed(result, progress, 'SYSTEM_PORT_PIN_UNCERTAIN', '修改結果需核對，請重新讀取子網')
 
 
-def verify_pool_readback(view, result, request):
+def verify_pool_readback(view, result, request, expected_routes=None):
     subnet = view['subnet']
+    if expected_routes is not None and subnet['hostRoutes'] != expected_routes:
+        raise PinStop('SYSTEM_PORT_PIN_UNCERTAIN', '子網 host routes 回讀不符，請重新讀取')
     before = canonical(result['before'])
     excluded = any(p['deviceOwner'] not in SYSTEM_OWNERS and not p['inPool'] and contains(before, p['ip'])
                    for p in view['ports'])

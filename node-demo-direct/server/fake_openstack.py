@@ -218,7 +218,8 @@ class FakeOpenStack:
     def create_subnet(self, **attrs):
         def create():
             from uuid import uuid4
-            subnet = dict(attrs,id=str(uuid4()),revision_number=0)
+            subnet = dict(deepcopy(attrs), id=str(uuid4()), revision_number=0)
+            subnet.setdefault('host_routes', [])
             self.network_data[attrs['network_id']].setdefault('subnets',[]).append(subnet['id'])
             self.subnet_data[subnet['id']] = subnet
             return subnet

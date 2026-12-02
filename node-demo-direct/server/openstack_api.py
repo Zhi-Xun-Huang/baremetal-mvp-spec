@@ -375,7 +375,7 @@ class OpenStackApi:
         return self._invoke('get_subnet', 'network', 'get_subnet', subnet, missing=missing)
 
     def update_subnet_settings(self, subnet, changes, revision):
-        if not changes or set(changes) - {'name','allocation_pools','dns_nameservers','gateway_ip'}:
+        if not changes or set(changes) - {'name','allocation_pools','dns_nameservers','gateway_ip','host_routes'}:
             raise ValueError('Unsupported subnet fields')
         return self._invoke('update_subnet_settings', 'network', 'update_subnet', subnet,
                             if_revision=revision, **changes)

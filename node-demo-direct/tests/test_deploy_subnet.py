@@ -106,6 +106,101 @@ class DeploySubnetTests(unittest.TestCase):
         self.assertEqual(self.call('subnet-delete',subnetId='s',expectedCidr=self.subnet['cidr'])['result']['errors'][0]['code'],'PRIMARY_SUBNET_PROTECTED')
         self.assertTrue(self.call('subnet-delete',subnetId=sid,expectedCidr=attrs['cidr'])['result']['ok'])
 
+    def routed_secondary(self, ports_ready=True):
+        attrs=self.secondary()
+        self.api.subnet_data['s'].update(cidr='192.168.2.0/24',gateway_ip='192.168.2.254',
+                                         allocation_pools=[dict(start='192.168.2.10',end='192.168.2.20')])
+        create_subnet=self.api.create_subnet
+        def create(**kwargs):
+            row=create_subnet(**kwargs)
+            if ports_ready:
+                for role, suffix in [('dhcp',20),('metadata',21)]:
+                    self.api.network_port_data[role]=system_port(role,f'192.168.0.{suffix}',row['id'])
+            return row
+        self.api.create_subnet=create
+        return {**attrs,'cidr':'192.168.0.0/24','pools':[dict(start='192.168.0.20',end='192.168.0.30')]}
+
+    def test_create_sets_split_sibling_routes_and_verifies_no_gateway(self):
+        for gateway in ('192.168.0.254',None):
+            with self.subTest(gateway=gateway):
+                attrs=self.routed_secondary()
+                requested=[dict(destination=f'192.168.2.{suffix}/25',nexthop=gateway) for suffix in (0,128)] if gateway else []
+                result=self.call('create',**attrs,gatewayIp=gateway)['result']
+                self.assertTrue(result['ok'],result)
+                created=result['subnet']['id']
+                self.assertEqual(self.api.subnet_data[created]['host_routes'],requested)
+                self.assertEqual(self.call('read',subnetId=created)['view']['subnet']['hostRoutes'],requested)
+
+    def test_route_generation_sorts_siblings_and_keeps_host_prefixes(self):
+        from deploy_subnet import sibling_host_routes
+        routes=sibling_host_routes('192.168.0.0/24','192.168.0.254',
+                                   ['192.168.2.0/24','10.2.0.2/32','192.168.0.0/24','10.1.0.0/31'])
+        self.assertEqual([row['destination'] for row in routes],
+                         ['10.1.0.0/32','10.1.0.1/32','10.2.0.2/32','192.168.2.0/25','192.168.2.128/25'])
+        self.assertTrue(all(row['nexthop']=='192.168.0.254' for row in routes))
+
+    def test_secondary_gateway_change_repairs_sibling_routes_and_keeps_custom_routes(self):
+        attrs=self.routed_secondary()
+        result=self.call('create',**attrs,gatewayIp='192.168.0.254')['result']
+        self.assertTrue(result['ok'],result)
+        sid=result['subnet']['id']
+        custom=dict(destination='10.40.0.0/16',nexthop='192.168.0.4')
+        stored=self.api.subnet_data[sid]
+        stored['host_routes']=[stored['host_routes'][0],custom]
+        def update(**fields):
+            before=self.call('read',subnetId=sid)['view']
+            result=self.call('update',subnetId=sid,expectedPoolsDigest=before['poolsDigest'],pools=attrs['pools'],**fields)['result']
+            self.assertTrue(result['ok'],result)
+            return [call['args'][1] for call in self.api.calls if call['op']=='update_subnet_settings'][-1]
+        def expected(gateway):
+            return [custom,*[dict(destination=f'192.168.2.{suffix}/25',nexthop=gateway) for suffix in (0,128)]]
+        self.assertEqual(update(dnsNameservers=[]),dict(host_routes=expected('192.168.0.254')))
+        self.assertEqual(update(gatewayIp='192.168.0.253'),
+                         dict(gateway_ip='192.168.0.253',host_routes=expected('192.168.0.253')))
+        self.assertEqual(update(gatewayIp=None),dict(gateway_ip=None,host_routes=[custom]))
+        self.assertEqual(stored['host_routes'],[custom])
+
+    def test_secondary_route_readback_mismatch_is_uncertain(self):
+        attrs=self.routed_secondary()
+        created=self.call('create',**attrs,gatewayIp='192.168.0.254')['result']
+        self.assertTrue(created['ok'],created)
+        sid=created['subnet']['id']
+        write=self.api.update_subnet_settings
+
+        def drop_routes(subnet, changes, revision):
+            self.assertIn('host_routes',changes)
+            write(subnet,{key:value for key,value in changes.items() if key!='host_routes'},revision)
+
+        with patch.object(self.api,'update_subnet_settings',side_effect=drop_routes) as submit:
+            result=self.call('update',subnetId=sid,expectedPoolsDigest=created['poolsDigest'],
+                             pools=attrs['pools'],gatewayIp='192.168.0.253')['result']
+        self.assertFalse(result['ok'])
+        self.assertEqual(result['errors'][0]['code'],'SYSTEM_PORT_PIN_UNCERTAIN')
+        self.assertNotIn('verifiedNetwork',result)
+        submit.assert_called_once()
+
+    def test_primary_routes_are_observed_but_not_in_digest_or_updates(self):
+        self.with_system_ports()
+        custom=dict(destination='10.40.0.0/16',nexthop='192.0.2.4')
+        self.subnet['host_routes']=[custom]
+        view=self.call('read')['view']
+        self.assertEqual(view['poolsDigest'],self.view['poolsDigest'])
+        self.assertEqual(view['subnet']['hostRoutes'],[custom])
+        self.mock_subnet_write()
+        result=self.call('update',gatewayIp='192.0.2.7')['result']
+        self.assertTrue(result['ok'],result)
+        self.assertNotIn('host_routes',self.api.update_subnet_settings.call_args.args[1])
+        self.assertEqual(self.subnet['host_routes'],[custom])
+
+    def test_create_with_wrong_route_readback_stops_before_writing_ports(self):
+        attrs=self.routed_secondary(ports_ready=False)
+        get=self.api.get_subnet
+        with patch.object(self.api,'get_subnet',side_effect=lambda sid:{**get(sid),'host_routes':[]}):
+            result=self.call('create',**attrs,gatewayIp='192.168.0.254')['result']
+        self.assertEqual(result['errors'][0]['code'],'SYSTEM_PORT_PIN_UNCERTAIN')
+        self.assertIn(result['subnet']['id'],self.api.subnet_data)
+        self.assertFalse(any(c['op']=='update_network_port_fixed_ips' for c in self.api.calls))
+
     def test_network_and_machine_projection(self):
         self.api.network_ports.assert_called_once_with(network_id='net')
         self.assertEqual(self.view['usage'],dict(poolSize=11,used=2,free=9))

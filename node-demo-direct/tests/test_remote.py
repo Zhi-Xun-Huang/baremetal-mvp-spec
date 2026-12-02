@@ -1053,6 +1053,58 @@ class RecycleDetachTests(unittest.TestCase):
                     remote.release_recycle_vif(self.p)
                 self.assertEqual(self.attached,[]);self.assertEqual(len(self.writes),1)
                 self.assertEqual(self.writes[0][4],'detach')
+    def test_deploy_retry_handles_reset_unbound_mac_but_refuses_conflicts(self):
+        for case in ('unbound-reset','foreign-mac-owner','bound-mac-mismatch','malformed-mac'):
+            with self.subTest(case=case),tempfile.TemporaryDirectory() as temp:
+                self.setUp()
+                p=self.p
+                self.n.update(provision_state='deploy failed',target_provision_state='active',last_error='SYN-FAILED')
+                self.attached=[{'ID':self.vif}]
+                self.port.update(mac_address=p['mac'],binding_host_id=p['nodeUuid'])
+                archived=inventory(p)
+                expected={'node':{'provision_state':'deploy failed'},'vifs':self.copy(self.attached)}
+                request={'action':'deploy','profile':p,'jobId':str(uuid.uuid4()),'retryOf':str(uuid.uuid4()),
+                         'authorized':True,'exclusiveWindow':True,'expected':expected,'receiptRoot':temp,
+                         'storageTarget':{'kind':'disk','memberWwns':[p['disks'][0]['wwn']]}}
+
+                def cli(*args,**kw):
+                    if args[:3]==('ironic','baremetal','node') and args[3] in ('set','undeploy','manage','clean'):
+                        self.assertTrue(kw.get('write'))
+                        self.writes.append(args)
+                        if args[3]=='undeploy':
+                            self.n.update(provision_state='available',target_provision_state=None,last_error=None)
+                            self.port.update(mac_address='invalid' if case=='malformed-mac' else 'fa:16:3e:00:11:22',
+                                             binding_host_id=p['nodeUuid'] if case=='bound-mac-mismatch' else '')
+                            self.other_mac=case=='foreign-mac-owner'
+                        if args[3]=='manage':
+                            self.n['provision_state']='manageable'
+                        return
+                    return self.cli(*args,**kw)
+
+                with patch.object(remote,'enrolled_profile',return_value=(False,False,False)),\
+                     patch.object(remote,'snapshot',return_value=expected),patch.object(remote,'tools'),\
+                     patch.object(remote,'_API',None),patch.object(remote,'BATCH',None),\
+                     patch.object(remote,'read_node',side_effect=lambda _:self.copy(self.n)),\
+                     patch.object(remote,'vifs',side_effect=lambda _:self.copy(self.attached)),\
+                     patch.object(remote,'api_call',side_effect=cli),patch.object(remote,'event'),\
+                     patch.object(remote,'archive_inventory',return_value=(archived,None)),\
+                     patch.object(remote,'deploy',return_value={'deployReceipt':'SYN'}) as deploy:
+                    if case=='unbound-reset':
+                        self.assertTrue(remote.main(request)['ok'])
+                        self.assertEqual(deploy.call_args.args[1],archived)
+                        steps=[(call[3],call[4]) if call[3]=='vif' else call[3] for call in self.writes]
+                        self.assertLess(steps.index('undeploy'),steps.index(('vif','detach')))
+                        self.assertLess(steps.index(('vif','detach')),steps.index('clean'))
+                        self.assertLess(steps.index('clean'),steps.index(('vif','attach')))
+                        self.assertEqual(self.attached,[{'ID':self.vif}])
+                        self.assertEqual(self.port['mac_address'],p['mac'])
+                    else:
+                        with self.assertRaisesRegex(RuntimeError,'VIF_IDENTITY_CHANGED'):
+                            remote.main(request)
+                        deploy.assert_not_called()
+                        self.assertEqual(self.attached,[{'ID':self.vif}])
+                        self.assertFalse(any(call[3] in ('vif','clean') for call in self.writes))
+
     def test_foreign_port_or_busy_node_is_not_detached(self):
         self.attached=[{'ID':self.vif}];self.port['mac_address']=self.p['mac'];self.port['project_id']='SYN-OTHER'
         with patch.object(remote,'read_node',return_value=self.n),patch.object(remote,'vifs',return_value=self.attached),\
