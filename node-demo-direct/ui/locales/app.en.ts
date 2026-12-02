@@ -367,6 +367,10 @@ const messages: Record<string, string> = {
   '收合清單': 'Collapse list',
   '勾選操作對象：{name}': 'Select target machine: {name}',
   '切換檢視：{name}': 'View machine: {name}',
+  // D2 FlowPanel multi-target step routing
+  '{label}（{count} 台）': '{label} ({count} machines)',
+  '此步驟一次只能操作一台，請只勾選一台': 'This step can only run on one machine at a time; select only one machine',
+  '此步驟的批次功能未開啟': 'Batch capability is not enabled for this step',
 }
 
 export default messages

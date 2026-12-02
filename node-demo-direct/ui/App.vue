@@ -61,7 +61,7 @@ import BatchProgressBoard from './components/BatchProgressBoard.vue'
 import BatchAutoDeployDialog from './components/BatchAutoDeployDialog.vue'
 import BatchAutoDeployProgress from './components/BatchAutoDeployProgress.vue'
 import MachineSelectBar from './components/MachineSelectBar.vue'
-import { writeBatchWorkset } from './batch/workset'
+import { batchWorkset, writeBatchWorkset } from './batch/workset'
 import {machineRemovalApi,onboardingApi,storageApprovalApi} from './onboarding-client'
 
 // Optional retry / early-recycle fields announced by the backend; read-only on this side.
@@ -477,6 +477,7 @@ async function onStartCycle() {
 // confirm dialog -> single execute; a cancelled prompt sends nothing.
 const storageApproval=computed(()=>state.value?.storageApproval)
 async function onApproveStorage(){
+  if(operationTargets.value.length>=2){await openBatchDialog(APPROVE_BATCH_DIALOG,operationTargets.value);return}
   const s=state.value
   if(!s||!operationalView.value||anyBusy.value||runningJob(s)||!s.storageApproval?.eligible)return
   busy.value=true;actionError.value=''
@@ -582,6 +583,34 @@ const BATCH_STEPS: BatchStepDef[] = [
 const batchCaps = computed(() => Object.fromEntries(
   BATCH_STEPS.map(step => [step.id, state.value?.capabilities[step.capability] === true]),
 ) as Record<BatchDialogId, boolean>)
+// D2: maps lifecycle step actions to their batch dialog equivalents.
+const ACTION_TO_BATCH_DIALOG: Partial<Record<ActionId, BatchDialogId>> = {
+  prepare: 'batchPrepare',
+  inspect: 'batchInspect',
+  erase: 'batchErase',
+  ready: 'batchReady',
+  deploy: 'batchDeploy',
+  accept: 'batchAccept',
+  recycle: 'batchRecycle',
+}
+const APPROVE_BATCH_DIALOG: BatchDialogId = 'batchApprove'
+const operationTargets = computed<string[]>(() => {
+  const s = state.value
+  if (!s) return []
+  if (s.fleetEnabled) {
+    const assetIds = new Set(s.assets.map(a => a.machine.id))
+    const valid = batchWorkset.value.filter(id => assetIds.has(id))
+    if (valid.length > 0) return valid
+  }
+  return activeAssetId.value ? [activeAssetId.value] : []
+})
+const stageBatchCaps = computed<Partial<Record<ActionId, boolean>>>(() => {
+  const caps: Partial<Record<ActionId, boolean>> = {}
+  for (const [actionId, dialogId] of Object.entries(ACTION_TO_BATCH_DIALOG) as Array<[ActionId, BatchDialogId]>) {
+    caps[actionId] = batchCaps.value[dialogId] === true
+  }
+  return caps
+})
 const batchAutoDeployEnabled = computed(() => batchCaps.value.batchAutoDeploy)
 const batchAnyEnabled = computed(() => BATCH_STEPS.some(step => step.countsForTab && batchCaps.value[step.id]))
 const batchDispatchEnabled = computed(() => state.value?.capabilities.batchDispatch === true)
@@ -1110,6 +1139,11 @@ function resetConfirmGates() {
 async function onAct(id: ActionId) {
   const s = state.value
   if (!s) return
+  if (operationTargets.value.length >= 2) {
+    const batchId = ACTION_TO_BATCH_DIALOG[id]
+    if (batchId) await openBatchDialog(batchId, operationTargets.value)
+    return
+  }
   if (!operationalView.value) return // preview-only selection: nothing may be sent
   if (anyBusy.value || runningJob(s)) return
   if (id === 'deploy') {
@@ -1937,7 +1971,18 @@ function fmtDiskSize(bytes: number): string {
             <el-table-column :label="tr('容量')" width="110"><template #default="{ row }">{{ fmtDiskSize(row.sizeBytes) }}</template></el-table-column>
           </el-table>
           <el-alert v-if="!storageApproval.eligible" type="warning" :closable="false" show-icon :title="storageApproval.reason || tr('目前無法核定磁碟。')" data-testid="storage-approval-reason" />
-          <el-button type="primary" class="approval-btn" data-testid="storage-approval-open" :disabled="anyBusy || !!runningJob(state) || !storageApproval.eligible" @click="onApproveStorage">{{ tr('核定磁碟並開放第 4 步') }}</el-button>
+          <el-button
+            type="primary"
+            class="approval-btn"
+            data-testid="storage-approval-open"
+            :disabled="operationTargets.length >= 2 ? (!batchCaps.batchApprove || anyBusy || !state.capabilities.hardwareEnabled) : (anyBusy || !!runningJob(state) || !storageApproval.eligible)"
+            @click="onApproveStorage"
+          >
+            {{ operationTargets.length >= 2 ? tr('{label}（{count} 台）', { label: tr('核定磁碟並開放第 4 步'), count: operationTargets.length }) : tr('核定磁碟並開放第 4 步') }}
+          </el-button>
+          <p v-if="operationTargets.length >= 2 && !batchCaps.batchApprove" class="op-note" data-testid="storage-approval-batch-note">
+            {{ tr('此步驟的批次功能未開啟') }}
+          </p>
         </section>
         <p v-else-if="operationalView && storageApproval?.approved" class="op-note flow-note" data-testid="storage-approval-note">{{ tr('已於 {time} 核定 {count} 顆磁碟',{time:fmtTime(storageApproval.approvedAt),count:storageApproval.disks.length}) }}
           <el-button link type="warning" data-testid="storage-approval-revoke" :disabled="anyBusy || !!runningJob(state)" @click="onRevokeStorageApproval">{{ tr('撤銷核定（磁碟更換後重新核定）') }}</el-button></p>
@@ -1962,6 +2007,32 @@ function fmtDiskSize(bytes: number): string {
         <p v-if="!operationalView" class="op-note flow-note">
           {{ tr('此機器尚未接入操作服務。') }}
         </p>
+        <div
+          v-if="operationTargets.length >= 2 && (batchCaps.batchIp || batchCaps.batchCycle)"
+          class="flow-multi-secondary"
+          data-testid="flow-multi-secondary"
+        >
+          <el-button
+            v-if="batchCaps.batchIp"
+            size="small"
+            plain
+            data-testid="flow-batch-ip"
+            :disabled="anyBusy || !state.capabilities.hardwareEnabled"
+            @click="openBatchDialog('batchIp', operationTargets)"
+          >
+            {{ tr('{label}（{count} 台）', { label: tr('設定部署 IP'), count: operationTargets.length }) }}
+          </el-button>
+          <el-button
+            v-if="batchCaps.batchCycle"
+            size="small"
+            plain
+            data-testid="flow-batch-cycle"
+            :disabled="anyBusy || !state.capabilities.hardwareEnabled"
+            @click="openBatchDialog('batchCycle', operationTargets)"
+          >
+            {{ tr('{label}（{count} 台）', { label: tr('開始新一輪'), count: operationTargets.length }) }}
+          </el-button>
+        </div>
         <FlowPanel
           :stages="flowStages"
           :active-job="operationalView ? latestJob : null"
@@ -1970,6 +2041,10 @@ function fmtDiskSize(bytes: number): string {
           :raid-enabled="state.capabilities.raidEnabled"
           :raid-reason="state.capabilities.raidReason"
           :approval="operationalView ? storageApproval : null"
+          :target-count="operationTargets.length"
+          :batch-capabilities="stageBatchCaps"
+          :approve-batch-enabled="batchCaps.batchApprove"
+          :batch-busy="anyBusy || !state.capabilities.hardwareEnabled"
           @act="onAct"
           @approve="onApproveStorage"
         />
@@ -2476,6 +2551,19 @@ function fmtDiskSize(bytes: number): string {
 }
 .flow-note {
   margin: 0 0 12px;
+}
+.flow-multi-secondary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.flow-multi-secondary .el-button {
+  margin-left: 0;
+  max-width: 100%;
+  white-space: normal;
+  height: auto;
 }
 .deploy-block {
   margin-bottom: 4px;

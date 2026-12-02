@@ -2,20 +2,38 @@
 // Presentational flow panel owned by UBI-A. Receives API-derived state only;
 // every button is disabled while a mutating request is in flight.
 import { computed, ref } from 'vue'
-import type { Stage, Job, Evidence } from '../../contracts/demo-api'
+import type { ActionId, Stage, Job, Evidence } from '../../contracts/demo-api'
 import { tr, locale } from '../i18n'
 import JobLogPanel from './JobLogPanel.vue'
 
-const props = defineProps<{
-  stages: Stage[]
-  activeJob: Job | null
-  evidence: Evidence[]
-  busy: boolean
-  raidEnabled: boolean
-  raidReason: string
-  // A new machine's disk approval, which opens step 4; it is the next step once eligible.
-  approval?: { required: boolean; eligible: boolean } | null
-}>()
+// Stages without a batch counterpart stay single-node only (T200 §3.2 / Q-B).
+const SINGLE_ONLY_STAGES = new Set<ActionId>(['enroll', 'decommission'])
+
+const props = withDefaults(
+  defineProps<{
+    stages: Stage[]
+    activeJob: Job | null
+    evidence: Evidence[]
+    busy: boolean
+    raidEnabled: boolean
+    raidReason: string
+    // A new machine's disk approval, which opens step 4; it is the next step once eligible.
+    approval?: { required: boolean; eligible: boolean } | null
+    // D2: selected operation targets count (<= 1 stays single-node; >= 2 routes to batch dialogs).
+    targetCount?: number
+    // D2: per-stage batch capability flags when targetCount >= 2.
+    batchCapabilities?: Partial<Record<ActionId, boolean>>
+    approveBatchEnabled?: boolean
+    batchBusy?: boolean
+  }>(),
+  {
+    approval: null,
+    targetCount: 1,
+    batchCapabilities: () => ({}),
+    approveBatchEnabled: false,
+    batchBusy: false,
+  },
+)
 
 const emit = defineEmits<{ (e: 'act', id: Stage['id']): void; (e: 'approve'): void }>()
 
@@ -60,10 +78,75 @@ function stageTag(stage: Stage) {
   return { type: tag.type, label: tr(tag.label) }
 }
 
+const isMultiTarget = computed(() => props.targetCount >= 2)
+
+function hasBatchVersion(id: ActionId): boolean {
+  return !SINGLE_ONLY_STAGES.has(id)
+}
+
+function isBatchCapEnabled(id: ActionId): boolean {
+  return hasBatchVersion(id) && props.batchCapabilities[id] === true
+}
+
+function baseStageLabel(stage: Stage): string {
+  return isEarlyRecycle(stage) ? tr('中止本輪並回收') : tr(stage.buttonLabel)
+}
+
+function stageButtonLabel(stage: Stage): string {
+  const base = baseStageLabel(stage)
+  if (!isMultiTarget.value || !hasBatchVersion(stage.id)) return base
+  return tr('{label}（{count} 台）', { label: base, count: props.targetCount })
+}
+
+function stageButtonDisabled(stage: Stage): boolean {
+  if (isMultiTarget.value) {
+    if (!hasBatchVersion(stage.id)) return true
+    if (!isBatchCapEnabled(stage.id)) return true
+    return props.batchBusy
+  }
+  return !stage.enabled || props.busy || stage.status === 'running'
+}
+
+function stageMuted(stage: Stage): boolean {
+  if (isMultiTarget.value) {
+    return !isBatchCapEnabled(stage.id)
+  }
+  return !stage.enabled && stage.status !== 'running'
+}
+
+function stageBatchNote(stage: Stage): string {
+  if (!isMultiTarget.value) return ''
+  if (!hasBatchVersion(stage.id)) {
+    return tr('此步驟一次只能操作一台，請只勾選一台')
+  }
+  if (!isBatchCapEnabled(stage.id)) {
+    return tr('此步驟的批次功能未開啟')
+  }
+  return ''
+}
+
+const approveButtonLabel = computed(() => {
+  const base = tr('核定磁碟並開放第 4 步')
+  return isMultiTarget.value
+    ? tr('{label}（{count} 台）', { label: base, count: props.targetCount })
+    : base
+})
+
+const approveButtonDisabled = computed(() => {
+  if (isMultiTarget.value) {
+    return !props.approveBatchEnabled || props.batchBusy
+  }
+  return props.busy
+})
+
 // The one honest "next step": first stage that can actually be acted on, or an
 // explicit blocked/failed explanation. No fake progress claims.
 const isRunning = computed(() => props.activeJob?.status === 'running' || props.activeJob?.status === 'queued')
-const approvalNext = computed(() => !isRunning.value && !!props.approval?.required && !!props.approval.eligible)
+const approvalNext = computed(() =>
+  isMultiTarget.value
+    ? !!props.approval?.required
+    : (!isRunning.value && !!props.approval?.required && !!props.approval.eligible),
+)
 // Leaving (stage 9) and early cycle-abort recycle (stage 8 with earlyRecycle) are the
 // operator's own decision, never the suggested next step, except when retrying an unresolved job.
 const nextStage = computed(() => {
@@ -84,12 +167,19 @@ const nextHint = computed(() => {
 })
 const nextLabel = computed(() =>
   nextStage.value
-    ? (isEarlyRecycle(nextStage.value) ? tr('中止本輪並回收') : tr(nextStage.value.buttonLabel))
+    ? stageButtonLabel(nextStage.value)
     : tr('暫無可執行動作'),
 )
 const nextDestructive = computed(() =>
   Boolean(nextStage.value && (nextStage.value.destructive || isEarlyRecycle(nextStage.value))),
 )
+const nextStageDisabled = computed(() => {
+  if (!nextStage.value) return true
+  if (isMultiTarget.value) {
+    return !isBatchCapEnabled(nextStage.value.id) || props.batchBusy
+  }
+  return props.busy
+})
 </script>
 
 <template>
@@ -111,14 +201,19 @@ const nextDestructive = computed(() =>
         </div>
         <div class="next-action-desc">{{ nextHint }}</div>
       </div>
-      <el-button v-if="approvalNext" size="large" type="primary" :disabled="busy" data-testid="next-action-approve" @click="emit('approve')">
-        {{ tr('核定磁碟並開放第 4 步') }}
-      </el-button>
+      <div v-if="approvalNext" class="next-action-control">
+        <el-button size="large" type="primary" :disabled="approveButtonDisabled" data-testid="next-action-approve" @click="emit('approve')">
+          {{ approveButtonLabel }}
+        </el-button>
+        <span v-if="isMultiTarget && !approveBatchEnabled" class="stage-batch-note" data-testid="next-action-approve-note">
+          {{ tr('此步驟的批次功能未開啟') }}
+        </span>
+      </div>
       <el-button
         v-else-if="nextStage"
         size="large"
         :type="nextDestructive ? 'danger' : 'primary'"
-        :disabled="busy"
+        :disabled="nextStageDisabled"
         @click="emit('act', nextStage.id)"
       >
         {{ nextLabel }}
@@ -134,7 +229,7 @@ const nextDestructive = computed(() =>
         :class="{
           'is-active': stage.status === 'running' || (stage.enabled && stage.status === 'ready'),
           'is-done': stage.status === 'completed',
-          'is-muted': !stage.enabled && stage.status !== 'running',
+          'is-muted': stageMuted(stage),
         }"
         :data-testid="`phase-${stage.id}`"
       >
@@ -158,14 +253,21 @@ const nextDestructive = computed(() =>
         <p class="stage-desc">{{ tr(stage.description) }}</p>
         <p class="stage-reason">{{ tr(stage.reason) }}</p>
         <div class="stage-actions">
+          <span
+            v-if="stageBatchNote(stage)"
+            class="stage-batch-note"
+            :data-testid="`phase-batch-note-${stage.id}`"
+          >
+            {{ stageBatchNote(stage) }}
+          </span>
           <el-button
             size="small"
             :type="(stage.destructive || isEarlyRecycle(stage)) ? 'danger' : 'primary'"
-            :disabled="!stage.enabled || busy || stage.status === 'running'"
-            :loading="busy && stage.status === 'running'"
+            :disabled="stageButtonDisabled(stage)"
+            :loading="!isMultiTarget && busy && stage.status === 'running'"
             @click="emit('act', stage.id)"
           >
-            {{ isEarlyRecycle(stage) ? tr('中止本輪並回收') : tr(stage.buttonLabel) }}
+            {{ stageButtonLabel(stage) }}
           </el-button>
         </div>
       </div>
@@ -219,3 +321,28 @@ const nextDestructive = computed(() =>
     </section>
   </div>
 </template>
+
+<style scoped>
+.next-action-control {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  max-width: 100%;
+}
+.stage-batch-note {
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+.stage-actions {
+  align-items: center;
+}
+.stage-actions .el-button {
+  max-width: 100%;
+  white-space: normal;
+  height: auto;
+}
+</style>
