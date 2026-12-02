@@ -183,9 +183,10 @@ async function api(page: Page, initial = state(), batches: BatchDeployBatch[] = 
   page.on('console', message => {
     if (message.type() === 'error') c.consoleErrors.push(message.text())
   })
+  const activeOrigin = test.info().project.use.baseURL ?? 'http://127.0.0.1:5374'
   await page.route('**/*', async route => {
     const url = new URL(route.request().url())
-    if (url.origin !== 'http://127.0.0.1:5374') return route.abort()
+    if (url.origin !== activeOrigin) return route.abort()
     if (!url.pathname.startsWith('/demo-api/')) return route.continue()
     const path = url.pathname.slice('/demo-api/'.length)
     const method = route.request().method()
@@ -499,4 +500,46 @@ test('10 screenshot: 1440x900 dark theme batch operations with all 6 buttons and
   const screenshotPath = `${tmpDir}\\aidc-t95-batch-actions-dark-1440x900.png`.replace(/\//g, '\\')
   await page.screenshot({ path: screenshotPath })
   console.log('T95_SCREENSHOT_PATH:', screenshotPath)
+})
+
+test('11 expired recycle plan cannot submit even after both consents are checked', async ({ page }) => {
+  await page.clock.install()
+  const c = await api(page)
+  await page.getByTestId('batch-recycle-open').click()
+  await checkNode(page, 'A')
+  await page.getByTestId('batch-recycle-plan-create').click()
+  await expect(page.getByTestId('batch-recycle-review')).toBeVisible()
+
+  await page.getByTestId('batch-recycle-confirm-window').click()
+  await page.getByTestId('batch-recycle-confirm-overwrite').click()
+  const submitBtn = page.getByTestId('batch-recycle-confirm-submit')
+  await expect(submitBtn).toBeEnabled()
+
+  await page.clock.fastForward(121_000)
+  await expect(page.getByTestId('batch-recycle-expired-notice')).toBeVisible()
+  await expect(submitBtn).toBeDisabled()
+  await expect(page.getByTestId('batch-recycle-confirm-window').getByRole('checkbox')).toBeDisabled()
+  await expect(page.getByTestId('batch-recycle-confirm-overwrite').getByRole('checkbox')).toBeDisabled()
+  expect(requests(c, 'batch-deploy/execute')).toHaveLength(0)
+})
+
+test('12 closing dialog resets selection, forceOffFallback, and frozen plan on reopen', async ({ page }) => {
+  await api(page)
+  await page.getByTestId('batch-recycle-open').click()
+  await checkNode(page, 'A')
+  const forceOff = page.getByTestId('batch-recycle-force-off')
+  await forceOff.click()
+  await expect(forceOff).toBeChecked()
+  await page.getByTestId('batch-recycle-plan-create').click()
+  await expect(page.getByTestId('batch-recycle-review')).toBeVisible()
+
+  await page.getByTestId('batch-recycle-cancel').click()
+  await expect(page.getByTestId('batch-recycle-dialog')).not.toBeVisible()
+
+  await page.getByTestId('batch-recycle-open').click()
+  await expect(page.getByTestId('batch-recycle-dialog')).toBeVisible()
+  await expect(page.getByTestId('batch-recycle-review')).toHaveCount(0)
+  await expect(checkbox(page, 'A')).not.toBeChecked()
+  await expect(page.getByTestId('batch-recycle-force-off')).not.toBeChecked()
+  await expect(page.getByTestId('batch-recycle-plan-create')).toBeDisabled()
 })

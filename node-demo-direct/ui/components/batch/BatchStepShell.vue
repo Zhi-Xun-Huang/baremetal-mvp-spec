@@ -22,17 +22,36 @@ const props = withDefaults(
     testidPrefix: string
     destructive?: boolean
     autoPreflight?: boolean
+    keepStage1Mounted?: boolean
+    dialogClass?: string
+    recheckTestid?: string
+    recheckDisabled?: boolean
+    selectDisabled?: boolean
+    selectedCountTestid?: string
+    selectAllAlwaysVisible?: boolean
+    selectAllText?: (count: number) => string
+    nodeCardTestidPrefix?: string
+    nodeCheckboxTestidPrefix?: string
+    showSwitchButton?: boolean
+    reviewTestid?: string
+    expiredAlertTestid?: string
+    reviewMemberTestidPrefix?: string
+    backTestid?: string
+    backButtonText?: string
     selectTitle: string
     reviewTitle: string
     hardwareDisabledTitle: string
     selectSubheadText: (counts: { count: number; total: number }) => string
     preflightLoadingText?: string
     ineligiblePlanMessage: string
-    concurrencyLabel: string
+    concurrencyLabel?: string
+    concurrencyText?: (n: number) => string
+    countdownText?: (seconds: number) => string
+    expiredCountdownText?: string
     explainType?: 'info' | 'warning'
-    explainTitle: string
+    explainTitle?: string
     explainDescription?: string
-    reviewSubheadText: (count: number) => string
+    reviewSubheadText?: (count: number) => string
     windowConsentText: (formattedExpiresAt: string) => string
     overwriteConsentText?: (count: number) => string
     createPlanButtonText: string
@@ -40,17 +59,41 @@ const props = withDefaults(
     fetchPreflight: (nodeUuids: string[]) => Promise<{ eligible: boolean; nodes: N[] }>
     createPlan: (selectedNodeUuids: string[]) => Promise<{ eligible: boolean; nodes: N[]; plan: P | null }>
     extraCanCreate?: (selectedNodeUuids: string[]) => boolean
-    onReset?: () => void
+    warningItemClassFn?: (code: string) => Record<string, boolean>
+    onReset?: (reason?: 'open' | 'close' | 'submitted' | 'unmount') => void
     onPreflightUpdated?: (nodes: Map<string, N>) => void
   }>(),
   {
     destructive: false,
     autoPreflight: true,
+    keepStage1Mounted: false,
+    dialogClass: '',
+    recheckTestid: undefined,
+    recheckDisabled: false,
+    selectDisabled: false,
+    selectedCountTestid: undefined,
+    selectAllAlwaysVisible: false,
+    selectAllText: undefined,
+    nodeCardTestidPrefix: undefined,
+    nodeCheckboxTestidPrefix: undefined,
+    showSwitchButton: true,
+    reviewTestid: undefined,
+    expiredAlertTestid: undefined,
+    reviewMemberTestidPrefix: undefined,
+    backTestid: undefined,
+    backButtonText: undefined,
     preflightLoadingText: '',
+    concurrencyLabel: '',
+    concurrencyText: undefined,
+    countdownText: undefined,
+    expiredCountdownText: undefined,
     explainType: 'info',
+    explainTitle: undefined,
     explainDescription: undefined,
+    reviewSubheadText: undefined,
     overwriteConsentText: undefined,
     extraCanCreate: undefined,
+    warningItemClassFn: undefined,
     onReset: undefined,
     onPreflightUpdated: undefined,
   },
@@ -137,7 +180,7 @@ const {
   expiredSubmitMessage: () => tr('計畫已到期，請重新準備。'),
   formatError,
   onSubmitted: batchId => {
-    resetAllState()
+    resetAllState('submitted')
     emit('submitted', batchId)
   },
 })
@@ -148,14 +191,14 @@ watch(preflightNodes, next => {
   preflightNodesProxy.value = next
 }, { flush: 'sync' })
 
-function resetAllState() {
+function resetAllState(reason: 'open' | 'close' | 'submitted' | 'unmount' = 'close') {
   withSuppressedInvalidate(() => {
     resetPreflight()
     preflightNodesProxy.value = new Map()
     resetSelection()
     resetPlanState()
     dialogError.value = ''
-    props.onReset?.()
+    props.onReset?.(reason)
   })
 }
 
@@ -163,12 +206,12 @@ watch(
   () => props.open,
   isOpen => {
     if (isOpen) {
-      resetAllState()
+      resetAllState('open')
       if (props.autoPreflight) {
         void runPreflight()
       }
     } else {
-      resetAllState()
+      resetAllState('close')
     }
   },
   { immediate: true },
@@ -183,31 +226,42 @@ watch(
 )
 
 function warningItemClass(code: string): Record<string, boolean> {
+  if (props.warningItemClassFn) {
+    return props.warningItemClassFn(code)
+  }
   return {
     'warn-error': code === 'ACTIVE_OS_WILL_STOP',
     'warn-warning': code === 'POWER_ON_SHUTDOWN',
   }
 }
 
+function clearDialogError() {
+  dialogError.value = ''
+}
+
 function onCloseDialog() {
   if (localBusy.value) return
-  resetAllState()
+  resetAllState('close')
   emit('close')
 }
 
 function onSwitchToNode(nodeUuid: string) {
   if (localBusy.value) return
-  resetAllState()
+  resetAllState('close')
   emit('select-node', nodeUuid)
 }
 
 onBeforeUnmount(() => {
-  resetAllState()
+  resetAllState('unmount')
 })
 
 defineExpose({
   invalidatePlan,
   runPreflight,
+  resetPreflight,
+  withSuppressedInvalidate,
+  clearDialogError,
+  anyBusy,
   selectedNodeUuids,
   preflightNodes,
   frozenPlan,
@@ -219,6 +273,7 @@ defineExpose({
     :model-value="open"
     :title="frozenPlan ? reviewTitle : selectTitle"
     width="min(980px, 95vw)"
+    :class="dialogClass"
     :close-on-click-modal="false"
     :close-on-press-escape="!localBusy"
     :show-close="!localBusy"
@@ -231,6 +286,7 @@ defineExpose({
       type="warning"
       :closable="false"
       show-icon
+      :data-testid="`${testidPrefix}-hardware-disabled`"
       :title="hardwareDisabledTitle"
     />
 
@@ -246,16 +302,27 @@ defineExpose({
     />
 
     <!-- Stage 1: Selection -->
-    <div v-if="!frozenPlan" class="batch-stage-select">
+    <div
+      v-if="keepStage1Mounted || !frozenPlan"
+      v-show="!frozenPlan"
+      class="batch-stage-select"
+    >
+      <slot
+        name="before-select-head"
+        :disabled="anyBusy || preflightLoading"
+        :any-busy="anyBusy"
+        :preflight-loading="preflightLoading"
+      />
+
       <div class="batch-subhead-row">
-        <div class="confirm-subhead">
+        <div class="confirm-subhead" :data-testid="selectedCountTestid">
           {{ selectSubheadText({ count: selectedNodeUuids.length, total: assets.length }) }}
         </div>
         <el-button
           size="small"
-          :data-testid="`${testidPrefix}-recheck`"
+          :data-testid="recheckTestid ?? `${testidPrefix}-recheck`"
           :loading="preflightLoading"
-          :disabled="anyBusy"
+          :disabled="anyBusy || recheckDisabled"
           @click="runPreflight"
         >
           {{ tr('重新檢查機器狀態') }}
@@ -274,15 +341,15 @@ defineExpose({
       />
 
       <el-checkbox
-        v-if="eligibleIds.length"
+        v-if="selectAllAlwaysVisible || eligibleIds.length"
         class="batch-select-all"
         :model-value="allSelected"
         :indeterminate="someSelected"
         :data-testid="`${testidPrefix}-select-all`"
-        :disabled="anyBusy || preflightLoading"
+        :disabled="!eligibleIds.length || anyBusy || preflightLoading"
         @change="onToggleAll"
       >
-        {{ tr('全部勾選（可執行的 {count} 台）', { count: eligibleIds.length }) }}
+        {{ selectAllText ? selectAllText(eligibleIds.length) : tr('全部勾選（可執行的 {count} 台）', { count: eligibleIds.length }) }}
       </el-checkbox>
 
       <div class="batch-node-list">
@@ -294,12 +361,13 @@ defineExpose({
             'is-selected': selectedNodeMap[asset.machine.id] && preflightNodes.get(asset.machine.id)?.eligible,
             'is-ineligible': preflightNodes.get(asset.machine.id) && !preflightNodes.get(asset.machine.id)?.eligible,
           }"
-          :data-testid="`${testidPrefix}-node-${asset.machine.id}`"
+          :data-testid="`${nodeCardTestidPrefix ?? `${testidPrefix}-node`}-${asset.machine.id}`"
         >
           <div class="batch-node-head">
             <el-checkbox
               v-model="selectedNodeMap[asset.machine.id]"
-              :disabled="anyBusy || preflightLoading || !preflightNodes.get(asset.machine.id)?.eligible"
+              :data-testid="nodeCheckboxTestidPrefix ? `${nodeCheckboxTestidPrefix}-${asset.machine.id}` : undefined"
+              :disabled="anyBusy || preflightLoading || selectDisabled || !preflightNodes.get(asset.machine.id)?.eligible"
             >
               <strong>{{ asset.machine.name }}</strong>
               <span class="mono batch-node-uuid">（{{ asset.machine.id }}）</span>
@@ -313,6 +381,7 @@ defineExpose({
                 {{ preflightNodes.get(asset.machine.id)?.powerState ?? asset.machine.powerState }}
               </el-tag>
               <el-button
+                v-if="showSwitchButton"
                 size="small"
                 link
                 type="primary"
@@ -325,11 +394,19 @@ defineExpose({
           </div>
 
           <slot
+            name="node-meta"
+            :asset="asset"
+            :node="preflightNodes.get(asset.machine.id)"
+          />
+
+          <slot
             name="member-config"
             :asset="asset"
             :node="preflightNodes.get(asset.machine.id)"
             :selected="Boolean(selectedNodeMap[asset.machine.id] && preflightNodes.get(asset.machine.id)?.eligible)"
-            :disabled="anyBusy || preflightLoading || !preflightNodes.get(asset.machine.id)?.eligible"
+            :disabled="anyBusy || preflightLoading || selectDisabled || !preflightNodes.get(asset.machine.id)?.eligible"
+            :any-busy="anyBusy"
+            :preflight-loading="preflightLoading"
           />
 
           <!-- Ineligible reasons -->
@@ -372,17 +449,23 @@ defineExpose({
       <slot
         name="after-nodes"
         :disabled="anyBusy || preflightLoading"
+        :any-busy="anyBusy"
         :selected-node-uuids="selectedNodeUuids"
       />
     </div>
 
     <!-- Stage 2: Frozen Plan Confirmation -->
-    <div v-else class="batch-stage-confirm" :data-testid="`${testidPrefix}-review`">
+    <div v-if="frozenPlan" class="batch-stage-confirm" :data-testid="reviewTestid ?? `${testidPrefix}-review`">
       <div class="batch-plan-header">
         <div>
           <strong>{{ tr('凍結計畫 ID：') }}</strong><span class="mono">{{ frozenPlan.id }}</span>
           <span class="batch-plan-sep">·</span>
-          <strong>{{ concurrencyLabel }}</strong>{{ tr('{n} 台', { n: frozenPlan.concurrency }) }}
+          <template v-if="concurrencyText">
+            {{ concurrencyText(frozenPlan.concurrency) }}
+          </template>
+          <template v-else>
+            <strong>{{ concurrencyLabel }}</strong>{{ tr('{n} 台', { n: frozenPlan.concurrency }) }}
+          </template>
           <template v-if="$slots['plan-header-extra']">
             <span class="batch-plan-sep">·</span>
             <slot name="plan-header-extra" :plan="frozenPlan" />
@@ -393,7 +476,11 @@ defineExpose({
           effect="dark"
           :data-testid="`${testidPrefix}-countdown`"
         >
-          {{ planExpired ? tr('計畫已到期，請重新準備') : tr('剩餘 {seconds} 秒到期', { seconds: remainingSeconds }) }}
+          {{
+            planExpired
+              ? (expiredCountdownText ?? tr('計畫已到期，請重新準備'))
+              : (countdownText ? countdownText(remainingSeconds) : tr('剩餘 {seconds} 秒到期', { seconds: remainingSeconds }))
+          }}
         </el-tag>
       </div>
 
@@ -403,11 +490,12 @@ defineExpose({
         type="error"
         :closable="false"
         show-icon
-        :data-testid="`${testidPrefix}-expired-alert`"
+        :data-testid="expiredAlertTestid ?? `${testidPrefix}-expired-alert`"
         :title="tr('此凍結計畫已超過 120 秒有效期限，請返回上一步重新產生計畫。')"
       />
 
       <el-alert
+        v-if="explainTitle"
         class="demo-alert"
         :type="explainType"
         :closable="false"
@@ -418,12 +506,15 @@ defineExpose({
 
       <slot name="review-extra" :plan="frozenPlan" />
 
-      <div class="confirm-subhead">{{ reviewSubheadText(frozenPlan.members.length) }}</div>
+      <div v-if="reviewSubheadText" class="confirm-subhead">
+        {{ reviewSubheadText(frozenPlan.members.length) }}
+      </div>
       <div class="batch-plan-members">
         <div
           v-for="member in frozenPlan.members"
           :key="member.nodeUuid"
           class="batch-plan-member-card"
+          :data-testid="reviewMemberTestidPrefix ? `${reviewMemberTestidPrefix}-${member.nodeUuid}` : undefined"
         >
           <div class="batch-plan-member-chain">
             <slot name="review-member" :member="(member as P['members'][number])" />
@@ -477,11 +568,11 @@ defineExpose({
         </el-button>
         <template v-if="frozenPlan">
           <el-button
-            :data-testid="`${testidPrefix}-back`"
+            :data-testid="backTestid ?? `${testidPrefix}-back`"
             :disabled="localBusy"
             @click="onBackToSelection"
           >
-            {{ tr('回上一步') }}
+            {{ backButtonText ?? tr('回上一步') }}
           </el-button>
           <el-button
             :type="destructive ? 'danger' : 'primary'"

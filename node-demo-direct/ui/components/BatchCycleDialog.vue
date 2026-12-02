@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, ref } from 'vue'
 import { tr } from '../i18n'
 import { demoApi } from '../client'
-import { BATCH_REASON_LABELS as labels, formatIssue as formatIssueShared, formatResultError as formatResultErrorShared } from '../batch/labels'
+import { formatIssue as formatIssueShared, formatResultError as formatResultErrorShared } from '../batch/labels'
+import BatchLocalShell, { type LocalPreflightNode } from './batch/BatchLocalShell.vue'
 import type {
   BatchCyclePreflightNode,
   BatchCycleRequest,
@@ -23,10 +24,9 @@ const emit = defineEmits<{
   (e: 'select-node', nodeUuid: string): void
 }>()
 
-const BATCH_REASON_LABELS = labels
 // Cycle's preflight failure reasons and the CYCLE_CHANGED result carry
 // backend messages or a fixed literal; both render as before.
-const formatIssue = (issue: BatchPreflightIssue): string => {
+const formatIssueText = (issue: BatchPreflightIssue): string => {
   if (issue.code === 'CYCLE_NOT_READY' && issue.message) {
     return `${tr(issue.message)}（${issue.code}）`
   }
@@ -42,31 +42,10 @@ const formatResultError = (res: BatchLocalResult): string => {
   return formatResultErrorShared(res, tr)
 }
 
-/* ---------- State ---------- */
+/* ---------- Form state (step-specific) ---------- */
 const preflightNodes = ref<Map<string, BatchCyclePreflightNode>>(new Map())
-const preflightLoading = ref(false)
-const selectedNodeMap = ref<Record<string, boolean>>({})
+const selectedNodeUuids = ref<string[]>([])
 const confirmed = ref(false)
-const submitting = ref(false)
-const dialogError = ref('')
-const executionResults = ref<BatchLocalResult[] | null>(null)
-let preflightSeq = 0
-
-const localBusy = computed(() => props.busy || submitting.value)
-
-const eligibleIds = computed(() =>
-  props.assets.map(asset => asset.machine.id).filter(id => preflightNodes.value.get(id)?.eligible === true),
-)
-const allSelected = computed(() =>
-  eligibleIds.value.length > 0 && eligibleIds.value.every(id => selectedNodeMap.value[id] === true),
-)
-const someSelected = computed(() =>
-  !allSelected.value && eligibleIds.value.some(id => selectedNodeMap.value[id] === true),
-)
-
-const selectedNodeUuids = computed(() =>
-  props.assets.map(asset => asset.machine.id).filter(id => selectedNodeMap.value[id] === true),
-)
 
 const selectedNodes = computed(() =>
   selectedNodeUuids.value
@@ -81,60 +60,15 @@ const canSubmit = computed(() => {
   return true
 })
 
-function onToggleAll(val: boolean | string | number) {
-  const next = Boolean(val)
-  for (const id of eligibleIds.value) {
-    selectedNodeMap.value[id] = next
-  }
+async function fetchPreflight(nodeUuids: string[]) {
+  const res = await demoApi.batchCyclePreflight({ nodeUuids })
+  const nextMap = new Map<string, BatchCyclePreflightNode>()
+  for (const row of res.results) nextMap.set(row.nodeUuid, row)
+  preflightNodes.value = nextMap
+  return res as unknown as { results: LocalPreflightNode[] }
 }
 
-function machineName(nodeUuid: string): string {
-  const asset = props.assets.find(a => a.machine.id === nodeUuid)
-  return asset?.machine.name ?? nodeUuid
-}
-
-function resetForm() {
-  confirmed.value = false
-  dialogError.value = ''
-  executionResults.value = null
-  selectedNodeMap.value = {}
-}
-
-async function runPreflight() {
-  const nodeUuids = props.assets.map(a => a.machine.id).filter(Boolean)
-  if (!nodeUuids.length) {
-    preflightNodes.value = new Map()
-    return
-  }
-  const seq = ++preflightSeq
-  preflightLoading.value = true
-  dialogError.value = ''
-  try {
-    const res = await demoApi.batchCyclePreflight({ nodeUuids })
-    if (seq !== preflightSeq || !props.open) return
-    const nextMap = new Map<string, BatchCyclePreflightNode>()
-    for (const row of res.results) {
-      nextMap.set(row.nodeUuid, row)
-      if (!row.eligible) {
-        selectedNodeMap.value[row.nodeUuid] = false
-      }
-    }
-    preflightNodes.value = nextMap
-  } catch (err) {
-    if (seq === preflightSeq) {
-      dialogError.value = err instanceof Error ? tr(err.message) : String(err)
-      preflightNodes.value = new Map()
-    }
-  } finally {
-    if (seq === preflightSeq) preflightLoading.value = false
-  }
-}
-
-async function onSubmit() {
-  if (!canSubmit.value || localBusy.value) return
-  submitting.value = true
-  dialogError.value = ''
-
+async function execute(): Promise<BatchLocalResult[]> {
   const payload: BatchCycleRequest = {
     members: selectedNodes.value.map(n => ({
       nodeUuid: n.nodeUuid,
@@ -142,374 +76,75 @@ async function onSubmit() {
     })),
     confirmed: true,
   }
-
-  try {
-    const res = await demoApi.batchCycle(payload)
-    executionResults.value = res.results
-  } catch (err) {
-    dialogError.value = err instanceof Error ? tr(err.message) : String(err)
-  } finally {
-    submitting.value = false
-  }
+  const res = await demoApi.batchCycle(payload)
+  return res.results
 }
 
-async function onRetryFailed() {
-  if (!executionResults.value) return
-  const failedUuids = executionResults.value.filter(r => !r.ok).map(r => r.nodeUuid)
-  executionResults.value = null
-  dialogError.value = ''
-  await runPreflight()
-  for (const asset of props.assets) {
-    const id = asset.machine.id
-    selectedNodeMap.value[id] = failedUuids.includes(id) && preflightNodes.value.get(id)?.eligible === true
-  }
-}
-
-function onCloseDialog() {
+async function onClose() {
   emit('close')
 }
 
-watch(() => props.open, isOpen => {
-  if (isOpen) {
-    resetForm()
-    void runPreflight()
-  } else {
-    resetForm()
-  }
-}, { immediate: true })
+async function onSelectNode(nodeUuid: string) {
+  emit('select-node', nodeUuid)
+}
 </script>
 
 <template>
-  <el-dialog
-    :model-value="open"
-    width="min(860px, 94vw)"
-    :close-on-click-modal="false"
-    :close-on-press-escape="!localBusy"
-    :show-close="!localBusy"
-    data-testid="batch-cycle-dialog"
-    class="batch-dialog-root"
-    @close="onCloseDialog"
+  <BatchLocalShell
+    :open="open"
+    :assets="assets"
+    :hardware-enabled="hardwareEnabled"
+    :busy="busy"
+    testid-prefix="batch-cycle"
+    :select-title="tr('批次開始新一輪 · 選擇機器')"
+    :results-title="tr('批次開始新一輪 · 執行結果')"
+    :readonly-notice-title="tr('操作服務尚未啟用（唯讀模式），批次操作已停用。')"
+    notice-type="info"
+    :notice-title="tr('生命週期新一輪說明')"
+    :notice-description="tr('開始新一輪會封存這一輪的紀錄，讓機器可以重新跑生命週期流程；不碰硬體。只有已完成第 8 步退役回收的機器可以開始新一輪。')"
+    :submit-button-text="tr('送出開始新一輪')"
+    :success-result-text="tr('已進入新一輪生命週期')"
+    :all-done-text="tr('批次開始新一輪已全數完成')"
+    :partial-done-text="tr('批次開始新一輪部分完成或有失敗')"
+    :can-submit="canSubmit"
+    :fetch-preflight="fetchPreflight"
+    :execute="execute"
+    :format-issue="formatIssueText"
+    :format-result-error="formatResultError"
+    @close="onClose"
+    @select-node="onSelectNode"
+    @selection-changed="(next: string[]) => selectedNodeUuids = next"
   >
-    <template #header>
-      <div class="batch-dialog-header">
-        <span class="dialog-title">
-          {{ executionResults ? tr('批次開始新一輪 · 執行結果') : tr('批次開始新一輪 · 選擇機器') }}
-        </span>
-      </div>
+    <template #node-badges="{ node }">
+      <el-tag size="small" type="info" effect="plain">
+        {{ node?.cycleNumber != null ? tr('第 {cycle} 輪', { cycle: node.cycleNumber as number }) : '—' }}
+      </el-tag>
+      <el-tag
+        v-if="node?.eligible"
+        size="small"
+        type="success"
+        effect="plain"
+      >
+        {{ tr('可開始新一輪') }}
+      </el-tag>
     </template>
 
-    <div v-if="dialogError" class="batch-error-box">
-      <el-alert
-        type="error"
-        :title="dialogError"
-        data-testid="batch-cycle-error"
-        :closable="true"
-        show-icon
-        @close="dialogError = ''"
-      />
-    </div>
-
-    <!-- Execution Results View -->
-    <div v-if="executionResults" class="batch-cycle-results">
-      <el-alert
-        :type="executionResults.every(r => r.ok) ? 'success' : 'warning'"
-        :closable="false"
-        show-icon
-        class="batch-result-summary"
-        :title="executionResults.every(r => r.ok) ? tr('批次開始新一輪已全數完成') : tr('批次開始新一輪部分完成或有失敗')"
-      />
-
-      <div class="batch-result-list">
-        <div
-          v-for="res in executionResults"
-          :key="res.nodeUuid"
-          class="batch-result-card"
-          :class="res.ok ? 'is-success' : 'is-error'"
-          :data-testid="`batch-cycle-result-${res.nodeUuid}`"
-        >
-          <div class="batch-result-head">
-            <strong>{{ machineName(res.nodeUuid) }}</strong>
-            <span class="batch-node-uuid">({{ res.nodeUuid }})</span>
-            <el-tag :type="res.ok ? 'success' : 'danger'" effect="plain">
-              {{ res.ok ? tr('成功') : tr('失敗') }}
-            </el-tag>
-          </div>
-          <div class="batch-result-detail">
-            <span v-if="res.ok" class="success-msg">{{ tr('已進入新一輪生命週期') }}</span>
-            <span v-else class="error-msg">{{ formatResultError(res) }}</span>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <!-- Form & Selection View -->
-    <div v-else class="batch-cycle-form">
-      <el-alert
-        type="info"
-        :closable="false"
-        show-icon
-        class="batch-cycle-notice"
-        data-testid="batch-cycle-notice"
-        :title="tr('生命週期新一輪說明')"
-        :description="tr('開始新一輪會封存這一輪的紀錄，讓機器可以重新跑生命週期流程；不碰硬體。只有已完成第 8 步退役回收的機器可以開始新一輪。')"
-      />
-
-      <div class="batch-subhead-row">
-        <div class="batch-select-all">
-          <el-checkbox
-            :model-value="allSelected"
-            :indeterminate="someSelected"
-            :disabled="!eligibleIds.length || localBusy || preflightLoading"
-            data-testid="batch-cycle-select-all"
-            @change="onToggleAll"
-          >
-            {{ tr('全部勾選') }}
-          </el-checkbox>
-          <span class="batch-count-tip" data-testid="batch-cycle-selected-count">
-            {{ tr('已選 {count} / {total} 台', { count: selectedNodeUuids.length, total: assets.length }) }}
-          </span>
-        </div>
-        <div class="batch-preflight-reload">
-          <el-button
-            size="small"
-            :loading="preflightLoading"
-            :disabled="localBusy"
-            data-testid="batch-cycle-preflight-reload"
-            @click="runPreflight"
-          >
-            {{ tr('重新檢查機器狀態') }}
-          </el-button>
-        </div>
-      </div>
-
-      <!-- Node List -->
-      <div class="batch-node-list">
-        <div
-          v-for="asset in assets"
-          :key="asset.machine.id"
-          class="batch-node-card"
-          :class="{
-            'is-selected': selectedNodeMap[asset.machine.id],
-            'is-ineligible': preflightNodes.get(asset.machine.id) && !preflightNodes.get(asset.machine.id)?.eligible,
-          }"
-          :data-testid="`batch-cycle-node-${asset.machine.id}`"
-        >
-          <div class="batch-node-head">
-            <el-checkbox
-              v-model="selectedNodeMap[asset.machine.id]"
-              :disabled="!preflightNodes.get(asset.machine.id)?.eligible || localBusy || preflightLoading"
-              :data-testid="`batch-cycle-check-${asset.machine.id}`"
-            >
-              <strong>{{ asset.machine.name }}</strong>
-              <span class="batch-node-uuid">({{ asset.machine.id }})</span>
-            </el-checkbox>
-
-            <div class="batch-node-badges">
-              <el-tag size="small" type="info" effect="plain">
-                {{ preflightNodes.get(asset.machine.id)?.cycleNumber != null ? tr('第 {cycle} 輪', { cycle: preflightNodes.get(asset.machine.id)!.cycleNumber! }) : '—' }}
-              </el-tag>
-              <el-tag
-                v-if="preflightNodes.get(asset.machine.id)?.eligible"
-                size="small"
-                type="success"
-                effect="plain"
-              >
-                {{ tr('可開始新一輪') }}
-              </el-tag>
-            </div>
-          </div>
-
-          <!-- Ineligible reasons -->
-          <div
-            v-if="preflightNodes.get(asset.machine.id) && !preflightNodes.get(asset.machine.id)!.eligible"
-            class="batch-node-issues is-error"
-            :data-testid="`batch-cycle-reasons-${asset.machine.id}`"
-          >
-            <div class="batch-issue-title">{{ tr('不可勾選原因：') }}</div>
-            <ul>
-              <li
-                v-for="reason in preflightNodes.get(asset.machine.id)!.reasons"
-                :key="reason.code"
-              >
-                {{ formatIssue(reason) }}
-              </li>
-            </ul>
-          </div>
-        </div>
-      </div>
-
+    <template #form>
       <!-- Mandatory Confirmation Gate -->
       <div class="batch-cycle-gate">
         <el-checkbox
           v-model="confirmed"
           data-testid="batch-cycle-confirm"
-          :disabled="localBusy || selectedNodeUuids.length === 0"
+          :disabled="selectedNodeUuids.length === 0"
         >
           <strong>{{ tr('確認對勾選的機器開始新一輪') }}</strong>
         </el-checkbox>
       </div>
-    </div>
-
-    <!-- Footer -->
-    <template #footer>
-      <div class="dialog-foot">
-        <template v-if="executionResults">
-          <el-button
-            data-testid="batch-cycle-close"
-            @click="onCloseDialog"
-          >
-            {{ tr('關閉') }}
-          </el-button>
-          <el-button
-            v-if="executionResults.some(r => !r.ok)"
-            type="primary"
-            data-testid="batch-cycle-retry"
-            @click="onRetryFailed"
-          >
-            {{ tr('重試失敗機器') }}
-          </el-button>
-        </template>
-        <template v-else>
-          <el-button
-            data-testid="batch-cycle-cancel"
-            :disabled="localBusy"
-            @click="onCloseDialog"
-          >
-            {{ tr('取消') }}
-          </el-button>
-          <el-button
-            type="primary"
-            data-testid="batch-cycle-submit"
-            :disabled="!canSubmit || localBusy"
-            :loading="submitting"
-            @click="onSubmit"
-          >
-            {{ tr('送出開始新一輪') }}
-          </el-button>
-        </template>
-      </div>
     </template>
-  </el-dialog>
+  </BatchLocalShell>
 </template>
 
 <style scoped>
-.batch-dialog-root :deep(.el-dialog) {
-  max-width: calc(100vw - 16px);
-  box-sizing: border-box;
-}
-.batch-dialog-root :deep(.el-dialog__body) {
-  overflow-x: hidden;
-  box-sizing: border-box;
-}
-.batch-error-box {
-  margin-bottom: 12px;
-}
-.batch-cycle-notice {
-  margin-bottom: 12px;
-}
-.batch-cycle-notice :deep(.el-alert__title) {
-  font-weight: 600;
-}
-.batch-subhead-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
-  margin-bottom: 8px;
-}
-.batch-select-all {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-.batch-count-tip {
-  font-size: 13px;
-  color: var(--muted);
-}
-.batch-node-list {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  max-height: 44vh;
-  overflow-y: auto;
-  padding-right: 4px;
-  margin-bottom: 12px;
-}
-.batch-node-card {
-  padding: 10px 12px;
-  border-radius: 8px;
-  border: 1px solid var(--line);
-  background: var(--surface);
-  transition: border-color 0.2s, background 0.2s;
-  overflow-wrap: anywhere;
-  max-width: 100%;
-  box-sizing: border-box;
-}
-.batch-node-card.is-selected {
-  border-color: var(--teal-500);
-  background: var(--surface-tint);
-}
-.batch-node-card.is-ineligible {
-  opacity: 0.85;
-  background: var(--surface-subtle);
-}
-.batch-node-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-.batch-node-head :deep(.el-checkbox) {
-  height: auto;
-  white-space: normal;
-  align-items: flex-start;
-}
-.batch-node-head :deep(.el-checkbox__label) {
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-.batch-node-uuid {
-  font-size: 12px;
-  color: var(--muted);
-  word-break: break-all;
-  margin-left: 4px;
-}
-.batch-node-badges {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-.batch-node-badges :deep(.el-tag) {
-  height: auto;
-  white-space: normal;
-  overflow-wrap: anywhere;
-  line-height: 1.3;
-  padding: 3px 6px;
-}
-.batch-node-issues {
-  margin-top: 8px;
-  padding: 8px 10px;
-  border-radius: 6px;
-  font-size: 12.5px;
-  overflow-wrap: anywhere;
-}
-.batch-node-issues.is-error {
-  border: 1px solid var(--danger);
-  color: var(--danger);
-  background: var(--surface-subtle);
-}
-.batch-issue-title {
-  font-weight: 600;
-  margin-bottom: 4px;
-}
-.batch-node-issues ul {
-  margin: 0;
-  padding-left: 18px;
-}
 .batch-cycle-gate {
   border-top: 1px dashed var(--line);
   padding-top: 12px;
@@ -524,57 +159,5 @@ watch(() => props.open, isOpen => {
   white-space: normal;
   overflow-wrap: anywhere;
   line-height: 1.4;
-}
-.batch-cycle-results {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-.batch-result-summary {
-  margin-bottom: 4px;
-}
-.batch-result-list {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  max-height: 48vh;
-  overflow-y: auto;
-}
-.batch-result-card {
-  padding: 10px 12px;
-  border-radius: 8px;
-  border: 1px solid var(--line);
-  background: var(--surface);
-  overflow-wrap: anywhere;
-}
-.batch-result-card.is-success {
-  border-color: var(--color-success-500, #12b76a);
-}
-.batch-result-card.is-error {
-  border-color: var(--danger);
-}
-.batch-result-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
-  margin-bottom: 4px;
-}
-.batch-result-detail {
-  font-size: 13px;
-}
-.success-msg {
-  color: var(--color-success-500, #12b76a);
-}
-.error-msg {
-  color: var(--danger);
-  font-weight: 500;
-}
-.dialog-foot {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-  flex-wrap: wrap;
 }
 </style>

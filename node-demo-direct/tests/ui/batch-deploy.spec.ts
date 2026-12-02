@@ -33,9 +33,10 @@ async function api(page: Page, initial = state(), initialBatches: BatchDeployBat
   const control = { state: initial, batches: initialBatches, nodes: preflight(), eligible: true, requests: [] as Call[], plans: [] as BatchDeployPlan[], handlers: new Map<string, Handler>(), console: [] as string[], errors: [] as string[] }
   page.on('console', m => control.console.push(m.text()))
   page.on('pageerror', e => control.errors.push(e.message))
+  const activeOrigin = test.info().project.use.baseURL ?? 'http://127.0.0.1:5374'
   await page.route('**/*', async route => {
     const url = new URL(route.request().url())
-    if (url.origin !== 'http://127.0.0.1:5374') return route.abort()
+    if (url.origin !== activeOrigin) return route.abort()
     if (!url.pathname.startsWith('/demo-api/')) return route.continue()
     const path = url.pathname.replace('/demo-api/', '')
     const body = route.request().postData() ? route.request().postDataJSON() : undefined

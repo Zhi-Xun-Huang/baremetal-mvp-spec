@@ -581,3 +581,16 @@ test('dark theme at 390px fits erase board, selection and RAID review without ho
   await expect(control(page, 'plan-member-' + id(1))).toContainText(pair(0, 1).memberWwns.join(' + '))
   await noOverflow(control(page, 'dialog'))
 })
+
+test('RAID1 picker also works when preflight returns S2 raidMemberWwns without raidTargets', async ({ page }) => {
+  const api = await openBatchTab(page)
+  api.rows[1]!.raidTargets = []
+  api.rows[1]!.raidMemberWwns = [...raidDisks]
+  await openErase(page)
+  await select(page, 1)
+  await choose(page, mode(page, 1), raidLabel)
+  await choosePair(page, 3)
+  await freeze(page)
+  expect(api.calls(plansPath)).toEqual([{ method: 'POST', path: plansPath,
+    body: { members: [raid(0, 2)], concurrency: 1 } }])
+})

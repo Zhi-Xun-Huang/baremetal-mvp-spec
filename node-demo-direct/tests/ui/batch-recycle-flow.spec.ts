@@ -3,7 +3,9 @@ import type { DemoState, BatchDeployBatch, BatchRecyclePlan, BatchRecyclePlanReq
 
 test.use({ serviceWorkers: 'block' })
 
-const origin = 'http://127.0.0.1:5374'
+function activeOrigin(): string {
+  return test.info().project.use.baseURL ?? 'http://127.0.0.1:5374'
+}
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 const nodeId = (index: number) => 'node-' + String.fromCharCode(65 + index)
 const now = () => new Date().toISOString()
@@ -37,6 +39,7 @@ type Call = { path: string; method: string; body: unknown }
 type Handler = (route: Route, call: Call) => Promise<void>
 async function open(page: Page, initial: DemoState, handlers: Record<string, Handler> = {}) {
   const calls: Call[] = []
+  const origin = activeOrigin()
   await page.context().routeWebSocket('**/*', socket => socket.close())
   await page.context().route('**/*', async route => {
     const request = route.request()

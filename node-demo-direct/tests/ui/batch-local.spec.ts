@@ -294,3 +294,82 @@ test('F12: English acceptance dialog contains no Chinese text', async ({ page })
   await byAccept(page, 'select-all').click()
   await expect(byAccept(page, 'dialog')).not.toContainText(noHan)
 })
+
+/* ---------- T192 S3b: shared BatchLocalShell ---------- */
+
+test('T192 selected count and submit list only count ticked machines that are still eligible', async ({ page }) => {
+  // Node A eligible, node B ticked then demoted by a later preflight, node C always ineligible.
+  const initialRows = [
+    acceptRow(0),
+    acceptRow(1, { storageMode: 'raid1' }),
+    acceptRow(2, { eligible: false, reasons: [{ code: 'ACCEPT_STAGE_UNAVAILABLE', message: 'Synthetic deployment still running' }] }),
+  ]
+  let demote = false
+  const api = await accept(page, {
+    [acceptPath]: response({ results: [{ nodeUuid: nodeId(0), ok: true }] }),
+    [acceptPath + '/preflight']: route => route.fulfill({ json: {
+      results: (demote ? initialRows.map(row => row.nodeUuid === nodeId(1) ? { ...row, eligible: false, reasons: [{ code: 'ALREADY_ACCEPTED', message: 'ALREADY_ACCEPTED' }] } : row) : initialRows),
+    } }),
+  }, initialRows)
+  const by = (id: string) => byAccept(page, id)
+  const counter = by('selected-count')
+
+  // Select all eligible -> counter shows 2 / 3, ineligible checkbox stays off.
+  await by('select-all').click()
+  await expect(counter).toContainText('已選 2 / 3 台')
+  await expect(by('check-' + nodeId(2)).getByRole('checkbox')).toBeDisabled()
+
+  // Re-run preflight with B demoted: B stays ticked in the map but the counter
+  // and the submit list must now only include A.
+  demote = true
+  await by('preflight-reload').click()
+  await expect(by('reasons-' + nodeId(1))).toContainText('ALREADY_ACCEPTED')
+  await expect(counter).toContainText('已選 1 / 3 台')
+  await expect(by('check-' + nodeId(1)).getByRole('checkbox')).toBeDisabled()
+
+  // Submit sends only the currently eligible ticked machine.
+  for (const check of [...checks, 'attested']) await by(check).click()
+  await notesField(page).fill('Synthetic retry evidence')
+  await by('submit').click()
+  await expect(by('result-' + nodeId(0))).toContainText('成功')
+  expect(api.at(acceptPath)).toEqual([{
+    path: acceptPath, method: 'POST',
+    body: { members: [{ nodeUuid: nodeId(0) }], ...attestation, notes: 'Synthetic retry evidence' },
+  }])
+})
+
+test('T192 cycle preflight failure keeps ineligible machines out of the submit list', async ({ page }) => {
+  // C is ineligible from the start; D loses eligibility after being ticked.
+  const rows: BatchCyclePreflightNode[] = [
+    { nodeUuid: nodeId(0), cycleNumber: 3, eligible: true, reasons: [] },
+    { nodeUuid: nodeId(1), cycleNumber: 8, eligible: true, reasons: [] },
+    { nodeUuid: nodeId(2), cycleNumber: 2, eligible: false, reasons: [{ code: 'CYCLE_NOT_READY', message: 'Synthetic recycle receipt missing for node C' }] },
+  ]
+  let demote = false
+  const api = await open(page, state(3), {
+    [cyclePath + '/preflight']: route => route.fulfill({ json: {
+      results: demote
+        ? [rows[0]!, { ...rows[1]!, eligible: false, reasons: [{ code: 'CYCLE_NOT_READY', message: 'Synthetic demotion' }] }, rows[2]!]
+        : rows,
+    } }),
+    [cyclePath]: response({ results: [{ nodeUuid: nodeId(0), ok: true }] }),
+  })
+  const by = (id: string) => byCycle(page, id)
+  const counter = by('selected-count')
+  await by('open').click()
+  await by('select-all').click()
+  await expect(counter).toContainText('已選 2 / 3 台')
+
+  demote = true
+  await by('preflight-reload').click()
+  await expect(counter).toContainText('已選 1 / 3 台')
+  await by('confirm').click()
+  await by('submit').click()
+  await expect(by('result-' + nodeId(0))).toContainText('成功')
+  expect(api.at(cyclePath)).toEqual([{
+    path: cyclePath, method: 'POST', body: {
+      members: [{ nodeUuid: nodeId(0), expectedCycleNumber: 3 }],
+      confirmed: true,
+    },
+  }])
+})
