@@ -19,11 +19,14 @@ const props = defineProps<{
   busy: boolean
   focusBatchId?: string
   focusRequest?: number
+  // S5: batch dialogs the toolbar can open now; the next-step button hides otherwise.
+  availableDialogs?: string[]
 }>()
 
 const emit = defineEmits<{
   (e: 'updated', batch: BatchDeployBatch): void
   (e: 'select-node', nodeUuid: string): void
+  (e: 'next-step', payload: { dialog: string; nodeUuids: string[] }): void
 }>()
 
 type BatchActionType = BatchDeployBatch['action']
@@ -230,6 +233,39 @@ const currentBatch = computed<BatchDeployBatch | null>(() => {
   if (!props.batches.length) return null
   return props.batches.find(b => b.batchId === selectedBatchId.value) ?? props.batches[0] ?? null
 })
+
+/* ---------- S5 next step (Q4: only succeeded machines carry over) ---------- */
+// Domain order: prepare → inspect → (3b approve, new machines only) → erase → ready
+// → deploy → accept → recycle → cycle. Every next dialog re-runs its own preflight,
+// so a machine that still needs approval or a fresh inventory shows that reason there.
+const NEXT_STEP: Record<BatchActionType, { dialog: string; label: string }> = {
+  batch_prepare: { dialog: 'batchInspect', label: '第 3 步：批次盤點' },
+  batch_inspect: { dialog: 'batchErase', label: '第 4 步：批次擦除' },
+  batch_erase: { dialog: 'batchReady', label: '第 5 步：批次網路準備' },
+  batch_ip: { dialog: 'batchReady', label: '第 5 步：批次網路準備' },
+  batch_ready: { dialog: 'batchDeploy', label: '第 6 步：批次部署' },
+  batch_deploy: { dialog: 'batchAccept', label: '第 7 步：批次驗收' },
+  batch_recycle: { dialog: 'batchCycle', label: '批次開始新一輪' },
+}
+const succeededUuids = computed(() =>
+  (currentBatch.value?.members ?? []).filter(m => m.status === 'succeeded').map(m => m.nodeUuid),
+)
+const nextStepTargets = computed(() => {
+  const b = currentBatch.value
+  if (!b || !['completed', 'partial'].includes(b.status) || !succeededUuids.value.length) return []
+  const available = new Set(props.availableDialogs ?? [])
+  const targets: Array<{ dialog: string; label: string; testId: string }> = []
+  // New machines need the 3b disk approval before erase; offer it beside erase.
+  if (b.action === 'batch_inspect' && available.has('batchApprove')) {
+    targets.push({ dialog: 'batchApprove', label: '3b 批次磁碟核定', testId: 'batch-next-step-approve' })
+  }
+  const next = NEXT_STEP[b.action]
+  if (next && available.has(next.dialog)) targets.push({ ...next, testId: 'batch-next-step' })
+  return targets
+})
+function onNextStep(dialog: string) {
+  emit('next-step', { dialog, nodeUuids: [...succeededUuids.value] })
+}
 
 const isInspect = computed(() => currentBatch.value?.action === 'batch_inspect')
 const isReady = computed(() => currentBatch.value?.action === 'batch_ready')
@@ -592,6 +628,18 @@ async function onSubmitClose() {
       </div>
 
       <div class="batch-board-actions">
+        <el-button
+          v-for="target in nextStepTargets"
+          :key="target.dialog"
+          size="small"
+          type="primary"
+          :plain="target.testId !== 'batch-next-step'"
+          :data-testid="target.testId"
+          :disabled="anyBusy || !hardwareEnabled"
+          @click="onNextStep(target.dialog)"
+        >
+          {{ tr('下一步：{step}（帶入 {count} 台成功機器）', { step: tr(target.label), count: succeededUuids.length }) }}
+        </el-button>
         <el-select
           v-if="batches.length > 1"
           v-model="filterAction"
@@ -863,7 +911,7 @@ async function onSubmitClose() {
         </div>
 
         <p v-if="isDeploy && member.status === 'succeeded'" class="batch-member-note is-succeeded">
-          {{ tr('部署完成，待交付驗收（人工驗收不提供批量勾選，請切換至該機逐台透過 KVM／OS 查證）。') }}
+          {{ tr('部署完成，待交付驗收（可用「第 7 步：批次驗收」整批處理；送出前請逐台透過 KVM／OS 查證）。') }}
         </p>
 
         <p v-if="!isDeploy && member.message" class="batch-member-note">

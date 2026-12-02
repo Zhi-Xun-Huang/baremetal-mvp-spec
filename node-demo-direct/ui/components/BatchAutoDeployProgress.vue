@@ -23,11 +23,13 @@ const props = withDefaults(
     batchDispatchEnabled?: boolean
     hardwareEnabled?: boolean
     busy: boolean
+    acceptEnabled?: boolean
   }>(),
   {
     batches: () => [],
     batchDispatchEnabled: false,
     hardwareEnabled: false,
+    acceptEnabled: false,
   },
 )
 
@@ -36,6 +38,7 @@ const emit = defineEmits<{
   (e: 'batch-updated', batch: BatchDeployBatch): void
   (e: 'select-node', nodeUuid: string): void
   (e: 'dismiss'): void
+  (e: 'next-accept', nodeUuids: string[]): void
 }>()
 
 const ALL_STAGES: BatchAutoDeployStage[] = ['prepare', 'inspect', 'erase', 'reinspect', 'ip', 'ready', 'deploy']
@@ -47,6 +50,11 @@ const canCancel = computed(() => props.chain.phase === 'running')
 const showAcceptanceNotice = computed(() =>
   props.chain.phase === 'completed'
   || (props.chain.phase === 'partial' && props.chain.members.some(m => m.stage === 'deploy' && m.status === 'succeeded')),
+)
+
+// S5 (Q4): only machines whose deploy stage succeeded carry over to acceptance.
+const deployedUuids = computed(() =>
+  props.chain.members.filter(m => m.stage === 'deploy' && m.status === 'succeeded').map(m => m.nodeUuid),
 )
 
 function machineName(nodeUuid: string): string {
@@ -300,7 +308,18 @@ async function onConfirmCancel() {
       show-icon
       data-testid="batch-auto-deploy-acceptance-notice"
       :title="tr('部署完成的機器仍待人工驗收')"
-    />
+    >
+      <el-button
+        v-if="acceptEnabled && deployedUuids.length"
+        size="small"
+        type="primary"
+        data-testid="batch-auto-deploy-next-accept"
+        :disabled="busy || !hardwareEnabled"
+        @click="emit('next-accept', [...deployedUuids])"
+      >
+        {{ tr('下一步：批次驗收（帶入 {count} 台成功機器）', { count: deployedUuids.length }) }}
+      </el-button>
+    </el-alert>
 
     <div class="auto-steps-grid" data-testid="batch-auto-deploy-steps">
       <div

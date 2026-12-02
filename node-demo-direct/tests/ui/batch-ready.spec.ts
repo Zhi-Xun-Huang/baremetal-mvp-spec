@@ -267,7 +267,14 @@ for (const [status, members, expected] of [
 ] as Array<[BatchRunStatus,BatchMemberStatus[],string]>) test('22 ready status wording at ' + status, async ({ page }) => {
   const b = batch(status,members); b.members.forEach(m => m.message=null); await api(page,state(),[b])
   const board = page.getByTestId('batch-board')
-  await expect(board).toContainText(expected); await expect(board).not.toContainText(/部署|盤點|待交付驗收|%/)
+  await expect(board).toContainText(expected)
+  // S5: the next-step button names the next step on purpose; the status wording itself must not.
+  const statusText = await board.evaluate(el => {
+    const copy = el.cloneNode(true) as HTMLElement
+    copy.querySelectorAll('[data-testid^="batch-next-step"]').forEach(n => n.remove())
+    return copy.textContent ?? ''
+  })
+  expect(statusText).not.toMatch(/部署|盤點|待交付驗收|%/)
 })
 test('23 member message is visible and switch button does not imply acceptance', async ({ page }) => {
   const b = batch(); b.members[0]!.message = 'SYN-MEMBER-MESSAGE'

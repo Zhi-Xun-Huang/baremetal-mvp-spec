@@ -10,6 +10,7 @@ import { fmtTime as fmtTimeShared, formatResultError } from '../../batch/format'
 import { useBatchSelection } from '../../batch/useBatchSelection'
 import { useBatchPreflight, type BasePreflightNode } from '../../batch/useBatchPreflight'
 import { useFrozenPlan, type BaseFrozenPlan } from '../../batch/useFrozenPlan'
+import { applyInitialSelection, writeBatchWorkset } from '../../batch/workset'
 import '../../batch/batch.css'
 import type { BatchPreflightIssue, DemoState } from '../../../contracts/demo-api'
 
@@ -62,6 +63,7 @@ const props = withDefaults(
     warningItemClassFn?: (code: string) => Record<string, boolean>
     onReset?: (reason?: 'open' | 'close' | 'submitted' | 'unmount') => void
     onPreflightUpdated?: (nodes: Map<string, N>) => void
+    initialSelection?: string[]
   }>(),
   {
     destructive: false,
@@ -96,6 +98,7 @@ const props = withDefaults(
     warningItemClassFn: undefined,
     onReset: undefined,
     onPreflightUpdated: undefined,
+    initialSelection: undefined,
   },
 )
 
@@ -116,6 +119,8 @@ let suppressBridge: ((fn: () => void) => void) | undefined
 let mergeBridge: ((nodes: N[]) => void) | undefined
 
 const preflightNodesProxy = shallowRef(new Map<string, N>())
+// S5: pre-tick (work set ∩ eligible) once, after the first preflight of each open.
+let pendingInitialSelection = false
 const {
   selectedNodeMap,
   eligibleIds,
@@ -142,6 +147,10 @@ const {
   withSuppressedInvalidate: fn => (suppressBridge ? suppressBridge(fn) : fn()),
   onUpdated: nextMap => {
     preflightNodesProxy.value = nextMap
+    if (pendingInitialSelection) {
+      pendingInitialSelection = false
+      applyInitialSelection(selectedNodeMap, nextMap.values(), props.initialSelection)
+    }
     props.onPreflightUpdated?.(nextMap)
   },
 })
@@ -180,6 +189,7 @@ const {
   expiredSubmitMessage: () => tr('計畫已到期，請重新準備。'),
   formatError,
   onSubmitted: batchId => {
+    writeBatchWorkset(selectedNodeUuids.value)
     resetAllState('submitted')
     emit('submitted', batchId)
   },
@@ -207,10 +217,12 @@ watch(
   isOpen => {
     if (isOpen) {
       resetAllState('open')
+      pendingInitialSelection = true
       if (props.autoPreflight) {
         void runPreflight()
       }
     } else {
+      pendingInitialSelection = false
       resetAllState('close')
     }
   },

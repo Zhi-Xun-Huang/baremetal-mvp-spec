@@ -4,6 +4,7 @@ import { tr, locale } from '../i18n'
 import { demoApi } from '../client'
 import { BATCH_REASON_LABELS as labels, formatIssue as formatIssueShared, formatResultError as formatResultErrorShared } from '../batch/labels'
 import { fmtTime as fmtTimeShared } from '../batch/format'
+import { applyInitialSelection, writeBatchWorkset } from '../batch/workset'
 import type {
   BatchApprovePlan,
   BatchApprovePreflightNode,
@@ -17,6 +18,7 @@ const props = defineProps<{
   assets: DemoState['assets']
   hardwareEnabled: boolean
   busy: boolean
+  initialSelection?: string[]
 }>()
 
 const emit = defineEmits<{
@@ -59,6 +61,8 @@ function fmtDiskSize(bytes: number): string {
 const preflightNodes = ref<Map<string, BatchApprovePreflightNode>>(new Map())
 const preflightLoading = ref(false)
 const selectedNodeMap = ref<Record<string, boolean>>({})
+// S5: pre-tick (work set ∩ eligible) once, after the first preflight of each open.
+let pendingInitialSelection = false
 const frozenPlan = ref<BatchApprovePlan | null>(null)
 const attestDisks = ref(false)
 const submitting = ref(false)
@@ -171,6 +175,10 @@ async function runPreflight() {
     }
     preflightNodes.value = nextMap
     capturedAtMap.value = nextCapturedAt
+    if (pendingInitialSelection) {
+      pendingInitialSelection = false
+      applyInitialSelection(selectedNodeMap, nextMap.values(), props.initialSelection)
+    }
   } catch (err) {
     if (seq === preflightSeq) {
       dialogError.value = err instanceof Error ? tr(err.message) : String(err)
@@ -249,6 +257,8 @@ async function onSubmit() {
     })
     if (!props.open) return
     executionResults.value = res.results
+    const okUuids = res.results.filter(r => r.status === 'approved').map(r => r.nodeUuid)
+    if (okUuids.length) writeBatchWorkset(okUuids)
     stopCountdown()
   } catch (err) {
     dialogError.value = err instanceof Error ? tr(err.message) : String(err)
@@ -266,8 +276,10 @@ function onCloseDialog() {
 watch(() => props.open, isOpen => {
   if (isOpen) {
     resetForm()
+    pendingInitialSelection = true
     void runPreflight()
   } else {
+    pendingInitialSelection = false
     resetForm()
   }
 }, { immediate: true })

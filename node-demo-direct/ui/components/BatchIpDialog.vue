@@ -4,6 +4,7 @@ import { tr, locale } from '../i18n'
 import { demoApi, operationId, type DeploySubnetSummary } from '../client'
 import { BATCH_REASON_LABELS as labels, formatIssue as formatIssueShared } from '../batch/labels'
 import { fmtTime as fmtTimeShared } from '../batch/format'
+import { applyInitialSelection, writeBatchWorkset } from '../batch/workset'
 import { normalizePoolList, formatSubnetPoolsText } from '../deploy-subnet-utils'
 import type {
   BatchIpPlan,
@@ -18,6 +19,7 @@ const props = defineProps<{
   assets: DemoState['assets']
   hardwareEnabled: boolean
   busy: boolean
+  initialSelection?: string[]
 }>()
 
 const emit = defineEmits<{
@@ -34,6 +36,8 @@ const fmtTime = (value: string | null | undefined) => fmtTimeShared(value, tr, (
 const preflightNodes = ref<Map<string, BatchIpPreflightNode>>(new Map())
 const preflightLoading = ref(false)
 const selectedNodeMap = ref<Record<string, boolean>>({})
+// S5: pre-tick (work set ∩ eligible) once, after the first preflight of each open.
+let pendingInitialSelection = false
 const subnetIdMap = ref<Record<string, string>>({})
 const ipMap = ref<Record<string, string>>({})
 // Members-mode recheck results keyed by nodeUuid (filled after an IP is typed).
@@ -237,6 +241,10 @@ async function runPreflight(mode: 'fleet' | 'members') {
         }
         preflightNodes.value = nextMap
         memberPreflightNodes.value = new Map()
+        if (pendingInitialSelection) {
+          pendingInitialSelection = false
+          applyInitialSelection(selectedNodeMap, nextMap.values(), props.initialSelection)
+        }
       } finally {
         suppressInvalidate = false
       }
@@ -289,6 +297,7 @@ watch(() => props.open, isOpen => {
     suppressInvalidate = true
     resetAllState()
     suppressInvalidate = false
+    pendingInitialSelection = true
     void loadAvailableSubnets().then(() => runPreflight('fleet'))
   } else {
     resetAllState()
@@ -417,6 +426,7 @@ async function onSubmitConfirm() {
       ...(planNeedsRelease.value ? { releaseNetwork: confirmRelease.value } : {}),
       idempotencyKey: idemKey,
     })
+    writeBatchWorkset(plan.members.map(m => m.nodeUuid))
     resetAllState()
     emit('submitted', res.batchId)
   } catch (err) {

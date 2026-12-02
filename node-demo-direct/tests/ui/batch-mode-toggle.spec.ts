@@ -340,6 +340,9 @@ test('default full-auto mode shows auto deploy, accept, recycle and start-cycle;
   await expect(page.getByTestId('batch-mode-toggle')).toBeVisible()
   await expect(byActions(page)).toHaveText([
     '全自動部署',
+    // Q3: new-machine setup stays reachable without leaving auto mode.
+    '2批次回收至可管理',
+    '3批次盤點',
     '7批次驗收',
     '8批次退役回收',
     '批次開始新一輪',
@@ -362,6 +365,9 @@ test('default full-auto mode shows auto deploy, accept, recycle and start-cycle;
   await page.getByTestId('batch-mode-auto').click()
   await expect(byActions(page)).toHaveText([
     '全自動部署',
+    // Q3: new-machine setup stays reachable without leaving auto mode.
+    '2批次回收至可管理',
+    '3批次盤點',
     '7批次驗收',
     '8批次退役回收',
     '批次開始新一輪',
@@ -394,6 +400,9 @@ test('localStorage persists mode across reloads and falls back to auto on corrup
   await page.getByTestId('tab-batch').click()
   await expect(byActions(page)).toHaveText([
     '全自動部署',
+    // Q3: new-machine setup stays reachable without leaving auto mode.
+    '2批次回收至可管理',
+    '3批次盤點',
     '7批次驗收',
     '8批次退役回收',
     '批次開始新一輪',
@@ -414,6 +423,9 @@ test('localStorage persists mode across reloads and falls back to auto on corrup
   await page.getByTestId('tab-batch').click()
   await expect(byActions(page)).toHaveText([
     '全自動部署',
+    // Q3: new-machine setup stays reachable without leaving auto mode.
+    '2批次回收至可管理',
+    '3批次盤點',
     '7批次驗收',
     '8批次退役回收',
     '批次開始新一輪',

@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue'
 
 import { tr } from '../../i18n'
 import { formatIssue as formatIssueShared, formatResultError as formatResultErrorShared } from '../../batch/labels'
+import { applyInitialSelection, writeBatchWorkset } from '../../batch/workset'
 import type { BatchLocalResult, BatchPreflightIssue, DemoState } from '../../../contracts/demo-api'
 
 // Shared shell for the local batch writes (accept / cycle): dialog frame,
@@ -41,12 +42,14 @@ const props = withDefaults(
     execute: () => Promise<BatchLocalResult[]>
     formatIssue?: (issue: BatchPreflightIssue) => string
     formatResultError?: (res: BatchLocalResult) => string
+    initialSelection?: string[]
   }>(),
   {
     noticeType: 'info',
     noticeDescription: undefined,
     formatIssue: undefined,
     formatResultError: undefined,
+    initialSelection: undefined,
   },
 )
 
@@ -68,6 +71,8 @@ const formatResultError = (res: BatchLocalResult): string =>
 const preflightNodes = ref<Map<string, LocalPreflightNode>>(new Map())
 const preflightLoading = ref(false)
 const selectedNodeMap = ref<Record<string, boolean>>({})
+// S5: pre-tick (work set ∩ eligible) once, after the first preflight of each open.
+let pendingInitialSelection = false
 const submitting = ref(false)
 const dialogError = ref('')
 const executionResults = ref<BatchLocalResult[] | null>(null)
@@ -136,6 +141,10 @@ async function runPreflight() {
       }
     }
     preflightNodes.value = nextMap
+    if (pendingInitialSelection) {
+      pendingInitialSelection = false
+      applyInitialSelection(selectedNodeMap, nextMap.values(), props.initialSelection)
+    }
   } catch (err) {
     if (seq === preflightSeq) {
       dialogError.value = err instanceof Error ? tr(err.message) : String(err)
@@ -153,6 +162,8 @@ async function onSubmit() {
   try {
     const res = await props.execute()
     executionResults.value = res
+    const okUuids = res.filter(r => r.ok).map(r => r.nodeUuid)
+    if (okUuids.length) writeBatchWorkset(okUuids)
   } catch (err) {
     dialogError.value = err instanceof Error ? tr(err.message) : String(err)
   } finally {
@@ -167,6 +178,7 @@ async function onRetryFailed() {
   dialogError.value = ''
   await runPreflight()
   if (!props.open) return
+  pendingInitialSelection = false
   for (const asset of props.assets) {
     const id = asset.machine.id
     selectedNodeMap.value[id] = failedUuids.includes(id) && preflightNodes.value.get(id)?.eligible === true
@@ -186,8 +198,10 @@ function onSwitchToNode(nodeUuid: string) {
 watch(() => props.open, isOpen => {
   if (isOpen) {
     resetForm()
+    pendingInitialSelection = true
     void runPreflight()
   } else {
+    pendingInitialSelection = false
     resetForm()
   }
 }, { immediate: true })

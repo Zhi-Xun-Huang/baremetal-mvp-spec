@@ -350,6 +350,11 @@ const messages: Record<string, string> = {
   '{name} 的跑測已結束，請查看結果': 'Burn-in on {name} has finished; please check the result',
   '查看結果': 'View result',
   '無法讀取節點狀態': 'Unable to read node status',
+  // S5 work set and next step
+  '下一步：{step}（帶入 {count} 台成功機器）': 'Next: {step} (carries {count} succeeded machines)',
+  '下一步：批次驗收（帶入 {count} 台成功機器）': 'Next: batch acceptance (carries {count} succeeded machines)',
+  '部署完成，待交付驗收（可用「第 7 步：批次驗收」整批處理；送出前請逐台透過 KVM／OS 查證）。': 'Deployed; awaiting handover acceptance (use "Step 7: Batch acceptance" for the whole batch; verify each machine via KVM/OS before submitting).',
+  '部署完成的機器仍待人工驗收': 'Deployed machines still await manual acceptance',
 }
 
 export default messages
