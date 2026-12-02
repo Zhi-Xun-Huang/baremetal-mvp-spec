@@ -131,6 +131,99 @@ class DeploySubnetTests(unittest.TestCase):
                 self.assertEqual(self.api.subnet_data[created]['host_routes'],requested)
                 self.assertEqual(self.call('read',subnetId=created)['view']['subnet']['hostRoutes'],requested)
 
+    def sibling_sync_fixture(self):
+        attrs = self.routed_secondary(ports_ready=False)
+        custom = dict(destination='10.99.0.0/24', nexthop='192.168.0.1')
+        primary_routes = [dict(destination='10.98.0.0/24', nexthop='192.168.2.1')]
+        original = [custom, *self.split_routes(2, '192.168.0.254')]
+        self.api.subnet_data['s']['host_routes'] = primary_routes
+        self.api.subnet_data['b'] = dict(
+            id='b', network_id='net', ip_version=4, revision_number=12,
+            name='existing-secondary', cidr='192.168.0.0/24', gateway_ip='192.168.0.254',
+            dns_nameservers=[], allocation_pools=[dict(start='192.168.0.20', end='192.168.0.28')],
+            host_routes=original)
+        create_subnet = self.api.create_subnet
+
+        def create(**kwargs):
+            row = create_subnet(**kwargs)
+            for role, offset in [('dhcp', 20), ('metadata', 21)]:
+                self.api.network_port_data[role] = system_port(role, f'192.168.3.{offset}', row['id'])
+            return row
+
+        self.api.create_subnet = create
+        attrs.update(name='new-secondary', cidr='192.168.3.0/24', gatewayIp='192.168.3.254', machines=[],
+                     pools=[dict(start='192.168.3.20', end='192.168.3.30')])
+        return attrs, original, primary_routes
+
+    def split_routes(self, subnet, gateway):
+        return [dict(destination=f'192.168.{subnet}.{offset}/25', nexthop=gateway)
+                for offset in (0, 128)]
+
+    def test_create_and_delete_sync_other_secondary_routes(self):
+        attrs, original, primary_routes = self.sibling_sync_fixture()
+        result = self.call('create', **attrs)['result']
+        self.assertTrue(result['ok'], result)
+        self.assertEqual(result['warnings'], [])
+        cid = result['subnet']['id']
+        self.assertEqual(result['subnet']['hostRoutes'],
+                         self.split_routes(0, '192.168.3.254') + self.split_routes(2, '192.168.3.254'))
+        expected = original + self.split_routes(3, '192.168.0.254')
+        self.assertEqual(self.api.subnet_data['b']['host_routes'], expected)
+        ops = [call['op'] for call in self.api.calls]
+        fixed_ip_writes = [i for i, op in enumerate(ops) if op=='update_network_port_fixed_ips']
+        self.assertGreater(ops.index('update_subnet_settings'), max(fixed_ip_writes))
+        updated = [call['args'] for call in self.api.calls if call['op']=='update_subnet_settings']
+        self.assertEqual(updated, [('b', {'host_routes': expected}, 12)])
+        self.assertEqual(self.api.subnet_data['s']['host_routes'], primary_routes)
+
+        deleted = self.call('subnet-delete', subnetId=cid, expectedCidr=attrs['cidr'])['result']
+        self.assertTrue(deleted['ok'], deleted)
+        self.assertEqual(deleted['warnings'], [])
+        self.assertNotIn(cid, self.api.subnet_data)
+        self.assertEqual(self.api.subnet_data['b']['host_routes'], original)
+        self.assertEqual(self.api.subnet_data['s']['host_routes'], primary_routes)
+        updated = [call['args'] for call in self.api.calls if call['op']=='update_subnet_settings']
+        self.assertEqual(updated[-1], ('b', {'host_routes': original}, 13))
+
+    def test_failed_sibling_sync_does_not_undo_confirmed_create_or_delete(self):
+        for action in ('create', 'delete'):
+            with self.subTest(action=action):
+                attrs, original, _ = self.sibling_sync_fixture()
+                if action == 'create':
+                    with patch.object(self.api, 'update_subnet_settings',
+                                      side_effect=ApiFailure('conflict', 'update_subnet_settings',
+                                                             write=True, outcome='rejected')) as sync:
+                        result = self.call('create', **attrs)['result']
+                    self.assertIn(result['subnet']['id'], self.api.subnet_data)
+                    self.assertTrue(result['subnet']['systemPinned'])
+                    self.assertEqual(self.api.subnet_data['b']['host_routes'], original)
+                else:
+                    cid = self.call('create', **attrs)['result']['subnet']['id']
+                    # The SDK acknowledges the route write but readback still returns the old list.
+                    with patch.object(self.api, 'update_subnet_settings') as sync:
+                        result = self.call('subnet-delete', subnetId=cid, expectedCidr=attrs['cidr'])['result']
+                    self.assertNotIn(cid, self.api.subnet_data)
+                    self.assertEqual(self.api.subnet_data['b']['host_routes'],
+                                     original + self.split_routes(3, '192.168.0.254'))
+                self.assertTrue(result['ok'], result)
+                self.assertEqual([warning['code'] for warning in result['warnings']], ['SIBLING_ROUTES_SYNC_INCOMPLETE'])
+                sync.assert_called_once()
+
+    def test_sync_skips_missing_revision_and_continues_to_next_secondary(self):
+        attrs, _, _ = self.sibling_sync_fixture()
+        b = self.api.subnet_data['b']
+        b['revision_number'] = None
+        self.api.subnet_data['d'] = dict(b, id='d', name='other-secondary', cidr='192.168.4.0/24',
+                                         allocation_pools=[dict(start='192.168.4.20', end='192.168.4.28')],
+                                         gateway_ip='192.168.4.254', revision_number=24, host_routes=[])
+        result = self.call('create', **attrs)['result']
+        self.assertTrue(result['ok'], result)
+        self.assertEqual([warning['code'] for warning in result['warnings']], ['SIBLING_ROUTES_SYNC_INCOMPLETE'])
+        updated = [call['args'] for call in self.api.calls if call['op']=='update_subnet_settings']
+        self.assertEqual([args[0] for args in updated], ['d'])
+        self.assertIn(dict(destination='192.168.3.128/25', nexthop='192.168.4.254'),
+                      self.api.subnet_data['d']['host_routes'])
+
     def test_route_generation_sorts_siblings_and_keeps_host_prefixes(self):
         from deploy_subnet import sibling_host_routes
         routes=sibling_host_routes('192.168.0.0/24','192.168.0.254',

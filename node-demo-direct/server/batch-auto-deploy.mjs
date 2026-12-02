@@ -9,8 +9,6 @@ import { markBatchTemplateUsed } from './batch-configdrive-templates.mjs'
 import { approvalDisks, inventoryFresh, storageTarget } from './domain.mjs'
 import { currentIpa } from './ipa-baseline.mjs'
 
-const stages = ['prepare', 'inspect', 'erase', 'reinspect', 'ip', 'ready', 'deploy']
-const inspectionPrecedesIp = stages.slice(0, stages.indexOf('ip')).includes('inspect')
 const windowMs = 30 * 60_000
 const totalMs = 12 * 60 * 60_000
 const readyBudgetMs = 10 * 60_000
@@ -25,7 +23,6 @@ const cycleExited = () => issue('AUTO_CYCLE_DECOMMISSIONED', '這台機器已退
 const planDrift = () => batchError(409, 'BATCH_PLAN_DRIFT', '全自動部署基準已變更，請重新準備')
 const emptyInstanceHashes = new Set([batchDigest({}), batchDigest(null)])
 const unavailable = () => batchError(404, 'BATCH_NOT_FOUND', '找不到指定全自動批次')
-const actionFor = stage => stage === 'reinspect' ? 'inspect' : stage
 const iso = time => new Date(time).toISOString()
 const identity = ({ ip, registrationRevision, ...profile }) => batchDigest(profile)
 // batch_ip may move a member to its expected subnet; compare identity against the original one.
@@ -120,8 +117,115 @@ function controllerWithKv(controller, get) {
   return view
 }
 
-function autoStageGuard(member, stage, c, plan, binding, ipJobId, networkDefaults) {
-  const moved = stage === 'ready' || stage === 'deploy'
+function storedStorageGuard(member, controller) {
+  const receipt = controller.store.get('storageReceipt')
+  const expectedTarget = member.storageMode === 'raid1' ? member.storageTarget : null
+  if (controller.store.get('storageMode') !== member.storageMode || receipt?.mode !== member.storageMode ||
+      batchDigest(receipt.target ?? null) !== batchDigest(expectedTarget)) return drift()
+  return null
+}
+
+function readyStorageGuard(member, controller) {
+  if (inventoryFresh(controller.store.get('inventory')) && !matchingDisks(controller, member)) return diskMismatch()
+  return storedStorageGuard(member, controller)
+}
+
+const nodeMember = ({ nodeUuid }) => ({ nodeUuid })
+const inspect = {
+  action: 'inspect',
+  toNativeMember: nodeMember,
+  beforeSave(row, remaining, fleet) {
+    for (const { nodeUuid } of remaining)
+      row.state.priorRuns[nodeUuid] = fleet.controllers.get(nodeUuid).store.get('inventory')?.report?.run_id ?? null
+  },
+  onMemberSucceeded(row, member, controller) {
+    const { nodeUuid, jobId } = member
+    const binding = { jobId, hash: controller?.store.get('inspectInventory:' + jobId) }
+    const frozen = row.plan.members.find(m => m.nodeUuid === nodeUuid)
+    const runId = controller?.store.get('inventory')?.report?.run_id
+    if (!controller || runId === row.state.priorRuns[nodeUuid] || !approvedInventory(controller, binding, frozen))
+      return diskMismatch()
+    row.state.inventory[nodeUuid] = binding
+    return null
+  },
+}
+
+export const STAGE_SPECS = Object.freeze({
+  prepare: {
+    action: 'prepare',
+    toNativeMember: nodeMember,
+    toNativeInput: () => ({ forceOffFallback: false }),
+    selectMember: member => member.prepareRequired,
+    startGuard(member, node) {
+      if (!member.prepareRequired || !canPrepareAvailable(node) ||
+          node.provision_state !== member.initialProvisionState || node.power_state !== member.initialPowerState) return drift()
+      return null
+    },
+  },
+  inspect: {
+    ...inspect,
+    startGuard: (member, node) => member.initialProvisionState && !idleOff(node, 'manageable') ? drift() : null,
+  },
+  erase: {
+    action: 'erase',
+    toNativeMember: member => ({ nodeUuid: member.nodeUuid, storageMode: member.storageMode,
+      ...(member.storageMode === 'raid1' ? { storageTarget: member.storageTarget } : {}) }),
+    stageGuard: (member, controller, binding) => approvedInventory(controller, binding, member) ? null : diskMismatch(),
+    observeIpAfter: true,
+  },
+  reinspect: {
+    ...inspect,
+    stageGuard: storedStorageGuard,
+    observeIpAfter: true,
+    shouldSkip(candidates, fleet, now) {
+      return candidates.every(member => {
+        const controller = fleet.controllers.get(member.nodeUuid)
+        const captured = Date.parse(controller?.store.get('inventory')?.report?.captured_at)
+        return controller && matchingDisks(controller, member) && captured + windowMs - now() > readyBudgetMs
+      })
+    },
+  },
+  ip: {
+    action: 'ip',
+    toNativeMember: ipMember,
+    selectMember: ipChanges,
+    stageGuard: storedStorageGuard,
+    compatible: (member, frozen) => member.newIp === frozen.expectedIp && member.oldIp === frozen.originalIp &&
+      (member.subnetId ?? frozen.originalSubnetId) === expectedSubnet(frozen) &&
+      member.releaseNetwork === frozen.releaseNetwork && member.networkHash === frozen.ipNetworkHash,
+    onMemberSucceeded(row, { nodeUuid, jobId }) {
+      row.state.ipJobs[nodeUuid] = jobId
+    },
+  },
+  ready: {
+    action: 'ready',
+    toNativeMember: nodeMember,
+    usesDesiredNetwork: true,
+    stageGuard: readyStorageGuard,
+  },
+  deploy: {
+    action: 'deploy',
+    toNativeMember: ({ nodeUuid, storageTarget, hostname }) => ({ nodeUuid, storageTarget, hostname }),
+    toNativeInput: row => ({ imageId: row.plan.imageId, template: row.request.template }),
+    usesDesiredNetwork: true,
+    stageGuard: readyStorageGuard,
+    compatible: (member, frozen, plan) => member.configDrive.sha256 === frozen.configDriveSha256 &&
+      batchDigest(plan.image) === frozen.imageHash && member.hostname === frozen.hostname &&
+      member.ip === frozen.expectedIp && member.storageMode === frozen.storageMode &&
+      batchDigest(member.storageTarget) === batchDigest(frozen.storageTarget),
+  },
+})
+Object.values(STAGE_SPECS).forEach(Object.freeze)
+const stages = Object.keys(STAGE_SPECS)
+const inspectionPrecedesIp = stages.slice(0, stages.indexOf('ip')).includes('inspect')
+
+function candidateMembers(spec, candidates, fleet, now) {
+  if (spec.shouldSkip?.(candidates, fleet, now)) return []
+  return spec.selectMember ? candidates.filter(spec.selectMember) : candidates
+}
+
+function autoStageGuard(member, spec, c, plan, binding, ipJobId, networkDefaults) {
+  const moved = spec.usesDesiredNetwork
   const ip = moved ? member.expectedIp : member.originalIp
   const subnet = moved ? expectedSubnet(member) : member.originalSubnetId
   if (!c || c.profile.nodeUuid !== member.nodeUuid || c.store.cycleNumber() !== member.cycleNumber
@@ -129,22 +233,12 @@ function autoStageGuard(member, stage, c, plan, binding, ipJobId, networkDefault
       || (subnet !== undefined && c.profile.subnet !== subnet)
       || (c.profile.registrationRevision ?? null) !== (ipJobId ?? member.registrationRevision)) return drift()
   const node = c.store.get('snapshot')?.node
-  if (stage === 'prepare' && (!member.prepareRequired || !canPrepareAvailable(node) ||
-      node.provision_state !== member.initialProvisionState || node.power_state !== member.initialPowerState)) return drift()
-  if (stage === 'inspect' && member.initialProvisionState && !idleOff(node, 'manageable')) return drift()
+  const startIssue = spec.startGuard?.(member, node)
+  if (startIssue) return startIssue
   if (batchDigest(imageFor(c, plan.imageId)) !== member.imageHash ||
       batchDigest(currentIpa) !== plan.ipaHash ||
       configDrive(plan.template, member, networkDefaults) !== member.configDriveSha256) return drift()
-  if (stage === 'erase' && !approvedInventory(c, binding, member)) return diskMismatch()
-  if (['ready','deploy'].includes(stage) && inventoryFresh(c.store.get('inventory')) && !matchingDisks(c,member))
-    return diskMismatch()
-  if (['reinspect', 'ip', 'ready', 'deploy'].includes(stage)) {
-    const receipt = c.store.get('storageReceipt')
-    const expectedTarget = member.storageMode === 'raid1' ? member.storageTarget : null
-    if (c.store.get('storageMode') !== member.storageMode || receipt?.mode !== member.storageMode
-        || batchDigest(receipt.target ?? null) !== batchDigest(expectedTarget)) return drift()
-  }
-  return null
+  return spec.stageGuard?.(member, c, binding) ?? null
 }
 const stoppedMessage = {
   AUTO_STAGE_EXPIRED: '已超過下一段的 30 分鐘啟動期限',
@@ -220,7 +314,7 @@ export class BatchAutoDeploy {
       const startCycleRequired = Boolean(completion?.canStartNext && !decommissioned)
       const expectedCycleNumber = c?.store.cycleNumber() ?? null
       const prepareRequired = startCycleRequired || node?.provision_state === 'available'
-      const action = prepareRequired ? 'prepare' : 'inspect'
+      const { action } = prepareRequired ? STAGE_SPECS.prepare : STAGE_SPECS.inspect
       let preflightFleet = this.fleet
       if (startCycleRequired && !c.store.unresolved()) {
         const changes = c.store.cycleStartChanges(expectedCycleNumber)
@@ -380,7 +474,7 @@ export class BatchAutoDeploy {
         .run(input.idempotencyKey, batchDigest({ input, operator }), JSON.stringify(state), row.id)
       for (const member of row.plan.members)
         this.db.prepare('INSERT INTO batch_auto_reservations(node_uuid,chain_id) VALUES(?,?)').run(member.nodeUuid,row.id)
-      this.launch({ ...row, state }, row.plan.members.filter(member => member.prepareRequired),
+      this.launch({ ...row, state }, row.plan.members.filter(STAGE_SPECS.prepare.selectMember),
         undefined, { nativeFleet, strict: cycleMembers.length > 0 })
       markBatchTemplateUsed(this.db, row.request.template)
       return { chainId: row.id }
@@ -467,7 +561,7 @@ export class BatchAutoDeploy {
 
   checkMember(row, stage, nodeUuid, fleet = this.fleet) {
     const member = row.plan.members.find(m => m.nodeUuid === nodeUuid), c = fleet.controllers.get(nodeUuid)
-    return autoStageGuard(member, stage, c, { ...row.plan, template: row.request.template },
+    return autoStageGuard(member, STAGE_SPECS[stage], c, { ...row.plan, template: row.request.template },
       row.state.inventory[nodeUuid], row.state.ipJobs[nodeUuid], networkFor(fleet, member, c))
   }
 
@@ -477,22 +571,16 @@ export class BatchAutoDeploy {
   }
 
   launch(row, candidates, observations, { nativeFleet = this.nativeFleet, strict = false } = {}) {
-    const stage = stages[row.state.index], action = actionFor(stage), adapter = actionsFor(this.fleet).requireId(action)
+    const stage = stages[row.state.index], spec = STAGE_SPECS[stage]
+    const { action } = spec, adapter = actionsFor(this.fleet).requireId(action)
     const selected = candidates.filter(member => {
       const reason = this.checkMember(row, stage, member.nodeUuid, nativeFleet)
       if (strict && reason) throw planDrift()
       if (reason) this.exclude(row, stage, member.nodeUuid, reason)
       return !reason
     })
-    const nativeMembers = selected.map(m => {
-      if (stage === 'erase') return { nodeUuid: m.nodeUuid, storageMode: m.storageMode,
-        ...(m.storageMode === 'raid1' ? { storageTarget: m.storageTarget } : {}) }
-      if (stage === 'ip') return ipMember(m)
-      if (stage === 'deploy') return { nodeUuid: m.nodeUuid, storageTarget: m.storageTarget, hostname: m.hostname }
-      return { nodeUuid: m.nodeUuid }
-    })
-    const input = stage === 'deploy' ? { imageId: row.plan.imageId, template: row.request.template }
-      : stage === 'prepare' ? { forceOffFallback: false } : {}
+    const nativeMembers = selected.map(spec.toNativeMember)
+    const input = spec.toNativeInput?.(row) ?? {}
     const options = { action, now: this.now(), ipObservations: observations }
     const capture = members => createBatchPlan({ ...input, members, concurrency: row.plan.concurrency },
       row.plan.createdBy, nativeFleet, options)
@@ -503,17 +591,8 @@ export class BatchAutoDeploy {
       const result = capture(remaining)
       if (result.eligible) {
         const memberById = new Map(selected.map(m => [m.nodeUuid, m]))
-        const incompatible = result.plan.members.filter(member => {
-          const frozen = memberById.get(member.nodeUuid)
-          if (stage === 'deploy') return member.configDrive.sha256 !== frozen.configDriveSha256 ||
-            batchDigest(result.plan.image) !== frozen.imageHash || member.hostname !== frozen.hostname ||
-            member.ip !== frozen.expectedIp || member.storageMode !== frozen.storageMode ||
-            batchDigest(member.storageTarget) !== batchDigest(frozen.storageTarget)
-          if (stage === 'ip') return member.newIp !== frozen.expectedIp || member.oldIp !== frozen.originalIp ||
-            (member.subnetId ?? frozen.originalSubnetId) !== expectedSubnet(frozen) ||
-            member.releaseNetwork !== frozen.releaseNetwork || member.networkHash !== frozen.ipNetworkHash
-          return false
-        })
+        const incompatible = spec.compatible ? result.plan.members.filter(member =>
+          !spec.compatible(member, memberById.get(member.nodeUuid), result.plan)) : []
         if (incompatible.length) {
           const blocked = new Set(incompatible.map(m => m.nodeUuid))
           for (const id of blocked) this.exclude(row, stage, id, drift())
@@ -526,10 +605,7 @@ export class BatchAutoDeploy {
         const confirmed = this.store.confirmInTransaction({ planId: id, digest, confirmation, idempotencyKey: randomUUID(),
           ...Object.fromEntries(consent.map(key => [key, true])) }, row.plan.createdBy, nativeFleet,
         { ...options, dispatchDeadline: Math.min(row.state.stageDeadline, row.state.deadline) })
-        if (action === 'inspect') {
-          for (const { nodeUuid } of remaining)
-            row.state.priorRuns[nodeUuid] = this.fleet.controllers.get(nodeUuid).store.get('inventory')?.report?.run_id ?? null
-        }
+        spec.beforeSave?.(row, remaining, this.fleet)
         row.state.steps.push({ stage, batchId: confirmed.batchId, status: 'started' })
         this.save(row)
         return
@@ -541,10 +617,9 @@ export class BatchAutoDeploy {
       const rejected = new Set(blocked.map(node => node.nodeUuid))
       remaining = remaining.filter(member => !rejected.has(member.nodeUuid))
     }
-    if (stage === 'prepare' || stage === 'ip') {
+    if (spec.selectMember) {
       const excluded = new Set(row.state.excluded.map(m => m.nodeUuid))
-      const unchanged = row.plan.members.filter(m => !excluded.has(m.nodeUuid) &&
-        (stage === 'prepare' ? !m.prepareRequired : !ipChanges(m)))
+      const unchanged = row.plan.members.filter(m => !excluded.has(m.nodeUuid) && !spec.selectMember(m))
       if (unchanged.length) {
         row.state.steps.push({ stage, status: 'skipped', batchId: null })
         row.state.index++
@@ -592,8 +667,9 @@ export class BatchAutoDeploy {
     await Promise.allSettled(remainingIds.map(id => this.fleet.controllers.get(id)?.refreshImages()))
     // Read IP observations outside the database transaction; capture and native
     // confirmation recheck their binding against the synchronous current state.
-    const ipMembers = row.plan.members.filter(ipChanges).map(ipMember)
-    const observations = ['erase','reinspect'].includes(step.stage) && ipMembers.length
+    const completedSpec = STAGE_SPECS[step.stage]
+    const ipMembers = row.plan.members.filter(STAGE_SPECS.ip.selectMember).map(STAGE_SPECS.ip.toNativeMember)
+    const observations = completedSpec?.observeIpAfter && ipMembers.length
       ? await observeBatchIp(ipMembers, this.nativeFleet) : undefined
     if (this.stopped) return
     try {
@@ -616,19 +692,12 @@ export class BatchAutoDeploy {
             continue
           }
           const c = this.fleet.controllers.get(member.nodeUuid)
-          if (step.stage === 'inspect' || step.stage === 'reinspect') {
-            const binding = { jobId: member.jobId, hash: c?.store.get('inspectInventory:' + member.jobId) }
-            const frozen = row.plan.members.find(m => m.nodeUuid === member.nodeUuid)
-            const runId = c?.store.get('inventory')?.report?.run_id
-            if (!c || runId === row.state.priorRuns[member.nodeUuid] || !approvedInventory(c, binding, frozen))
-              this.exclude(row, step.stage, member.nodeUuid, diskMismatch())
-            else row.state.inventory[member.nodeUuid] = binding
-          }
-          if (step.stage === 'ip') row.state.ipJobs[member.nodeUuid] = member.jobId
+          const reason = completedSpec?.onMemberSucceeded?.(row, member, c)
+          if (reason) this.exclude(row, step.stage, member.nodeUuid, reason)
         }
         const excluded = new Set(row.state.excluded.map(m => m.nodeUuid))
         const candidates = row.plan.members.filter(m => !excluded.has(m.nodeUuid))
-        if (step.stage === 'deploy') return this.finish(row, excluded.size ? 'partial' : 'completed')
+        if (step.stage === stages.at(-1)) return this.finish(row, excluded.size ? 'partial' : 'completed')
         if (!candidates.length) return this.finish(row, 'partial', 'AUTO_NO_MEMBERS')
         if (this.now() >= row.state.deadline) return this.finish(row, 'stopped', 'AUTO_CHAIN_EXPIRED')
         if (!Number.isFinite(nextDeadline)) return this.finish(row, 'stopped', 'AUTO_STAGE_FAILED')
@@ -638,24 +707,12 @@ export class BatchAutoDeploy {
         // Persisted W-21 workflows created before prepare was added have
         // different numeric indexes. Advance from the recorded stage name.
         row.state.index = stages.indexOf(step.stage) + 1
-        if (stages[row.state.index] === 'reinspect' && candidates.every(m => {
-          const c = this.fleet.controllers.get(m.nodeUuid)
-          const captured = Date.parse(c?.store.get('inventory')?.report?.captured_at)
-          return c && matchingDisks(c,m) && captured + windowMs - this.now() > readyBudgetMs
-        })) {
-          row.state.steps.push({ stage: 'reinspect', status: 'skipped', batchId: null })
-          row.state.index++
+        for (; row.state.index < stages.length; row.state.index++) {
+          const stage = stages[row.state.index], spec = STAGE_SPECS[stage]
+          const next = candidateMembers(spec, candidates, this.fleet, () => this.now())
+          if (next.length) return this.launch(row, next, observations)
+          row.state.steps.push({ stage, status: 'skipped', batchId: null })
         }
-        let next = candidates
-        if (stages[row.state.index] === 'ip') {
-          const changes = candidates.filter(ipChanges)
-          if (changes.length) next = changes
-          else {
-            row.state.steps.push({ stage: 'ip', status: 'skipped', batchId: null })
-            row.state.index++
-          }
-        }
-        this.launch(row, next, observations)
       })
     } catch {
       this.store.transaction(() => {

@@ -61,12 +61,50 @@ def normalize_host_routes(rows):
     return [dict(destination=str(network), nexthop=str(hop)) for network, hop in ordered]
 
 
+def merge_sibling_routes(cidr, gateway, current_routes, sibling_cidrs, extra_known_cidrs=()):
+    managed_cidrs = set(sibling_cidrs) | set(extra_known_cidrs)
+    managed_destinations = {str(net) for net in sibling_prefixes(cidr, managed_cidrs)}
+    custom = [row for row in current_routes if row['destination'] not in managed_destinations]
+    return normalize_host_routes([*custom, *sibling_host_routes(cidr, gateway, sibling_cidrs)])
+
+
 def updated_host_routes(view, gateway):
     subnet = view['subnet']
     cidrs = [s['cidr'] for s in view['subnets'] if s['id'] != subnet['id']]
-    generated_destinations = {str(net) for net in sibling_prefixes(subnet['cidr'], cidrs)}
-    custom = [row for row in subnet['hostRoutes'] if row['destination'] not in generated_destinations]
-    return normalize_host_routes([*custom, *sibling_host_routes(subnet['cidr'], gateway, cidrs)])
+    return merge_sibling_routes(subnet['cidr'], gateway, subnet['hostRoutes'], cidrs)
+
+
+def sync_sibling_secondary_routes(api, profile, target_id, extra_known_cidrs=()):
+    warning = dict(code='SIBLING_ROUTES_SYNC_INCOMPLETE',
+                   message='部分既有次要子網的跨網段路由尚未同步，請重新讀取並編輯套用該子網')
+    network = profile['network']
+    try:
+        rows = [row for row in api.network_subnets(network_id=network)
+                if row['network_id'] == network and row['ip_version'] == 4]
+    except Exception:
+        return [warning]
+    incomplete = False
+    for subnet in rows:
+        sid = subnet['id']
+        if sid in (profile['subnet'], target_id):
+            continue
+        revision = subnet.get('revision_number')
+        if type(revision) is not int:
+            incomplete = True
+            continue
+        try:
+            cidrs = [row['cidr'] for row in rows if row['id'] != sid]
+            current = normalize_host_routes(subnet.get('host_routes'))
+            desired = merge_sibling_routes(subnet['cidr'], subnet.get('gateway_ip'), current,
+                                           cidrs, extra_known_cidrs)
+            if desired != current:
+                api.update_subnet_settings(sid, {'host_routes': desired}, revision)
+                actual = api.get_subnet(sid)
+                if normalize_host_routes(actual.get('host_routes')) != desired:
+                    incomplete = True
+        except Exception:
+            incomplete = True
+    return [warning] if incomplete else []
 
 
 def contains(ranges, ip):
@@ -531,6 +569,7 @@ def create(api,profile,req,view):
             raise PinStop('SYSTEM_PORT_PIN_UNCERTAIN', '新建子網的分配範圍、設定或系統 port 回讀不符')
         result.update(subnet=latest['subnet'], usage=latest['usage'], poolsDigest=latest['poolsDigest'],
                       verifiedNetwork=dict(gateway=gw, dns=dns, netmask=latest['netmask']))
+        result['warnings'].extend(sync_sibling_secondary_routes(api, profile, created['id']))
         return dict(ok=True, result=result)
     except PinStop as stop:
         return pin_failed(result, progress, stop.code, str(stop))
@@ -559,7 +598,8 @@ def handle(api, profile, request, update_settings):
         try:
             api.delete_subnet(sid,revision=revision)
             if api.get_subnet(sid,missing=True) is None:
-                return dict(ok=True,result=dict(ok=True,errors=[],warnings=[]))
+                warnings = sync_sibling_secondary_routes(api, profile, sid, extra_known_cidrs=[summary['cidr']])
+                return dict(ok=True,result=dict(ok=True,errors=[],warnings=warnings))
         except ApiFailure as e:
             if e.write and e.outcome=='rejected': return failure('SUBNET_DELETE_REJECTED','Neutron 拒絕刪除子網'+http_status(e))
         return failure('SUBNET_DELETE_UNCERTAIN','刪除結果需核對，請重新讀取子網')
