@@ -559,3 +559,24 @@ class DeploySubnetTests(unittest.TestCase):
             if code:
                 self.assertEqual(r['errors'][0]['code'],code)
             self.api.delete_network_port.assert_called_once_with('port',revision=8)
+
+    def test_controller_vip_reserved_for_update_and_pin_including_system_addresses(self):
+        self.with_system_ports()
+        self.api.controller_vip = '192.0.2.16'
+        self.assertEqual(self.call('read')['view']['controllerVip'], '192.0.2.16')
+        for action in ('preview','update','pin-preview','pin'):
+            with self.subTest(action=action):
+                result = self.call(action)['result']
+                self.assertFalse(result['ok'])
+                self.assertIn({'code':'CONTROLLER_VIP_IN_POOL', 'message':'分配範圍不能包含 OpenStack 控制節點 VIP',
+                               'ips':['192.0.2.16']}, result['errors'])
+        self.api.update_subnet_settings.assert_not_called()
+        self.api.update_network_port_fixed_ips.assert_not_called()
+
+    def test_controller_vip_reserved_when_creating_subnet(self):
+        attrs = self.secondary()
+        self.api.controller_vip = '10.1.0.25'
+        for action in ('create-preview','create'):
+            result = self.call(action,**attrs)['result']
+            self.assertEqual(result['errors'][0]['code'], 'CONTROLLER_VIP_IN_POOL')
+        self.assertFalse(any(call['write'] for call in self.api.calls))

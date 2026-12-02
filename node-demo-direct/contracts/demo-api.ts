@@ -299,6 +299,29 @@ export interface ImageApprovalRecord {
 export interface ImageCatalog { images: OsImage[]; checkedAt: string | null; error: string | null; notice: string }
 export interface ApprovalDisk { wwn: string; serial: string; model: string; transport: string; sizeBytes: number }
 
+export type OpenStackEndpointKind = 'daily'|'network'|'onboard'
+export interface OpenStackEndpointCatalogEntry {
+  service:string; interface:'internal'|'public'|'admin'; url:string
+}
+export interface OpenStackEndpointIssue { code:string; message:string; kind?:OpenStackEndpointKind; services?:string[] }
+export interface OpenStackEndpointView {
+  authUrl:string; host:string; scheme:string; port:number|null; path:string
+  kinds:Record<OpenStackEndpointKind,{inherits:boolean;host:string}>
+  catalog:OpenStackEndpointCatalogEntry[]
+  warnings:OpenStackEndpointIssue[]
+  previous:{host:string;changedAt:string;operator:string|null}|null
+  canEdit:boolean; reason:string|null
+}
+export interface OpenStackEndpointPlan { id:string; digest:string; confirmation:string; expiresAt:string }
+export interface OpenStackEndpointPreviewRequest { host:string }
+export interface OpenStackEndpointApplyRequest { planId:string; digest:string; confirmation:string }
+export interface OpenStackEndpointRestoreRequest { confirmation:string }
+export interface OpenStackEndpointResult {
+  ok:boolean; errors:OpenStackEndpointIssue[]; warnings:OpenStackEndpointIssue[]
+  before:{authUrl:string}|null; after:{authUrl:string}|null
+  catalog:OpenStackEndpointCatalogEntry[]; plan:OpenStackEndpointPlan|null; changedAt?:string
+}
+
 export interface DeploySubnetPool { start:string; end:string }
 export type DeploySubnetSystemRole = 'dhcp'|'metadata'
 export type DeploySubnetSystemIps = Record<DeploySubnetSystemRole,string>
@@ -316,6 +339,7 @@ export interface DeploySubnetSummary {
   machineCount:number; portCount:number; isPrimary:boolean; deletable:boolean; deleteBlockReason:string|null;
 }
 export interface DeploySubnetView {
+  controllerVip?:string|null
   primarySubnetId?:string
   subnets?:DeploySubnetSummary[]
   configDrive:{gateway:string|null;dns:string[];netmask:string;source:'database'|'environment'}

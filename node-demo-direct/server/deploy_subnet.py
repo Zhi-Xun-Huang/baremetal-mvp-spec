@@ -6,6 +6,7 @@ import time
 from urllib.parse import urlsplit
 
 from openstack_api import ApiFailure
+from openstack_endpoint import controller_vip
 
 STATIC_SERVICE_TYPE = 'compute:aidc-static'
 STATIC_SERVICE_TYPES = [STATIC_SERVICE_TYPE, 'network:distributed']
@@ -301,7 +302,7 @@ def observe(api, profile, machines, *, selected_subnet_id=None, show_delete=Fals
             gatewayIp=s['gateway_ip'],dnsNameservers=s['dns_nameservers'],ipVersion=4,allocationPools=wire(sranges),
             usage=usage(sranges,[dict(ip=f['ip_address']) for p,f in fixed]),machineCount=assigned,portCount=used,
             isPrimary=sid==primary,deletable=reason is None,deleteBlockReason=reason))
-    view.update(primarySubnetId=primary,subnets=summaries)
+    view.update(primarySubnetId=primary,subnets=summaries,controllerVip=controller_vip(api))
     return view, local_ports, subnet.get('revision_number')
 
 
@@ -340,6 +341,10 @@ def validate(view, ports, request):
         issue('INVALID_POOL', '分配範圍需要有效的 IPv4 起訖位址')
         return result
     result['afterOperatorPools'] = wire(ranges)
+    vip = view.get('controllerVip')
+    # The operator range also supplies the two fixed system-port addresses.
+    if vip and contains(ranges, vip):
+        issue('CONTROLLER_VIP_IN_POOL', '分配範圍不能包含 OpenStack 控制節點 VIP', ips=[vip])
     split = split_pools(ranges)
     if split is None:
         issue('SYSTEM_RANGE_TOO_SMALL', '最後一段分配範圍至少需要三個位址，其中兩個保留給系統 port')
@@ -426,6 +431,7 @@ def temporary_address(view, result, request):
     taken = [p['ip'] for p in view['ports']]
     taken.extend(m['deployIp'] for m in view['machines'])
     taken.extend(request['hostAddresses'])
+    taken.append(view.get('controllerVip'))
     for machine in view['machines']:
         raw = machine['bmcAddress']
         if raw:
@@ -535,7 +541,8 @@ def create(api,profile,req,view):
     subnet=dict(name=name,cidr=str(network),gatewayIp=gw,dnsNameservers=dns,ipVersion=4,allocationPools=[])
     check=dict(req,expectedPoolsDigest=None)
     if gw is None: check.pop('gatewayIp',None)
-    validated=validate(dict(subnet=subnet,usage=usage([],[]),ports=[],machines=view['machines'],poolsDigest=None),[],check)
+    validated=validate(dict(subnet=subnet,usage=usage([],[]),ports=[],machines=view['machines'],poolsDigest=None,
+                            controllerVip=view['controllerVip']),[],check)
     subnet['allocationPools']=validated['after']
     result = {**validated, 'subnet': subnet, 'netmask': str(network.netmask)}
     if not result['ok'] or req['action'] == 'deploy-subnet-create-preview':

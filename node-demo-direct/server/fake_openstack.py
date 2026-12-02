@@ -16,8 +16,10 @@ class FakeOpenStack:
                           'set_node_raid_config', 'attach_vif_to_node', 'detach_vif_from_node'))
 
     def __init__(self, *, nodes=(), ports=(), network_ports=(), networks=(), images=(), project_id='SYN-PROJECT',
-                 strict=False, staged=False, max_active_deploys=None, retain_vifs_on_undeploy=False, subnets=()):
+                 strict=False, staged=False, max_active_deploys=None, retain_vifs_on_undeploy=False, subnets=(),
+                 controller_vip=None):
         self.project_id = project_id
+        self.controller_vip = controller_vip
         self.strict, self.staged, self.max_active_deploys = strict, staged, max_active_deploys
         self.retain_vifs_on_undeploy = retain_vifs_on_undeploy
         self.adopt_failures = set()

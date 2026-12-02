@@ -149,6 +149,102 @@ function sendBatchTemplateError(send, error) {
   return send(500, { code: 'BATCH_TEMPLATE_UNAVAILABLE', error: '無法處理 ConfigDrive 範本，請重新讀取清單。' })
 }
 
+const openstackEndpointPath = '/demo-api/openstack-endpoint'
+
+function openstackEndpointHandler(fleet) {
+  const plans = new Map()
+  const db = fleet.store?.db
+  const issue = (code, message) => ({ ok: false, errors: [{code, message}], warnings: [],
+    before: null, after: null, catalog: [], plan: null })
+  const unavailable = () => issue('ENDPOINT_CONFIG_UNREADABLE', '無法讀取 OpenStack 連線設定')
+  const changed = () => issue('ENDPOINT_PLAN_CHANGED', '連線基準或確認內容已變更，請重新預覽')
+  const disabled = () => issue('ENDPOINT_WRITES_DISABLED', '請先啟用操作服務')
+  const uncertain = () => issue('ENDPOINT_WRITE_UNCERTAIN', '寫入結果需核對，請重新讀取目前位址')
+  const invoke = async (bridge, action, body) => {
+    const reply = await bridge.invoke('openstack-endpoint-' + action, body)
+    if (!reply?.ok || (action === 'read' ? !reply.view && !reply.result : typeof reply.result?.ok !== 'boolean'))
+      throw new Error('Endpoint worker response unavailable')
+    return action === 'read' ? reply.view ?? reply.result : reply.result
+  }
+
+  return async (action, body, operator) => {
+    const bridge = fleet.legacy?.bridge
+    if (!bridge || bridge instanceof SshBridge || !db) return unavailable()
+    if (action === 'read') {
+      try {
+        const view = await invoke(bridge, action, {})
+        if (view.ok === false) return view
+        if (view.previous) {
+          const exists = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='openstack_endpoint_audit'").get()
+          const audit = exists && db.prepare("SELECT who FROM openstack_endpoint_audit WHERE at=? AND after_url=? AND result='verified' ORDER BY rowid DESC LIMIT 1")
+            .get(view.previous.changedAt, view.authUrl)
+          view.previous = {...view.previous, operator: audit?.who ?? null}
+        }
+        if (!fleet.hardwareEnabled && view.canEdit) return {...view, canEdit:false, reason:disabled().errors[0].message}
+        return view
+      } catch { return unavailable() }
+    }
+
+    const now = Date.now()
+    for (const [id, plan] of plans) if (plan.deadline <= now) plans.delete(id)
+    if (action === 'preview') {
+      if (Object.keys(body).length !== 1 || typeof body.host !== 'string')
+        return issue('ENDPOINT_HOST_INVALID', '請只輸入 IPv4 位址或內部主機名稱')
+      try {
+        const result = await invoke(bridge, action, { host: body.host })
+        if (!result.ok) return result
+        const host = new URL(result.after.authUrl).hostname
+        const deadline = Date.now() + 120_000
+        const fields = {id:randomBytes(16).toString('hex'), confirmation:'ENDPOINT ' + host,
+          expiresAt:new Date(deadline).toISOString()}
+        const digest = createHash('sha256').update(JSON.stringify({...fields, operator, before:result.before, after:result.after})).digest('hex')
+        const plan = {...fields, digest}
+        plans.set(plan.id, {plan, operator, host, deadline, before:result.before, after:result.after})
+        return {...result, plan}
+      } catch { return unavailable() }
+    }
+
+    let saved
+    if (action === 'apply') {
+      if (Object.keys(body).length !== 3 || !['planId','digest','confirmation'].every(key=>typeof body[key]==='string')) return changed()
+      saved = plans.get(body.planId)
+      if (!saved) return issue('ENDPOINT_PLAN_EXPIRED', '計畫已過期，請重新預覽')
+      if (saved.operator !== operator || saved.plan.digest !== body.digest || saved.plan.confirmation !== body.confirmation) return changed()
+    } else if (Object.keys(body).length !== 1 || typeof body.confirmation !== 'string') return changed()
+    try {
+      fleet.idle()
+      if (fleet.deploySubnet?.blocked()) throw new Error('Network work pending')
+    } catch {
+      return issue('ENDPOINT_BUSY', '仍有執行中或結果未知的工作，請先核對')
+    }
+    if (!fleet.hardwareEnabled) return disabled()
+
+    fleet.claimed = true
+    let auditId, result
+    try {
+      db.exec(`CREATE TABLE IF NOT EXISTS openstack_endpoint_audit (
+        who TEXT NOT NULL, at TEXT NOT NULL, before_url TEXT, after_url TEXT, result TEXT NOT NULL)`)
+      auditId = db.prepare("INSERT INTO openstack_endpoint_audit(who,at,before_url,after_url,result) VALUES(?,?,?,?,'pending')")
+        .run(operator, new Date().toISOString(), saved?.before.authUrl ?? null, saved?.after.authUrl ?? null).lastInsertRowid
+      if (saved) plans.delete(saved.plan.id)
+      const request = saved ? {host:saved.host, expectedAuthUrl:saved.before.authUrl, expiresAtMs:saved.deadline}
+        : {confirmation:body.confirmation}
+      result = await invoke(bridge, action, request)
+    } catch {
+      result = auditId === undefined ? unavailable() : uncertain()
+    } finally {
+      try {
+        if (auditId !== undefined)
+          db.prepare('UPDATE openstack_endpoint_audit SET at=COALESCE(?,at),before_url=COALESCE(?,before_url),after_url=COALESCE(?,after_url),result=? WHERE rowid=?')
+            .run(result.changedAt ?? null, result.before?.authUrl ?? null, result.after?.authUrl ?? null,
+              result.ok ? 'verified' : result.errors[0]?.code ?? 'ENDPOINT_WRITE_UNCERTAIN', auditId)
+      } catch { result = uncertain() }
+      fleet.claimed = false
+    }
+    return result
+  }
+}
+
 export function createApi(controller, {
   port = 5380,
   origins = ['http://127.0.0.1:5373', 'http://127.0.0.1:4273', 'http://localhost:5373'],
@@ -174,6 +270,7 @@ export function createApi(controller, {
   const authStore = auth === true ? new AuthStore() : (auth || null)
   const activeReportStore = reportStore || controller?.reportStore || controller?.legacy?.reportStore || null
   const serveSquashfs=createSquashfsHandler(burninImage)
+  const endpoint = openstackEndpointHandler(controller)
 
   const server = http.createServer(async (req, res) => {
     const actualPort = server.address()?.port
@@ -193,6 +290,7 @@ export function createApi(controller, {
     }
 
     const path = req.url?.split('?')[0]
+    const endpointRoute = [openstackEndpointPath, openstackEndpointPath+'/preview', openstackEndpointPath+'/restore'].includes(path)
     if(path?.startsWith('/burnin-images/'))return serveSquashfs(req,res)
 
     // /ipa-reports/v1/* is mounted ahead of Host/Origin/Login/CSRF:
@@ -249,6 +347,18 @@ export function createApi(controller, {
       }
       activeCsrf = session.csrf
       sessionUser = session.username
+    }
+
+    if (endpointRoute) {
+      if (!authStore) return send(401, {error:'請先登入平台'})
+      const supplied = req.headers['x-demo-csrf']
+      if (typeof supplied !== 'string' || Buffer.byteLength(supplied) !== Buffer.byteLength(activeCsrf)
+          || !timingSafeEqual(Buffer.from(supplied), Buffer.from(activeCsrf))) return send(403, {error:'缺少本機操作憑證'})
+      if (req.method === 'GET' && path === openstackEndpointPath) {
+        const result = await endpoint('read', {}, sessionUser)
+        return send(result.ok === false ? 409 : 200, result)
+      }
+      if (req.method !== 'POST') return send(405, {error:'端點不支援此方法'})
     }
 
     if (req.method === 'GET' && path === '/demo-api/auth/session') {
@@ -327,7 +437,7 @@ export function createApi(controller, {
       try { return send(200,await controller.imageApprovals.list(activeCsrf)) } catch(error) { return imageError(error) }
     }
     let target
-    if (!isBatch && !imageRoute && !subnetRoute) {
+    if (!isBatch && !imageRoute && !subnetRoute && !endpointRoute) {
       try { target = controller.forNode ? controller.forNode(req.headers['x-demo-node']) : controller }
       catch { return send(409, { error: '找不到指定節點，不會改用其他機器' }) }
     }
@@ -383,6 +493,11 @@ export function createApi(controller, {
       try { value = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}') }
       catch { if (imageRoute || isPlan || isInspect || isReady || isPrepare || isErase || isIp || isRecycle || isBatchLocal || approvalMethod || autoRoute || isBatchConfirm || batchCancel || batchRecovery || templateRoute) return send(400, { error: '輸入必須是有效 JSON' }); throw new Error('輸入必須是有效 JSON') }
       if (!value || Array.isArray(value) || typeof value !== 'object') return send(400, { error: '輸入必須是物件' })
+      if (endpointRoute) {
+        const action = path === openstackEndpointPath ? 'apply' : path.split('/').at(-1)
+        const result = await endpoint(action, value, sessionUser)
+        return send(action === 'preview' || result.ok ? 200 : 409, result)
+      }
       if (subnetRoute) {
         if (deletePort) {
           const result=await controller.deploySubnet.deletePort(deletePort[1],value,sessionUser??'local')
@@ -560,6 +675,7 @@ export function createApi(controller, {
       return send(404, { error: '不存在的操作' })
     } catch (error) {
       if (imageRoute) return imageError(error)
+      if (endpointRoute) return send(400,{error:'OpenStack 連線設定請求無法完成'})
       if (subnetRoute) return send(400,{error:'部署子網請求無法完成'})
       if (templateRoute) return sendBatchTemplateError(send, error)
       const publicBatchError = error.status >= 400 && error.status < 500

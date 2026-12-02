@@ -17,11 +17,14 @@ Security invariants:
 """
 from __future__ import annotations
 
+from datetime import datetime
 import json
 import os
 from pathlib import Path
 import stat
+import tempfile
 from typing import Any, Callable
+from urllib.parse import urlsplit
 
 
 PLACEHOLDER_MARKERS = ('<replace', 'placeholder', 'changeme', 'todo_', 'example_')
@@ -334,4 +337,120 @@ def session_factory(
             password = ''
             params.clear()
 
+    # The worker may read the current top-level VIP independently of per-kind overrides.
+    factory.config_path = cfg_path
     return factory
+
+
+ENDPOINT_KINDS = ('daily', 'network', 'onboard')
+DEFAULT_CREDENTIALS_CONFIG = '/etc/aidc-demo/credentials/openstack.json'
+
+
+def credentials_config(request):
+    return Path(request.get('_credentialsConfig') or os.environ.get('AIDC_OS_CREDENTIALS_CONFIG')
+                or DEFAULT_CREDENTIALS_CONFIG)
+
+
+def endpoint_parts(value):
+    try:
+        if not isinstance(value, str) or '\\' in value or any(c.isspace() or ord(c) < 32 for c in value):
+            raise ValueError
+        parts = urlsplit(value)
+        if (parts.scheme not in ('http', 'https') or not parts.hostname or parts.username is not None
+                or parts.password is not None or parts.query or parts.fragment):
+            raise ValueError
+        _ = parts.port
+        return parts
+    except (ValueError, TypeError):
+        raise CredentialConfigError('ENDPOINT_CONFIG_UNREADABLE') from None
+
+
+def endpoint_summary(config_path, *, data=None):
+    if data is None:
+        data, _ = _load_config_dict(config_path)
+    parts = endpoint_parts(data.get('auth_url'))
+    kinds = {}
+    for kind in ENDPOINT_KINDS:
+        section = data.get(kind)
+        if not isinstance(section, dict):
+            raise CredentialConfigError('ENDPOINT_CONFIG_UNREADABLE')
+        override = section.get('auth_url')
+        kinds[kind] = {'inherits': not override,
+                       'host': endpoint_parts(override).hostname if override else parts.hostname}
+    return dict(authUrl=parts.geturl(), host=parts.hostname, scheme=parts.scheme,
+                port=parts.port, path=parts.path, kinds=kinds)
+
+
+def endpoint_with_host(auth_url, host):
+    parts = endpoint_parts(auth_url)
+    # Preserve the literal port (including whether the default was explicit).
+    _, separator, explicit_port = parts.netloc.rpartition(':') if not parts.netloc.endswith(']') else ('', '', '')
+    netloc = host + (separator + explicit_port if separator else '')
+    return parts._replace(netloc=netloc).geturl()
+
+
+def previous_endpoint_path(config_path):
+    path = Path(config_path)
+    return path.with_name(path.name + '.previous-endpoint')
+
+
+def read_previous_endpoint(config_path):
+    try:
+        data, _ = _load_config_dict(previous_endpoint_path(config_path))
+    except CredentialConfigError as error:
+        if error.code == 'CREDENTIAL_FILE_MISSING':
+            return None
+        raise
+    changed_at = data.get('changedAt')
+    try:
+        if datetime.fromisoformat(changed_at).utcoffset() is None:
+            raise ValueError
+    except (TypeError, ValueError):
+        raise CredentialConfigError('ENDPOINT_CONFIG_UNREADABLE') from None
+    return {'auth_url': endpoint_parts(data.get('auth_url')).geturl(), 'changedAt': changed_at}
+
+
+def _endpoint_temp(target, data, owner):
+    fd, raw = tempfile.mkstemp(prefix='.endpoint-', dir=target.parent)
+    tmp = Path(raw)
+    try:
+        with os.fdopen(fd, 'w', encoding='utf-8') as stream:
+            if os.name == 'posix':
+                stat_info = os.fstat(stream.fileno())
+                if (stat_info.st_uid, stat_info.st_gid) != owner:
+                    os.fchown(stream.fileno(), *owner)
+                os.fchmod(stream.fileno(), 0o600)
+            json.dump(data, stream, ensure_ascii=True, indent=2)
+            stream.write('\n')
+            stream.flush()
+            os.fsync(stream.fileno())
+        return tmp
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
+def replace_endpoint_host(config_path, original, new_url, changed_at):
+    path = Path(config_path)
+    previous = previous_endpoint_path(path)
+    expected = {**original, 'auth_url': new_url}
+    owner = path.lstat()
+    owner_ids = (owner.st_uid, owner.st_gid)
+    temps = []
+    try:
+        temps.append(_endpoint_temp(path, expected, owner_ids))
+        temps.append(_endpoint_temp(previous, {'auth_url': original['auth_url'], 'changedAt': changed_at}, owner_ids))
+        current, _ = _load_config_dict(path)
+        now = path.lstat()
+        stamp = lambda s: (s.st_dev, s.st_ino, s.st_uid, s.st_gid, s.st_mode, s.st_mtime_ns, s.st_ctime_ns)
+        if current != original or stamp(now) != stamp(owner):
+            raise CredentialConfigError('ENDPOINT_PLAN_CHANGED')
+        # Store the recovery record before replacing the live configuration.
+        os.replace(temps[1], previous)
+        os.replace(temps[0], path)
+        actual, _ = _load_config_dict(path)
+        if actual != expected or read_previous_endpoint(path) != {'auth_url': original['auth_url'], 'changedAt': changed_at}:
+            raise CredentialConfigError('ENDPOINT_WRITE_UNCERTAIN')
+    finally:
+        for tmp in temps:
+            tmp.unlink(missing_ok=True)

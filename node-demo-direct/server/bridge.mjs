@@ -18,9 +18,12 @@ const subnetActions = ['deploy-subnet-read', 'deploy-subnet-preview', 'deploy-su
   'deploy-subnet-create-preview', 'deploy-subnet-create', 'deploy-subnet-subnet-delete',
   'deploy-subnet-pin-preview', 'deploy-subnet-pin']
 for (const action of subnetActions) permitted.add(action)
+const endpointActions = ['read', 'preview', 'apply', 'restore'].map(action => 'openstack-endpoint-' + action)
+for (const action of endpointActions) permitted.add(action)
 
 export function defaultTimeoutMs(action, isLocal = false) {
   if (subnetActions.includes(action)) return 60_000
+  if (endpointActions.includes(action)) return 120_000
   if (onboarding.has(action)) return 120_000
   if (action === 'power') return 15 * 60_000  // soft power off waits up to 300 s plus readback
   if (['snapshot', 'catalog', 'glance-candidates', 'configdrive-read', 'deployment-proof', 'recycle-evidence', 'resume-job', 'hold_capture'].includes(action)) return 60_000
@@ -88,7 +91,7 @@ export class SshBridge {
     for (const child of this.children) child.kill()
   }
   async invoke(action, payload = {}, onEvent = () => {}) {
-    if (!permitted.has(action) || action === 'resume-job') throw new Error('不支援的固定操作')
+    if (!permitted.has(action) || action === 'resume-job' || endpointActions.includes(action)) throw new Error('不支援的固定操作')
     if (this.transport) return this.transport(action, payload, onEvent)
     const source = await readFile(resolve(appRoot, onboarding.has(action) ? 'server/onboarding_remote.py' : 'server/remote.py'), 'utf8')
     const request = { action, ...payload, profile: action === 'old-node-preview' || action === 'remove-old-node' ? { ...this.profile, oldNode: payload.oldNode } : workerProfile(this, action) }
