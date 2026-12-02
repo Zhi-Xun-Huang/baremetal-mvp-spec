@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { locale, tr } from '../i18n'
+import OpenStackEndpointCard from './OpenStackEndpointCard.vue'
 import {
   demoApi,
   DeploySubnetApiError,
@@ -177,6 +178,13 @@ function normalizeSystemPorts(value: unknown): SystemPortView[] {
 }
 
 const systemPorts = computed<SystemPortView[]>(() => normalizeSystemPorts(rawSubnetView.value?.systemPorts))
+
+// T196: the controller VIP (current auth_url host). IPv4 only; hostname is
+// reported as-is and the pool guard skips it server-side.
+const controllerVip = computed<string | null>(() => {
+  const raw = rawSubnetView.value?.controllerVip
+  return typeof raw === 'string' && raw.trim() ? raw.trim() : null
+})
 
 const systemPinned = computed<boolean>(() => rawSubnetView.value?.systemPinned === true)
 
@@ -364,6 +372,12 @@ function formatPool(pool: DeploySubnetPool): string {
 function formatIssueLine(issue: DeploySubnetPoolIssue): string {
   if (isDigestMismatchText(issue.code, issue.message)) {
     return tr('範圍已被其他人修改，請重新載入')
+  }
+  // T196: the controller VIP must stay out of every allocation pool.
+  if (issue.code === 'CONTROLLER_VIP_IN_POOL') {
+    const vip = controllerVip.value ? tr('控制節點 VIP：{vip}。', { vip: controllerVip.value }) : ''
+    const base = tr('分配範圍不可包含控制節點 VIP；請調整範圍，把 VIP 留在範圍外')
+    return locale.value === 'en' ? `${base} (${issue.code})` : `${vip}${base}（${issue.code}）`
   }
   const msg = issue.message ? tr(issue.message) : issue.code
   if (issue.code && issue.message && issue.message !== issue.code) {
@@ -1142,6 +1156,9 @@ async function onConfirmDeleteSubnet() {
 
 <template>
   <div class="deploy-subnet-root" data-testid="deploy-subnet-panel">
+    <!-- T197: OpenStack endpoint card at the top of the deploy network page -->
+    <OpenStackEndpointCard :active="active" :busy="busy" @changed="loadSubnet()" />
+
     <!-- Top Summary Card -->
     <section class="panel-card" data-testid="deploy-subnet-summary-card">
       <div class="panel-head subnet-panel-head">
@@ -1354,6 +1371,11 @@ async function onConfirmDeleteSubnet() {
                 {{ formatPool(pool) }}
               </span>
               <span v-if="!data.subnet.allocationPools.length" class="subnet-muted">{{ tr('未設定') }}</span>
+            </div>
+            <div v-if="controllerVip" class="subnet-cd-meta" data-testid="subnet-controller-vip">
+              <span class="mono">
+                {{ tr('控制節點 VIP：{vip}（保留給 OpenStack 控制節點，不可放進分配範圍）', { vip: controllerVip }) }}
+              </span>
             </div>
           </div>
 

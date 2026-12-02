@@ -1283,3 +1283,39 @@ test('T189 English mode shows system ports and pin dialog without Chinese; 390px
   expect(dialogText).not.toMatch(/[一-鿿]/)
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(391)
 })
+
+/* ---------- T197: controller VIP display and CONTROLLER_VIP_IN_POOL ---------- */
+
+test('T197 controller VIP shows in subnet detail and CONTROLLER_VIP_IN_POOL gets its Chinese explanation', async ({ page }) => {
+  const { control } = await setupApi(page)
+  // Backend adds controllerVip to the read view; degrade gracefully when absent.
+  control.subnet = {
+    ...control.subnet,
+    subnet: { ...control.subnet.subnet, controllerVip: '192.168.2.24' },
+  } as DeploySubnetResponse
+
+  await page.goto('/')
+  await page.getByTestId('tab-network').click()
+  await expect(page.getByTestId('subnet-controller-vip')).toContainText('控制節點 VIP：192.168.2.24')
+  await expect(page.getByTestId('subnet-controller-vip')).toContainText('保留給 OpenStack 控制節點')
+
+  // Pool-edit rejection shows the fixed Chinese explanation with the code.
+  control.previewHandler = () => ({
+    status: 200,
+    json: {
+      ok: false,
+      errors: [{ code: 'CONTROLLER_VIP_IN_POOL', message: 'CONTROLLER_VIP_IN_POOL' }],
+      warnings: [],
+      before: control.subnet.subnet.allocationPools,
+      after: control.subnet.subnet.allocationPools,
+      usage: control.subnet.usage,
+    },
+  })
+  await page.getByTestId('deploy-subnet-edit-open').click()
+  const dialog = page.getByTestId('deploy-subnet-edit-dialog')
+  await dialog.getByTestId('deploy-subnet-preview').click()
+  await expect(dialog.getByTestId('preview-errors')).toContainText('CONTROLLER_VIP_IN_POOL')
+  await expect(dialog.getByTestId('preview-errors')).toContainText('控制節點 VIP：192.168.2.24')
+  await expect(dialog.getByTestId('preview-errors')).toContainText('分配範圍不可包含控制節點 VIP')
+  await expect(dialog.getByTestId('deploy-subnet-submit')).toBeDisabled()
+})

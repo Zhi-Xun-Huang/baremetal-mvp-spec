@@ -363,6 +363,32 @@ export const demoApi = {
     networkRequest<DeploySubnetPoolsPreviewResponse>('/network/deploy-subnet/pins/preview', 'POST', input, '無法預覽部署網路變更，請稍後重試。', true),
   pinDeploySubnet: (input: { subnetId: string; expectedPoolsDigest: string; confirmed: true }) =>
     networkRequest<DeploySubnetPoolsApplyResponse>('/network/deploy-subnet/pins', 'POST', input, '無法更新部署網路設定，請查看目前狀態後再試。', true),
+  // T197 OpenStack endpoint card. Response shapes follow the T196 interface
+  // spec inline (no contract changes in this slice); the card re-declares the
+  // same shapes locally for its template.
+  openstackEndpointRead: () =>
+    networkRequest<{
+      authUrl: string; host: string; scheme: string; port: string; path: string;
+      kinds: Record<'daily' | 'network' | 'onboard', { inherits: boolean; host: string }>;
+      catalog: Array<{ service: string; interface: string; url: string }>;
+      previous: { host: string; changedAt: string; operator: string } | null;
+      canEdit: boolean; reason: string | null;
+      warnings?: Array<{ code?: string; message?: string }>;
+    }>('/openstack-endpoint', 'GET', undefined, '無法讀取 OpenStack 連線資訊，請稍後重試。'),
+  openstackEndpointPreview: (input: { host: string }) =>
+    networkRequest<{
+      ok: boolean
+      errors: Array<{ code: string; message: string; kind?: string; services?: string[]; ips?: string[] }>
+      warnings: Array<{ code?: string; message?: string }>
+      before: { authUrl: string }
+      after: { authUrl: string }
+      catalog: Array<{ service: string; interface: string; url: string }>
+      plan: { id: string; digest: string; confirmation: string; expiresAt: string } | null
+    }>('/openstack-endpoint/preview', 'POST', input, '無法測試新的 OpenStack 連線位址，請稍後重試。', true),
+  openstackEndpointApply: (input: { planId: string; digest: string; confirmation: string }) =>
+    networkRequest<Record<string, never>>('/openstack-endpoint', 'POST', input, '無法更新 OpenStack 連線位址，請查看目前狀態後再試。', true),
+  openstackEndpointRestore: (input: { confirmation: string }) =>
+    networkRequest<Record<string, never>>('/openstack-endpoint/restore', 'POST', input, '無法還原 OpenStack 連線位址，請查看目前狀態後再試。', true),
   previewCreateDeploySubnet: (input: Omit<DeploySubnetCreateRequest, 'confirmed'>) =>
     networkRequest<DeploySubnetCreateResult>('/network/deploy-subnet/subnets/preview', 'POST', input, '無法預覽新增部署子網，請稍後重試。', true),
   createDeploySubnet: (input: DeploySubnetCreateRequest & { confirmed: true }) =>
