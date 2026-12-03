@@ -530,6 +530,9 @@ async function httpFixture(t, options = {}) {
 
 test('HTTP erase uses explicit routes, refresh, security gates, masking and shared confirmation/query', async t => {
   const r = await httpFixture(t)
+  // Keep dispatch admission real, but hold the timer while testing confirm and GET.
+  // The two HTTP round trips can otherwise outlast the fixture's 5 ms poll.
+  const schedule=t.mock.method(r.fleet.dispatcher,'queue',()=>{})
   for (const [path, body, limit] of [['preflight', { nodeUuids: r.ids }, 12_000], ['plans', r.input, 1024 * 1024]]) {
     const route = 'batch/erase/' + path
     for (const [headers, status] of [
@@ -559,6 +562,7 @@ test('HTTP erase uses explicit routes, refresh, security gates, masking and shar
   assert.equal(query.body.action, 'batch_erase')
   assert.equal(query.body.members[0].storageMode, 'direct')
   assert.equal(query.body.members[0].diskCount, 2)
+  assert.equal(schedule.mock.callCount(),1)
   assert.equal(r.launches().length, 0)
   assert.ok(r.calls.some(call => call.action === 'snapshot'))
   for (const path of ['batch/erase/unknown', 'batch/ERASE/plans', 'batch/erase/plans/']) {

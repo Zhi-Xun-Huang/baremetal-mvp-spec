@@ -4,11 +4,12 @@ import { batchEnabledFromEnv } from './batch-settings.mjs'
 import { createHash, randomUUID } from 'node:crypto'
 import { isIP } from 'node:net'
 import { resolve } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { Store } from './store.mjs'
 import { Controller } from './controller.mjs'
 import { SshBridge, LocalWorkerBridge, createBridge } from './bridge.mjs'
 import { pilot, retiredHistoricalAssets } from './pilot-config.mjs'
-import { approvalDisks } from './domain.mjs'
+import { approvalDisks, offlineRemovalError, offlineRemovalReasons, validateOfflineRemovalExecution } from './domain.mjs'
 import { actionsFor } from './batch-actions.mjs'
 import { batchLocalExecute, batchLocalPreflight } from './batch-local.mjs'
 import { batchApproveExecute, batchApprovePlan, batchApprovePreflight } from './batch-approve.mjs'
@@ -80,7 +81,7 @@ const approvalView=disks=>disks.map(d=>({wwn:d.wwn,serial:d.serial,model:d.model
 // mutates a process-global operational target or reuses another node's plans.
 export class Fleet {
   constructor({legacy,folder,hardwareEnabled=false,bridgeFactory,batchBurninPolicy={},
-    batchEnabled = batchEnabledFromEnv()}) {
+    batchEnabled = batchEnabledFromEnv(), forceRemoveOffline = false}) {
     const defaultFactory = bridgeFactory ?? (p => legacy?.bridge instanceof LocalWorkerBridge
       ? new LocalWorkerBridge({
           profile: p,
@@ -109,6 +110,7 @@ export class Fleet {
     if (legacy.bridge) legacy.bridge.imageApprovals=this.imageApprovals
     this.batchBurninPolicy = batchBurninPolicy
     this.batchEnabled = batchEnabled
+    this.forceRemoveOffline = forceRemoveOffline === true
     this.pilotNode=pilotIsNode()
     this.controllers=new Map(this.pilotNode?[[pilot.nodeUuid,legacy]]:[]);this.claimed=false;this.executingNodes=new Set()
     legacy.customerHoldBatchReserved=()=>this.batchNodeReserved(legacy.profile.nodeUuid)
@@ -140,12 +142,62 @@ export class Fleet {
       cpu:'待盤點',cpuThreads:null,memoryGiB:null,gpus:[],disks:approved?machineDisks(p.disks):[],provisionState:'enroll',powerState:'未查詢',lastError:null,raidInterface:'agent',disablePowerOff:false}
     const controller=new Controller({store,bridge:this.bridgeFactory(row.profile),hardwareEnabled:this.hardwareEnabled,profile:row.profile,machine,evidence:[],assets:[],reportStore:this.legacy.reportStore,reportEndpoint:this.legacy.reportEndpoint,crossCheckConductor:this.legacy.crossCheckConductor,
       requireBurninInventory:this.legacy.requireBurninInventory})
-    // Stage 9 deleted the Ironic record: archive the card; the job history stays in its store file.
-    controller.onNodeDeleted=()=>this.archiveRemovedNode(row.profile.nodeUuid)
+    this.configureOfflineRemoval(controller)
     controller.customerHoldBatchReserved=()=>this.batchNodeReserved(row.profile.nodeUuid)
     controller.imageApprovals=this.imageApprovals
     this.controllers.set(row.profile.nodeUuid,controller)
     controller.configDriveNetwork=()=>this.deploySubnet.defaultsFor(controller.profile.subnet)
+    if (this.completedOfflineRemoval(controller)) this.archiveRemovedNode(p.nodeUuid,{offline:true})
+  }
+  configureOfflineRemoval(controller) {
+    const id=controller.profile.nodeUuid
+    controller.forceRemoveOffline=this.forceRemoveOffline
+    controller.onNodeDeleted=options=>this.archiveRemovedNode(id,options)
+    controller.offlineRemovalFleetBlocker=()=>this.offlineRemovalBatchBlocked(id) ? 'BATCH_NODE_RESERVED'
+      : this.administrativePending() ? 'ADMINISTRATIVE_PENDING' : null
+  }
+  offlineRemovalBatchBlocked(id) {
+    if (this.batchNodeReserved(id)) return true
+    const active=this.batchBlocker()
+    if (active && this.batchStore.db.prepare('SELECT 1 FROM batch_members WHERE batch_id=? AND node_uuid=?').get(active.id,id)) return true
+    const auto=this.autoDeployChain?.active()
+    return !!(auto && this.autoDeployChain.read(auto.id)?.plan.members.some(member=>member.nodeUuid===id))
+  }
+  completedOfflineRemoval(controller) {
+    const job=controller?.store.jobs().find(j=>j.action==='force_remove' && j.status==='completed')
+    const receipt=job && controller.store.get('offlineRemovalReceipt:'+job.id)
+    return receipt?.forced===true && receipt.deleted===true
+  }
+  archivedOfflineRemoval(id, input) {
+    validateOfflineRemovalExecution(input)
+    const row=uuid(id) && this.store.get('registeredNodes',[]).find(entry=>entry.profile.nodeUuid===id && entry.deletedAt)
+    if (!row) throw offlineRemovalError('OFFLINE_CONFIRMATION_INVALID')
+    const db=new DatabaseSync(resolve(this.folder,'nodes',id,'demo.sqlite'),{readOnly:true})
+    try {
+      const match=db.prepare(`SELECT jobs.id, plans.value FROM jobs JOIN plans ON jobs.plan_id=plans.id
+        WHERE jobs.idem=? AND plans.id=? AND plans.consumed=1 AND jobs.action='force_remove' AND jobs.status='completed'`)
+        .get(input.idempotencyKey,input.planId)
+      const plan=match && JSON.parse(match.value)
+      if (plan?.nodeUuid!==id || plan.action!=='force_remove' || plan.confirmation!==input.confirmation || input.exclusiveWindow!==true)
+        throw offlineRemovalError('OFFLINE_CONFIRMATION_INVALID')
+      return {jobId:match.id}
+    } finally { db.close() }
+  }
+  async offlineRemoval(id, operation, input) {
+    if (operation==='execute' && !this.controllers.has(id)) return this.archivedOfflineRemoval(id,input)
+    const c=this.node(id)
+    if (this.executingNodes.has(id)) throw offlineRemovalError('JOB_IN_PROGRESS')
+    if (operation==='eligibility') {
+      if (Object.keys(input).length) throw offlineRemovalError('OFFLINE_REQUEST_INVALID',400)
+      return c.refreshOfflineRemoval()
+    }
+    if (operation==='plans') return c.prepareOfflineRemoval(input)
+    this.executingNodes.add(id)
+    try {
+      if(operation==='execute') return await c.executeOfflineRemoval(input)
+      if(operation==='resolve') return await c.resolveOfflineRemoval(input)
+      return await c.reconcileOfflineRemoval(input)
+    } finally { this.executingNodes.delete(id) }
   }
   // Default selection: the pilot when it is a node, otherwise the first enrolled machine.
   defaultNode() { return this.pilotNode ? pilot.nodeUuid : this.controllers.keys().next().value }
@@ -158,6 +210,7 @@ export class Fleet {
       raidInterface:'',disablePowerOff:false,enrolled:false,metadata:{customer:'',site:'',rack:'',owner:'',notes:''}}
     state.assets=[];state.evidence=[];state.jobs=[];state.quarantine=null;state.noNodes=true
     delete state.burnin
+    state.offlineRemoval=null
     state.configDrive={id:'unconfigured',sha256:'',editable:false}
     state.connection={connected:false,checkedAt:null,error:null,historical:false}
     Object.assign(state.capabilities, this.batchCapabilities())
@@ -187,6 +240,8 @@ export class Fleet {
     // Other nodes' jobs are informational; only this node's admission or a shared
     // administrative operation can prevent a new lifecycle action here.
     state.batchBlocked=!holdInconsistent && Boolean(this.batchBlocker())
+    if (this.executingNodes.has(id) && state.offlineRemoval?.available) state.offlineRemoval={
+      ...state.offlineRemoval,available:false,reason:'JOB_IN_PROGRESS',message:offlineRemovalReasons.JOB_IN_PROGRESS}
     if(holdInconsistent) return state
     if(state.batchBlocked) state.stages=state.stages.map(s=>({...s,enabled:false,reason:'批次進行中或待核對，其他寫入暫停。'}))
     else if(this.executingNodes.has(id)) state.stages=state.stages.map(s=>({...s,enabled:false,reason:'這台機器正在核對執行請求，請等待目前工作。'}))
@@ -488,10 +543,15 @@ export class Fleet {
       redfishSystemId:r.registration.redfishSystemId,verifyCa:r.registration.verifyCa,bootInterface:r.registration.bootInterface??identity.bootInterface})
   }
   editIdle(id) {
+    this.assertRegistrationOfflineWritable(id)
     this.controllers.get(id)?.assertCustomerHoldWritable()
     this.assertBatchWritable()
     if(this.executingNodes.size || this.claimed || this.store.get('oldRemovalPending') || this.store.get('registrationEditPending') || this.operations().some(x=>['running','unknown'].includes(x.status))
       || [...this.controllers.values()].some(c=>c.store.jobs().some(j=>['running','queued'].includes(j.status)) || (c.profile.nodeUuid!==id&&c.store.unresolved()) || c.refreshPromise || c.catalogPromise))throw new Error('請先等待執行中的工作與查詢結束，再修改入庫設定')
+  }
+  assertRegistrationOfflineWritable(id) {
+    if (this.controllers.get(id)?.store.unresolved()?.action==='force_remove')
+      throw offlineRemovalError('OFFLINE_REMOVAL_UNRESOLVED')
   }
   async prepareRegistrationEdit(id,input) {
     this.editIdle(id)
@@ -507,6 +567,7 @@ export class Fleet {
     const identityChanged=subnetChanged || machineIdentityKeys.some(k=>identity[k]!==c.profile[k])
     if(identityChanged && c.store.get('storageReceipt'))throw new Error('這台機器已完成擦除／儲存配置；請先完成回收入池，再變更 MAC、IP 或 BMC 位址')
     const r=await c.bridge.invoke('registration-preview',{identity:{...bridgeIdentity(identity),nodeUuid:id}})
+    this.assertRegistrationOfflineWritable(id)
     if(!r.ok || r.registration?.nodeUuid!==id || !r.snapshotDigest)throw new Error(r.reason??'無法核對機器設定')
     if(identityChanged && r.registration.networkAttached)throw new Error('節點仍掛有網路 VIF；請先完成回收或解除網路後再變更機器身分')
     // Deployed or pooled nodes: only BMC credentials, CA verification and the display name.
@@ -568,6 +629,7 @@ export class Fleet {
     c.profile=profile;c.profileHash=hash(profile);c.bridge=this.bridgeFactory(profile);c.baseMachine.name=displayName
   }
   async resolveRegistrationEdit(id) {
+    this.assertRegistrationOfflineWritable(id)
     this.assertBatchWritable()
     this.controllers.get(id)?.assertCustomerHoldWritable()
     const planId=this.store.get('registrationEditPending'),p=this.store.get('registrationEdit:'+planId),c=this.controllers.get(id)
@@ -659,12 +721,13 @@ export class Fleet {
       enrollmentOnly:c.profile.inventoryOnly===true,unresolvedJob:c.store.unresolved()?.id??null}
     this.store.set('oldRemovalPlan:'+p.id,p);return p
   }
-  archiveRemovedNode(id) {
-    this.controllers.get(id)?.assertCustomerHoldWritable()
+  archiveRemovedNode(id,{offline=false}={}) {
+    const c=this.controllers.get(id)
+    if (!offline || !this.completedOfflineRemoval(c)) c?.assertCustomerHoldWritable()
     const rows=this.store.get('registeredNodes',[]),row=rows.find(x=>x.profile.nodeUuid===id)
     if(!row)return
     row.deletedAt=new Date().toISOString();this.store.set('registeredNodes',rows)
-    const c=this.controllers.get(id);c?.shutdown();c?.store.close();this.controllers.delete(id)
+    c?.shutdown();c?.store.close();this.controllers.delete(id)
   }
   removalIdle(id) {
     this.controllers.get(id)?.assertCustomerHoldWritable()

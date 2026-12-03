@@ -14,10 +14,11 @@ OPERATIONS = {
     'network_subnets': False, 'create_subnet': True, 'delete_subnet': True, 'get_network': False, 'get_subnet': False, 'get_image': False, 'list_images': False,
     'create_node': True, 'delete_node': True, 'create_port': True,
     'patch_node': True, 'patch_port': True, 'set_node_provision_state': True,
-    'set_node_power_state': True, 'unset_node_maintenance': True,
+    'set_node_power_state': True, 'set_node_maintenance': True, 'unset_node_maintenance': True,
     'set_node_raid_config': True, 'attach_vif_to_node': True,
     'detach_vif_from_node': True, 'create_network_port': True,
     'delete_network_port': True, 'update_subnet_settings': True, 'update_network_port_fixed_ips': True,
+    'update_network_port_description': True,
     'fleet_vif_nodes': False, 'fleet_vifs': False,
 }
 # Ironic (ironic/common/neutron.py get_client) talks to Neutron with the requester's
@@ -32,7 +33,8 @@ ONBOARD = frozenset(('create_node', 'delete_node', 'get_driver',
 # (Neutron 2025.1 SRBAC hides project-owned subnets from system-scoped tokens with 404).
 # Uses the `network` credential (with PUT /v2.0/subnets/* access rule) when configured.
 NETWORK = frozenset(('network_subnets','create_subnet','delete_subnet','get_port', 'network_ports', 'get_network', 'get_subnet',
-                     'create_network_port', 'delete_network_port', 'update_subnet_settings', 'update_network_port_fixed_ips'))
+                     'create_network_port', 'delete_network_port', 'update_subnet_settings', 'update_network_port_fixed_ips',
+                     'update_network_port_description'))
 PHASES = {
     'get_node':'baremetal.node.show','find_node':'baremetal.node.show','nodes':'baremetal.node.list',
     'ports':'baremetal.port.list','port_groups':'baremetal.port.list','list_node_vifs':'baremetal.node.vif.list',
@@ -40,12 +42,14 @@ PHASES = {
     'create_node':'baremetal.node.create','delete_node':'baremetal.node.delete',
     'create_port':'baremetal.port.create','patch_node':'baremetal.node.set','patch_port':'baremetal.port.set',
     'set_node_provision_state':'baremetal.node.set','set_node_power_state':'baremetal.node.power',
-    'unset_node_maintenance':'baremetal.node.maintenance.unset','set_node_raid_config':'baremetal.node.set',
+    'set_node_maintenance':'baremetal.node.maintenance.set','unset_node_maintenance':'baremetal.node.maintenance.unset',
+    'set_node_raid_config':'baremetal.node.set',
     'attach_vif_to_node':'baremetal.node.vif.attach','detach_vif_from_node':'baremetal.node.vif.detach',
     'network_subnets':'subnet.list','create_subnet':'subnet.create','delete_subnet':'subnet.delete','get_port':'port.show','network_ports':'port.list','get_network':'network.show','get_subnet':'subnet.show',
     'create_network_port':'port.create','delete_network_port':'port.delete','update_subnet_settings':'subnet.set','get_image':'image.show','list_images':'image.list',
     'fleet_vif_nodes':'baremetal.node.list','fleet_vifs':'baremetal.node.vif.list',
     'update_network_port_fixed_ips':'port.set-fixed-ips',
+    'update_network_port_description':'port.set-description',
 }
 
 
@@ -340,6 +344,10 @@ class OpenStackApi:
     def unset_node_maintenance(self, node):
         return self._invoke('unset_node_maintenance', 'baremetal', 'unset_node_maintenance', node)
 
+    def set_node_maintenance(self, node, reason):
+        return self._rest('set_node_maintenance','put','/nodes/'+quote(str(node),safe='')+'/maintenance',
+                          body={'reason':reason},kind='daily')
+
     def set_node_raid_config(self, node, config):
         # This SDK version has no proxy.set_node_raid_config convenience method.
         return self._invoke('set_node_raid_config','baremetal','put',
@@ -404,6 +412,10 @@ class OpenStackApi:
         # ignore_missing=False: a 404 is not proof of our delete; the caller reads back.
         return self._invoke('delete_network_port', 'network', 'delete_port', port, ignore_missing=False,
                             **({'if_revision':revision} if revision is not None else {}))
+
+    def update_network_port_description(self, port, description):
+        return self._invoke('update_network_port_description', 'network', 'update_port', port,
+                            description=description)
 
     def list_images(self):
         def wire_pages(images):

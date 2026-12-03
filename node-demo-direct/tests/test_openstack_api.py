@@ -57,16 +57,17 @@ class Proxy:
     def delete_port(self,port,ignore_missing=True,if_revision=None):
         assert ignore_missing is False and if_revision is None
         self.record('delete_port',port,ignore_missing=ignore_missing)
-    def update_port(self,port,*,if_revision,fixed_ips):
-        self.record('update_port',port,if_revision=if_revision,fixed_ips=fixed_ips)
+    def update_port(self,port,**values):
+        self.record('update_port',port,**values)
     def subnets(self,**query): self.record("subnets",**query); return []
     def create_subnet(self,**attrs): self.record("create_subnet",**attrs); return attrs
     def delete_subnet(self,subnet,**kwargs): self.record("delete_subnet",subnet,**kwargs)
     def update_subnet(self,subnet,*,allocation_pools,if_revision):
         self.record('update_subnet',subnet,allocation_pools=allocation_pools,if_revision=if_revision)
-    def put(self,path,*,json,microversion):
-        self.record('put',path,json=json,microversion=microversion)
-        return SimpleNamespace(raise_for_status=lambda:None)
+    def put(self,path,*,json,microversion,headers=None,raise_exc=True):
+        extra={} if headers is None else {'headers':headers,'raise_exc':raise_exc}
+        self.record('put',path,json=json,microversion=microversion,**extra)
+        return SimpleNamespace(raise_for_status=lambda:None,status_code=self.status)
     # Raw Ironic REST (SDK 4.4.0 Node stops at 1.92 and drops disable_power_off).
     status=200
     def get(self,path,*,json=None,headers=None,microversion=None,raise_exc=True):
@@ -81,6 +82,7 @@ WRITES={
     "create_subnet":lambda a:a.create_subnet(name="test"), "delete_subnet":lambda a:a.delete_subnet("SYN",revision=0),
     'update_subnet_settings':lambda a:a.update_subnet_settings('SYN',{'allocation_pools':[]},1),
     'update_network_port_fixed_ips':lambda a:a.update_network_port_fixed_ips('P',[{'subnet_id':'SYN','ip_address':'192.0.2.19'}],revision=8),
+    'update_network_port_description':lambda a:a.update_network_port_description('P','reserved: synthetic'),
     'create_node':lambda a:a.create_node(id='SYN',owner='a'*32),
     'delete_node':lambda a:a.delete_node('SYN'),
     'create_port':lambda a:a.create_port(address='02:00:00:00:00:01',node_id='SYN'),
@@ -89,6 +91,7 @@ WRITES={
     'set_node_provision_state':lambda a:a.set_node_provision_state('SYN','manage'),
     'set_node_power_state':lambda a:a.set_node_power_state('SYN','soft power off',timeout=300),
     'unset_node_maintenance':lambda a:a.unset_node_maintenance('SYN'),
+    'set_node_maintenance':lambda a:a.set_node_maintenance('SYN','synthetic offline exit'),
     'set_node_raid_config':lambda a:a.set_node_raid_config('SYN',{'logical_disks':[]}),
     'attach_vif_to_node':lambda a:a.attach_vif_to_node('SYN','V',port_id='P'),
     'detach_vif_from_node':lambda a:a.detach_vif_from_node('SYN','V'),
@@ -173,6 +176,14 @@ class ApiContract(unittest.TestCase):
                 self.assertEqual(proxy.connect_retries,0);self.assertEqual(proxy.status_code_retries,0)
         api,_,sessions,_=self.api();api.get_driver('redfish');self.assertEqual(sessions,['onboard'])
         api,_,sessions,_=self.api();api.get_node('SYN');api.get_node('SYN');self.assertEqual(sessions,['daily'])
+
+    def test_maintenance_uses_dedicated_195_daily_endpoint(self):
+        api,proxy,sessions,_=self.api()
+        self.assertIsNone(api.set_node_maintenance('SYN/a','offline removal'))
+        self.assertEqual(sessions,['daily'])
+        self.assertEqual(proxy.calls[-1],('put',('/nodes/SYN%2Fa/maintenance',),{
+            'json':{'reason':'offline removal'},'microversion':'1.95',
+            'headers':{'Accept':'application/json'},'raise_exc':False}))
 
     def test_node_rest_uses_195_and_keeps_fields_sdk_drops(self):
         api,proxy,_,_=self.api()

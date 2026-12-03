@@ -21,6 +21,59 @@ export const customerHoldActions = {
 }
 export const isCustomerHoldAction = action => Object.hasOwn(customerHoldActions, action)
 export const customerHoldFenced = new Set(['prepare','inspect','erase','ready','deploy','recycle','decommission'])
+export const offlineRemovalTitle = '離線強制退出'
+export const offlineRemovalWarnings = [
+  '本次不擦除磁碟。機器若重新接上網路，舊 OS 仍會使用原部署 IP。',
+  '要再使用須重新入庫、盤點與核定。此操作無法復原。',
+  '若其他管理員在最後核對後啟用 console 或建立 instance 關聯，Ironic 刪除仍可能觸發 console driver 或移除該關聯。',
+]
+export const offlineRemovalReasons = Object.freeze({
+  NOT_REMOVABLE: '固定控制節點不支援從 Demo 移除。',
+  OFFLINE_REMOVAL_DISABLED: '離線強制退出尚未啟用。',
+  OFFLINE_STATE_UNAVAILABLE: '無法核對 Ironic 或 Neutron 狀態，請重新查詢。',
+  OFFLINE_EVIDENCE_MISSING: 'Ironic 未顯示電源故障或未知電源狀態，請走第 8、9 步。',
+  NODE_LOCKED: 'Ironic 節點已有 reservation，請先核對進行中工作。',
+  NODE_HAS_INSTANCE: '節點仍有 instance 或 allocation 關聯，請先解除。',
+  NODE_IDENTITY_CHANGED: 'Ironic 節點身分與入庫紀錄不符。',
+  OLD_NODE_CONSOLE_OR_PROTECTION_ACTIVE: 'console 已啟用或節點受保護，請管理員先處理。',
+  PHYSICAL_PORT_SET_CHANGED: 'Ironic 實體網卡數量或 MAC 與紀錄不符。',
+  UNEXPECTED_VIFS: '節點的 VIF 數量異常，請先核對。',
+  VIF_IDENTITY_CHANGED: '固定 IP port 身分與本機紀錄不符。',
+  DANGLING_VIF_REQUIRES_OPERATOR_REPAIR: 'VIF 指向不存在的 Neutron port，請先核對。',
+  PORT_ALREADY_BOUND: 'Neutron port 仍有其他綁定，請先核對。',
+  IP_OR_MAC_CONFLICT: '固定 IP 對應多個 port 或與目前 VIF 不符。',
+  IP_IN_USE_BY_PORT: '固定 IP 已被另一筆保留紀錄占用。',
+  ORPHAN_PORT_STILL_BOUND: 'Ironic 遺留 port 仍有綁定或身分不符。',
+  JOB_IN_PROGRESS: '這台機器有執行中或結果未知的工作，請先核對原工作。',
+  OFFLINE_CUSTOMER_HOLD: '客戶機保留尚未結束，請先核對。',
+  BATCH_NODE_RESERVED: '批次仍保留這台機器，請等待結束或完成核對。',
+  ADMINISTRATIVE_PENDING: '有執行中或結果未知的行政工作，請先核對。',
+  LIVE_STATE_DRIFTED: '機器或網路狀態已變更，請重新準備計畫。',
+  OFFLINE_REQUEST_INVALID: '離線退出請求欄位不符。',
+  OFFLINE_CONFIRMATION_INVALID: '請確認有效計畫、維護窗及完整確認文字。',
+  OFFLINE_RECONCILE_INVALID: '只可核對本機結果未知的離線退出工作。',
+  OFFLINE_REMOVAL_UNRESOLVED: '此機器仍有未核對完成的離線退出工作，請先處理原工作。',
+  OFFLINE_RETRY_REQUIRES_READBACK: '請先唯讀核對原工作，確認 Ironic 節點仍存在。',
+  OFFLINE_WRITE_REJECTED: 'OpenStack 已明確拒絕寫入，可重新準備計畫。',
+  OFFLINE_FAILED_NO_WRITE: '未送出任何寫入即失敗，可重新查詢後再準備。',
+  OFFLINE_RESOLUTION_CONFIRMATION_INVALID: '請輸入本次離線退出工作的完整終結確認文字。',
+  OFFLINE_RESOLUTION_REQUIRES_READBACK: '請重新唯讀核對，確認節點仍存在且已不符合離線條件。',
+  OFFLINE_CLOSED_PARTIAL: '操作者已終結離線退出，請核對並自行處理已生效的部分變更。',
+  OFFLINE_MAINTENANCE_NOT_CONFIRMED: '無法確認節點在 maintenance。',
+  OFFLINE_VIF_DETACH_NOT_CONFIRMED: '無法確認 VIF 已解除。',
+  OFFLINE_READBACK_MISMATCH: '刪除或保留結果仍有差異，請核對原工作。',
+  OFFLINE_RECEIPT_MISMATCH: '退出工作證據與原計畫不符。',
+  OFFLINE_RESULT_UNKNOWN: '離線退出結果未確認，請唯讀核對原工作。',
+})
+export function offlineRemovalError(code, status = 409) {
+  return Object.assign(new Error(offlineRemovalReasons[code]), { code, status })
+}
+export const isOfflineRemovalUuid = value => typeof value === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(value)
+export function validateOfflineRemovalExecution(value) {
+  if (Object.keys(value).some(k=>!['planId','confirmation','exclusiveWindow','idempotencyKey'].includes(k)) ||
+      !isOfflineRemovalUuid(value.idempotencyKey) || !isOfflineRemovalUuid(value.planId))
+    throw offlineRemovalError('OFFLINE_REQUEST_INVALID',400)
+}
 export function storageTarget(value,disks,mode) {
   if(!value || Object.keys(value).some(k=>!['kind','memberWwns'].includes(k)) || value.kind!==(mode==='raid1'?'raid':'disk')
     || !Array.isArray(value.memberWwns) || value.memberWwns.length!==(mode==='raid1'?2:1)

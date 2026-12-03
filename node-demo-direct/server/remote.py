@@ -1179,6 +1179,7 @@ def network_vif(p,storage_mode='direct',*,mutate=None):
         vif=port['id']
     require(port['network_id']==p['network'] and port.get('project_id')==p['project']
             and port['fixed_ips']==[{'subnet_id':p['subnet'],'ip_address':p['ip']}],'VIF_IDENTITY_CHANGED')
+    require(not offline_reserved_port(port),'IP_IN_USE_BY_PORT')
     require(port.get('binding_vnic_type')=='baremetal' and port.get('port_security_enabled') is False
             and port.get('security_group_ids')==[],'NETWORK_POLICY_CHANGED')
     require(port.get('device_id') in ('',p['nodeUuid'])
@@ -1522,12 +1523,13 @@ def release_recycle_vif(p,storage_mode='direct'):
     api_call('ironic','baremetal','node','vif','detach',p['nodeUuid'],vif,write=True)
     require(vifs(p)==[],'RECYCLE_VIF_DETACH_NOT_CONFIRMED')
 
-def owned_fixed_port(p,port):
+def owned_fixed_port(p,port,*,reservation_description=None):
     """The node's own fixed-IP VIF port: exact network/project/IP, baremetal, not bound elsewhere."""
     require(port['network_id']==p['network'] and port.get('project_id')==p['project']
         and port['fixed_ips']==[{'subnet_id':p['subnet'],'ip_address':p['ip']}]
         and port.get('binding_vnic_type')=='baremetal','VIF_IDENTITY_CHANGED')
     require(port.get('device_id') in ('',None,p['nodeUuid']) and port.get('binding_host_id') in ('',None,p['nodeUuid']),'PORT_ALREADY_BOUND')
+    require(not offline_reserved_port(port) or port.get('description')==reservation_description,'IP_IN_USE_BY_PORT')
 
 def delete_port_confirmed(port_id):
     api_call('neutron','port','delete',port_id,write=True)
@@ -1613,6 +1615,301 @@ def decommission(p,enrollment_allowed=False):
           'success' if not leftover else 'warning')
     delete_node_record(p)
     return {'deletedPorts':deleted,'leftoverPorts':leftover,'decommissioned':True,'deleted':True}
+
+def offline_reserved_port(port):
+    return re.fullmatch(r'reserved: former .+ force-removed \d{4}-\d{2}-\d{2} job [a-f0-9-]{36}',
+                        port.get('description') or '') is not None
+
+def offline_removal_node(p, node):
+    require(node.get('uuid')==p['nodeUuid'] and node.get('name')==p['nodeName'],'NODE_IDENTITY_CHANGED')
+    return {key:node.get(key) for key in ('uuid','name','provision_state','power_state','fault','maintenance')} | {
+        'maintenance_reason':sanitized_error(node.get('maintenance_reason')),
+    }
+
+def offline_evidence(node):
+    return node.get('fault')=='power failure' or ('power_state' in node and node['power_state'] is None)
+
+def offline_removal_guards(node):
+    require(not node.get('reservation'),'NODE_LOCKED')
+    require(not (node.get('instance_uuid') or node.get('allocation_uuid')),'NODE_HAS_INSTANCE')
+    require(node.get('console_enabled') is False and node.get('protected') is False,
+            'OLD_NODE_CONSOLE_OR_PROTECTION_ACTIVE')
+    require(offline_evidence(node),'OFFLINE_EVIDENCE_MISSING')
+
+def offline_port_id(port):
+    value=port.get('id')
+    try: valid=isinstance(value,str) and str(uuid.UUID(value))==value
+    except ValueError: valid=False
+    require(valid,'VIF_IDENTITY_CHANGED')
+    return value
+
+def offline_orphan_port(p, port):
+    require(port.get('device_id')==p['nodeUuid'] and port.get('binding_host_id') in ('',None,p['nodeUuid'])
+            and port.get('binding_vnic_type')=='baremetal' and not offline_reserved_port(port),
+            'ORPHAN_PORT_STILL_BOUND')
+
+def offline_owned_fixed_port(p, port, port_id, retry_port):
+    require(offline_port_id(port)==port_id,'VIF_IDENTITY_CHANGED')
+    description=port.get('description') if offline_reserved_port(port) else None
+    accepted=None
+    if description and retry_port and retry_port['id']==port_id and description in (
+            offline_removal_description(p,retry_port['jobId'],retry_port['jobDate']),retry_port.get('priorDescription')):
+        accepted=description
+    owned_fixed_port(p,port,reservation_description=accepted)
+    return description
+
+def offline_removal_snapshot(p, retry_port=None):
+    api=api_required()
+    node=api.get_node(p['nodeUuid'])
+    evidence={'node':offline_removal_node(p,node)}
+    try:
+        offline_removal_guards(node)
+        require(type(node.get('maintenance')) is bool,'OFFLINE_STATE_UNAVAILABLE')
+        physical=list(api.ports(node_id=p['nodeUuid'],details=True))
+        require(len(physical)==1 and (physical[0].get('address') or '').lower()==p['mac'].lower(),
+                'PHYSICAL_PORT_SET_CHANGED')
+        evidence['physicalPortId']=offline_port_id(physical[0])
+        attached=vifs(p)
+        require(len(attached)<=1,'UNEXPECTED_VIFS')
+        vif=offline_port_id({'id':attached[0]['ID']}) if attached else None
+        evidence['vifId']=vif
+        fixed=api.network_ports(network_id=p['network'],fixed_ips=['ip_address='+p['ip']])
+        require(len(fixed)<=1,'IP_OR_MAC_CONFLICT')
+        if vif:
+            port=api.get_port(vif,missing=True)
+            require(port is not None,'DANGLING_VIF_REQUIRES_OPERATOR_REPAIR')
+            require(offline_port_id(port)==vif,'VIF_IDENTITY_CHANGED')
+            require(not fixed or offline_port_id(fixed[0])==vif,'IP_OR_MAC_CONFLICT')
+        else:
+            target_id=offline_port_id(fixed[0]) if fixed else None
+            port=api.get_port(target_id,missing=True) if target_id else None
+            require(not target_id or (port is not None and offline_port_id(port)==target_id),'VIF_IDENTITY_CHANGED')
+        fixed_id=None
+        if port is not None:
+            fixed_id=offline_port_id(port)
+            reservation=offline_owned_fixed_port(p,port,fixed_id,retry_port)
+        evidence['fixedIpPort']=None if not fixed_id else {'id':fixed_id,'ip':p['ip'],
+            'revision':port.get('revision_number'),'mac':port.get('mac_address'),
+            'deviceId':port.get('device_id'),'bindingHostId':port.get('binding_host_id')}
+        if fixed_id and reservation is not None:
+            evidence['fixedIpPort']['reservationDescription']=reservation
+        orphan=[]
+        for port in api.network_ports(device_id=p['nodeUuid']):
+            port_id=offline_port_id(port)
+            if port_id!=fixed_id:
+                full=api.get_port(port_id)
+                require(offline_port_id(full)==port_id,'VIF_IDENTITY_CHANGED')
+                offline_orphan_port(p,full)
+                orphan.append(port_id)
+        evidence['orphanPortIds']=sorted(orphan)
+        return {'available':True,'reason':None,'evidence':evidence}
+    except (ApiFailure,CliFailure):
+        raise
+    except RuntimeError as error:
+        return {'available':False,'reason':str(error),'evidence':evidence}
+
+def offline_removal_digest(snapshot):
+    return hashlib.sha256(json.dumps(snapshot,sort_keys=True,separators=(',',':')).encode()).hexdigest()
+
+def offline_removal_description(p, job, date):
+    return 'reserved: former %s force-removed %s job %s'%(p['nodeName'],date,job)
+
+def offline_maintenance_reason(job):
+    return 'AIDC Demo offline force-remove job '+job
+
+def offline_fixed_readback_matches(p, current):
+    return bool(current and current.get('network_id')==p['network'] and current.get('project_id')==p['project']
+        and current.get('fixed_ips')==[{'subnet_id':p['subnet'],'ip_address':p['ip']}]
+        and current.get('binding_vnic_type')=='baremetal'
+        and current.get('binding_host_id') in ('',None,p['nodeUuid'])
+        and current.get('device_id') in ('',None,p['nodeUuid']))
+
+def offline_removal_readback(p, snapshot, release_ip, job, date, leftovers, maintenance_applied=False):
+    api=api_required()
+    differences=[]
+    node=api.find_node(p['nodeUuid'],ignore_missing=True)
+    offline_eligible=None
+    original_vif=snapshot['vifId']
+    effects={'maintenanceSetByJob':maintenance_applied,
+             'maintenanceActive':None,'vifDetached':None,'fixedPort':None,'leftoverPorts':[]}
+    if node is not None:
+        offline_removal_node(p,node)
+        if offline_evidence(node):
+            offline_eligible=True
+        elif isinstance(node.get('power_state'),str) and node['power_state']:
+            offline_eligible=False
+        effects['maintenanceActive']=node.get('maintenance')
+        effects['maintenanceSetByJob'] |= (snapshot['node']['maintenance'] is False and
+                                           node.get('maintenance_reason')==offline_maintenance_reason(job))
+        if original_vif:
+            effects['vifDetached']={'ID':original_vif} not in vifs(p)
+    if node is not None or not node_record_absent(p):
+        differences.append({'code':'NODE_DELETE_NOT_CONFIRMED','id':p['nodeUuid']})
+    fixed=snapshot['fixedIpPort']
+    if fixed:
+        current=api.get_port(fixed['id'],missing=True)
+        mark=offline_removal_description(p,job,date)
+        owned=bool(current and current.get('id')==fixed['id'] and offline_fixed_readback_matches(p,current))
+        description=current.get('description') if current else None
+        reserved=owned and description is not None and description in (mark,fixed.get('reservationDescription'))
+        status=('released' if release_ip else 'missing') if current is None else (
+            'reserved' if reserved else 'present' if owned else 'mismatch')
+        effects['fixedPort']={'id':fixed['id'],'status':status}
+        if reserved:
+            effects['fixedPort']['description']=description
+        if release_ip and current is not None:
+            differences.append({'code':'PORT_DELETE_NOT_CONFIRMED','id':fixed['id']})
+        if not release_ip and (not owned or description!=mark):
+            differences.append({'code':'PORT_RESERVATION_NOT_CONFIRMED','id':fixed['id']})
+    remaining=[]
+    deleted_ports=[fixed['id']] if fixed and release_ip else []
+    for port_id in snapshot['orphanPortIds']:
+        row=api.get_port(port_id,missing=True)
+        if row is None:
+            deleted_ports.append(port_id)
+            continue
+        try:
+            offline_orphan_port(p,row)
+            effects['leftoverPorts'].append(port_id)
+            if port_id in leftovers:
+                remaining.append(port_id)
+                continue
+        except RuntimeError:
+            pass
+        differences.append({'code':'ORPHAN_PORT_NOT_CONFIRMED','id':port_id})
+    return {'forced':True,'releaseIp':release_ip,'deleted':not differences,'leftoverPorts':remaining,
+            'deletedPorts':deleted_ports,'reservedPort':{'id':fixed['id'],'ip':fixed['ip']} if fixed and not release_ip else None,
+            'differences':differences,'nodePresent':node is not None,'offlineEligible':offline_eligible,
+            'partialEffects':effects}
+
+def offline_removal_receipt(directory,name,binding):
+    path=directory/name
+    require(not (directory.parent.is_symlink() or directory.is_symlink() or path.is_symlink()),'INVALID_RECEIPT_ROOT')
+    if path.exists():
+        saved=json.loads(path.read_text(encoding='utf-8'))
+        require(all(saved.get(key)==value for key,value in binding.items()),'OFFLINE_RECEIPT_MISMATCH')
+        return saved
+    return None
+
+def offline_write(label, submit, *, check=None):
+    global WRITES,SEQ
+    SEQ+=1
+    save(BATCH/('%02d-intent.json'%SEQ),{'at':now(),'operation':label,'automatic_retry':False})
+    if check is not None:
+        check()
+    try:
+        result=submit()
+    except ApiFailure as error:
+        if error.outcome!='rejected':
+            WRITES=True
+        raise
+    except Exception:
+        WRITES=True  # No response classification proves this submission did not apply.
+        raise
+    WRITES=True
+    return result
+
+def offline_removal(p, action, request):
+    global BATCH
+    retry_port=request.get('retryPort')
+    if action=='force-remove-preview':
+        view=offline_removal_snapshot(p,retry_port)
+        return {'ok':True,'writesStarted':False,'offlineRemoval':view,
+                'snapshotDigest':offline_removal_digest(view['evidence']) if view['available'] else None}
+    snapshot=request['offlineSnapshot']
+    require(snapshot['node']['uuid']==p['nodeUuid'] and snapshot['node']['name']==p['nodeName']
+            and offline_removal_digest(snapshot)==request['snapshotDigest'],'LIVE_STATE_DRIFTED')
+    job=str(uuid.UUID(request['jobId']))
+    date=request['jobDate']
+    require(datetime.strptime(date,'%Y-%m-%d').strftime('%Y-%m-%d')==date,'OFFLINE_REQUEST_INVALID')
+    release_ip=request['releaseIp']
+    require(type(release_ip) is bool,'OFFLINE_REQUEST_INVALID')
+    root=receipt_root()
+    directory=root/('demo-force-remove-'+job)
+    binding={'nodeUuid':p['nodeUuid'],'jobId':job,'snapshotDigest':request['snapshotDigest'],'releaseIp':release_ip}
+    if action=='force-remove-reconcile':
+        saved=offline_removal_receipt(directory,'network-outcome.json',binding)
+        maintenance=offline_removal_receipt(directory,'maintenance-applied.json',binding)
+        result=offline_removal_readback(p,snapshot,release_ip,job,date,
+                                        saved['leftoverPorts'] if saved else [],maintenance is not None)
+        return {'ok':True,'writesStarted':False,'result':result}
+    require(request.get('authorized') is True and request.get('exclusiveWindow') is True,'AUTHORIZATION_REQUIRED')
+    current=offline_removal_snapshot(p,retry_port)
+    require(current['available'] and offline_removal_digest(current['evidence'])==request['snapshotDigest'],
+            'LIVE_STATE_DRIFTED')
+    require(not root.is_symlink(),'INVALID_RECEIPT_ROOT')
+    root.mkdir(parents=True,mode=0o700,exist_ok=True)
+    directory.mkdir(mode=0o700)
+    BATCH=directory
+    save(BATCH/'intent.json',{**binding,'action':action,'offlineSnapshot':snapshot,'retryOf':request.get('retryOf'),'automatic_retry':False})
+    api=api_required()
+    node_id=p['nodeUuid']
+    if snapshot['node']['maintenance'] is False:
+        reason=offline_maintenance_reason(job)
+        event('設定 Ironic maintenance 並記錄退出工作 ID。')
+        offline_write('set-maintenance',lambda:api.set_node_maintenance(node_id,reason))
+        maintained=api.get_node(node_id)
+        require(maintained.get('maintenance') is True and maintained.get('maintenance_reason')==reason,
+                'OFFLINE_MAINTENANCE_NOT_CONFIRMED')
+        offline_removal_node(p,maintained)
+        save(BATCH/'maintenance-applied.json',binding)
+        offline_removal_guards(maintained)
+    else:
+        event('Ironic 已在 maintenance，保留原原因。')
+    vif=snapshot['vifId']
+    if vif:
+        require(vifs(p)==[{'ID':vif}],'LIVE_STATE_DRIFTED')
+        port=api.get_port(vif)
+        offline_owned_fixed_port(p,port,vif,retry_port)
+        event('解除已核對的 VIF '+vif+'。')
+        offline_write('detach-vif',lambda:api.detach_vif_from_node(node_id,vif))
+    require(not vifs(p),'OFFLINE_VIF_DETACH_NOT_CONFIRMED')
+    fixed=snapshot['fixedIpPort']
+    if fixed:
+        port_id=fixed['id']
+        port=api.get_port(port_id)
+        offline_owned_fixed_port(p,port,port_id,retry_port)
+        if release_ip:
+            event('刪除固定 IP '+fixed['ip']+' 的 Neutron port '+port_id+'。')
+            offline_write('release-fixed-port',lambda:api.delete_network_port(port_id))
+        else:
+            event('保留固定 IP '+fixed['ip']+' 並更新 Neutron port 說明。')
+            description=offline_removal_description(p,job,date)
+            offline_write('reserve-fixed-port',lambda:api.update_network_port_description(port_id,description))
+    else:
+        event('目前無固定 IP port 需要處理。')
+    leftovers=[]
+    for port_id in snapshot['orphanPortIds']:
+        port=api.get_port(port_id)
+        require(offline_port_id(port)==port_id,'VIF_IDENTITY_CHANGED')
+        offline_orphan_port(p,port)
+        event('刪除已核對的 Ironic 遺留 port '+port_id+'。')
+        try:
+            offline_write('delete-orphan-port',lambda:api.delete_network_port(port_id))
+        except ApiFailure as error:
+            if error.outcome!='rejected' or (error.status not in (401,403) and error.kind!='forbidden'):
+                raise
+            leftovers.append(port_id)
+            event('權限不足，保留遺留 port '+port_id+' 供管理員核對。','warning')
+    save(BATCH/'network-outcome.json',{**binding,'leftoverPorts':leftovers})
+    require(not vifs(p),'OFFLINE_VIF_DETACH_NOT_CONFIRMED')
+    event('最後核對節點後刪除 Ironic 登錄紀錄。')
+    def final_check():
+        # Like stage 9, an external Ironic writer can still race this last read.
+        # If console is opened in that window, Ironic itself can call stop_console.
+        final=api.get_node(node_id)
+        offline_removal_node(p,final)
+        offline_removal_guards(final)
+        require(final.get('maintenance') is True,'OFFLINE_MAINTENANCE_NOT_CONFIRMED')
+    offline_write('delete-node',lambda:api.delete_node(node_id,ignore_missing=False),check=final_check)
+    event('讀回驗證 Ironic 節點和 Neutron port。')
+    result=offline_removal_readback(p,snapshot,release_ip,job,date,leftovers,snapshot['node']['maintenance'] is False)
+    if result['differences']:
+        return {'ok':False,'reason':'OFFLINE_READBACK_MISMATCH','writesStarted':True,
+                'jobStatus':'unknown','automatic_retry':False,'result':result}
+    save(BATCH/'completed.json',result)
+    event('Ironic 節點已刪除，Neutron port 狀態符合計畫。','success')
+    return {'ok':True,'writesStarted':True,'jobStatus':'completed','result':result}
 
 def erase_evidence_ok(row,transports):
     """Per-method proof that one disk was erased and left empty.
@@ -2104,6 +2401,9 @@ def main(request):
             images=api.list_images()
         return {'ok':True,'images':[approval_candidate(i) for i in images],'writesStarted':False}
     registered,discovery,approved=enrolled_profile(p)
+    if action in ('force-remove-preview','force_remove','force-remove-reconcile'):
+        require(registered or action=='force-remove-reconcile','NOT_REMOVABLE')
+        return offline_removal(p,action,request)
     if discovery:
         require(action in ('snapshot','catalog','prepare','inspect','power','decommission','hold_capture','hold_start','hold_restore') and not request.get('refreshInventory') and not request.get('resumeNetworkOnly'),'NEW_NODE_INSPECTION_ONLY')
     if registered and action=='decommission' and request.get('retryOf') and request.get('authorized') is True \
@@ -2652,10 +2952,20 @@ def run(request, *, api, engine, emit, report_source=None):
             outcome='rejected' if _LAST_STEP.get('writeApplied') is False else _LAST_STEP.get('outcome')
         if request.get('holdResume') and not WRITES and not _LAST_STEP:
             outcome='unknown'
-        job_outcome='unknown' if outcome in ('unknown','timeout') else 'failed'
+        forced=request.get('action')=='force_remove'
+        if forced and not WRITES:
+            if isinstance(error,(CliFailure,ApiFailure)) and not error.context['writeRequested']:
+                outcome='failed'
+                reason='OFFLINE_FAILED_NO_WRITE'
+            elif isinstance(error,ApiFailure) and error.write and outcome=='rejected':
+                reason='OFFLINE_WRITE_REJECTED'
+        job_outcome='unknown' if outcome in ('unknown','timeout') or (forced and WRITES) else 'failed'
+        write_applied=False if outcome=='rejected' else None if job_outcome=='unknown' else WRITES
+        if forced and job_outcome=='unknown':
+            write_applied=None
         result={'ok':False,'reason':reason,'writesStarted':WRITES,'outcome':job_outcome,
                 'jobStatus':job_outcome,'quarantine':job_outcome=='unknown',
-                'writeApplied':False if outcome=='rejected' else None if job_outcome=='unknown' else WRITES,
+                'writeApplied':write_applied,
                 'automatic_retry':False}
         if isinstance(error,(CliFailure,ApiFailure)):result['failure']=error.context
         if request.get('origin') in ('active','manageable') and _ENGINE is not None:

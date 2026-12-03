@@ -4,6 +4,8 @@ import { actions, stagesFor, preparePlan, verifyConfirmation, snapshotHash, stor
 import { acceptanceDigest } from './recycle-acceptance.mjs'
 import { batchDigest } from './batch-core.mjs'
 import { CUSTOMER_HOLD_REASON, CUSTOMER_HOLD_INCONSISTENT, customerHoldFenced, isCustomerHoldAction } from './domain.mjs'
+import { offlineRemovalTitle, offlineRemovalWarnings, offlineRemovalReasons, offlineRemovalError,
+  isOfflineRemovalUuid, validateOfflineRemovalExecution } from './domain.mjs'
 import { historicalMachine, historicalAssets, pilot } from './pilot-config.mjs'
 import {validateConfigDrive,saveConfigDriveVersion,readConfigDriveVersion,defaultConfigDrive,deleteConfigDriveVersion} from './configdrive.mjs'
 import {checkRaidDeploymentTopology} from './storage-deployment-gate.mjs'
@@ -21,6 +23,7 @@ export const POWER_TITLES = { on: '電源：開機', off: '電源：強制關機
 const POWER_PROVISION_STATES = ['active', 'available', 'manageable', 'enroll', 'deploy failed', 'clean failed', 'inspect failed', 'manage failed', 'error']
 const sha256 = text => createHash('sha256').update(text).digest('hex')
 const vifIds = snapshot => (snapshot?.vifs ?? []).map(vif => vif.ID ?? vif.id)
+const OFFLINE_RESOLUTION_TTL_MS = 120_000
 
 export class Controller {
   // Process-wide immutable image configuration also applies to Fleet children.
@@ -168,6 +171,8 @@ export class Controller {
         this.store.set('snapshot', result.snapshot)
         this.connected = true; this.error = null; this.checkedAt = result.snapshot.checkedAt
       } catch (error) { if (this.stopping) return null; this.connected = false; this.error = error.message; this.checkedAt = new Date().toISOString() }
+      if (this.forceRemoveOffline && !this.stopping && !this.offlineRemovalObservationFresh())
+        await this.refreshOfflineRemoval()
       return this.state()
     })().finally(() => { this.refreshPromise = null })
     return this.refreshPromise
@@ -199,6 +204,7 @@ export class Controller {
       if (this.profile.inventoryOnly) machine.disks = (r.disks?.devices ?? []).map(d => ({model:d.model ?? '',serial:d.serial ?? '',wwn:d.wwn ?? '',sizeBytes:d.size_bytes ?? 0,role:'本次盤點；尚未核定擦除／部署'}))
     }
     const jobs = this.store.jobs().filter(j=>!['burnin','burnin_finish'].includes(j.action)), pending = this.store.unresolved(), quarantine = pending?.status === 'unknown' && !['burnin','burnin_finish'].includes(pending?.action)
+    const offlineJobId = this.offlineRemovalRetryCandidate(pending,jobs)
     const cycleNumber=this.store.cycleNumber(),cycleJobs=jobs.filter(j=>j.cycleNumber===cycleNumber)
     // Editable at any time: a deploy reads its selected version's bytes when it starts and
     // execute() refuses a plan whose version is no longer the active one.
@@ -218,7 +224,7 @@ export class Controller {
     const state = { machine, connection: { connected: Boolean(live), checkedAt: this.checkedAt, error: this.error, historical: !live },
       assets: [{ machine, readOnly: false, note: '資產已登錄。' }, ...structuredClone(this.otherAssets)],
       catalog: this.store.get('catalog', { images: [], checkedAt: null, error: null, notice: '尚未讀取 Glance 指定白名單。' }),
-      capabilities: { hardwareEnabled: this.hardwareEnabled, storageMode, raidEnabled: true,
+      capabilities: { hardwareEnabled: this.hardwareEnabled, storageMode, raidEnabled: true, forceRemoveOffline: this.forceRemoveOffline === true,
         raidReason: storageMode === 'raid1' ? 'OS RAID1；同步及重啟結果由 OS 驗收確認。' : '單碟部署；擦除時可選擇建立 OS RAID1。' },
       storage: {mode:storageMode,configured:!!storageReceipt,configuredAt:storageReceipt?.configuredAt ?? null,syncVerified:false,target:storageReceipt?.target ?? null,deployTarget,
         summary:storageMode==='raid1'?'兩顆成員的 OS RAID1；data RAID 不在本流程內。':'單碟 OS；其他磁碟不寫 OS，擦除仍涵蓋全機已核定磁碟。'},
@@ -226,7 +232,12 @@ export class Controller {
         history:this.store.get('cycleArchives',[]).map(c=>({number:c.number,closedAt:c.closedAt,recycleJobId:c.recycleJobId}))},
       configDrive:{...this.configDriveVersion(),editable:configEditable,versions:this.configDriveVersions(),
         ...(this.configDrivePruneWarning?{pruneWarning:this.configDrivePruneWarning}:{})},
-      stages: [], jobs:this.store.jobs().filter(job=>!isCustomerHoldAction(job.action)), evidence: structuredClone(this.baseEvidence), quarantine, updatedAt: new Date().toISOString(),
+      stages: [], jobs:this.store.jobs().filter(job=>!isCustomerHoldAction(job.action)).map(job=>job.action==='force_remove'
+        ? {...job,offlineRemovalReceipt:this.store.get('offlineRemovalReceipt:'+job.id,null),
+          resolution:this.store.get('offlineRemovalResolution:'+job.id)?.resolution,
+          offlineRemovalRetryAllowed:job.id===offlineJobId && this.forceRemoveOffline === true && this.hardwareEnabled &&
+            !this.stopping && this.offlineRemovalCanRetry(this.store.getJob(job.id))} : job),
+      offlineRemoval:this.offlineRemovalView(), evidence: structuredClone(this.baseEvidence), quarantine, updatedAt: new Date().toISOString(),
       burnin:this.burninView(),
       power: this.powerView(snapshot, live, pending?.status === 'unknown' ? pending : null, Boolean(pending && pending.status !== 'unknown')),
       ipa:{expectedKernel:this.profile.kernel,expectedRamdisk:this.profile.ramdisk,...(snapshot?.ipa??{})} }
@@ -323,6 +334,252 @@ export class Controller {
     view.eligible=true
     return view
   }
+  offlineRemovalBlocker(retryJobId) {
+    if (!this.profile.registeredNode) return 'NOT_REMOVABLE'
+    if (!this.forceRemoveOffline || !this.hardwareEnabled) return 'OFFLINE_REMOVAL_DISABLED'
+    if (this.stopping) return 'OFFLINE_STATE_UNAVAILABLE'
+    const pending = this.store.unresolved()
+    if (pending && pending.id !== retryJobId) return 'JOB_IN_PROGRESS'
+    if (this.store.customerHoldState().blocked || this.store.get('burninOpen')) return 'OFFLINE_CUSTOMER_HOLD'
+    return this.offlineRemovalFleetBlocker?.() ?? null
+  }
+  offlineRemovalObservationFresh() {
+    const observation = this.offlineRemovalObservation
+    return observation?.profileHash === this.profileHash && Date.now() - observation.at <= 60_000
+  }
+  offlineRemovalView(retryJobId, observation=this.offlineRemovalObservation) {
+    const current = observation?.profileHash === this.profileHash && Date.now() - observation.at <= 60_000
+    const reason = this.offlineRemovalBlocker(retryJobId) ?? (current ? observation.reason : 'OFFLINE_STATE_UNAVAILABLE')
+    return {available:reason === null, reason, message:reason ? offlineRemovalReasons[reason] : null,
+      evidence: current ? observation.evidence : null}
+  }
+  async observeOfflineRemoval(retryJobId, retryPort) {
+    let observation
+    if (!this.offlineRemovalBlocker(retryJobId)) {
+      const profileHash = this.profileHash
+      try {
+        const response = await this.bridge.invoke('force-remove-preview',retryPort ? {retryPort} : {})
+        const view = response?.offlineRemoval, identity = view?.evidence?.node
+        if (!response?.ok)
+          throw offlineRemovalError(Object.hasOwn(offlineRemovalReasons,response?.reason) ? response.reason : 'OFFLINE_STATE_UNAVAILABLE')
+        if (identity?.uuid !== this.profile.nodeUuid || identity.name !== this.profile.nodeName)
+          throw offlineRemovalError('OFFLINE_STATE_UNAVAILABLE')
+        const available = view.available === true && /^[a-f0-9]{64}$/.test(response.snapshotDigest ?? '')
+        observation = { profileHash, at:Date.now(), evidence:view.evidence,
+          reason:available ? null : Object.hasOwn(offlineRemovalReasons,view.reason) ? view.reason : 'OFFLINE_STATE_UNAVAILABLE',
+          snapshotDigest: available ? response.snapshotDigest : null }
+      } catch (error) {
+        const reason = Object.hasOwn(offlineRemovalReasons,error?.code) ? error.code : 'OFFLINE_STATE_UNAVAILABLE'
+        observation = {profileHash,at:Date.now(),reason,evidence:null}
+      }
+      if (!retryJobId) this.offlineRemovalObservation=observation
+    }
+    return {view:this.offlineRemovalView(retryJobId,observation),snapshotDigest:observation?.snapshotDigest}
+  }
+  async refreshOfflineRemoval() {
+    return (await this.observeOfflineRemoval()).view
+  }
+  offlineRemovalIdentity() {
+    const {nodeUuid,nodeName,mac,ip,network,subnet,project}=this.profile
+    return {nodeUuid,nodeName,mac,ip,network,subnet,project,cycleNumber:this.store.cycleNumber()}
+  }
+  offlineRemovalIdentityMatches(plan) {
+    const current=this.offlineRemovalIdentity()
+    if (plan?.action!=='force_remove' || plan.nodeUuid!==current.nodeUuid || plan.nodeName!==current.nodeName ||
+        plan.cycleNumber!==current.cycleNumber) return false
+    const frozen=plan.offlineIdentity ?? this.store.get('offlineRemovalLegacyIdentity:'+plan.id)
+    if (frozen) return Object.keys(current).every(key=>current[key]===frozen[key])
+    // T205/T205b plans lack the projected fields. Trust them only with the original profile intact.
+    return plan.profileHash===this.profileHash
+  }
+  offlineRemovalCanRetry(job, plan=job && this.store.getPlan(job.plan_id)) {
+    return job?.action==='force_remove' && !job.retried_by && plan?.consumed &&
+      this.offlineRemovalIdentityMatches(plan) && !this.store.get('offlineRemovalResolution:'+job.id) &&
+      (job.status==='failed' || (job.status==='unknown' &&
+        this.store.get('offlineRemovalReadback:'+job.id)?.nodeOffline===true))
+  }
+  offlineRemovalRetryCandidate(pending,jobs) {
+    return pending ? (pending.action==='force_remove' ? pending.id : null)
+      : jobs.find(job=>job.action==='force_remove')?.id
+  }
+  offlineRemovalRetrySource(id) {
+    const job=this.store.getJob(id)
+    const plan=job && this.store.getPlan(job.plan_id)
+    if (this.offlineRemovalRetryCandidate(this.store.unresolved(),this.store.jobs())!==id ||
+        !this.offlineRemovalCanRetry(job,plan))
+      throw offlineRemovalError('OFFLINE_RETRY_REQUIRES_READBACK')
+    const fixed=plan.snapshot.fixedIpPort
+    const retryPort=fixed ? {id:fixed.id,jobId:id,jobDate:job.created_at.slice(0,10),
+      priorDescription:fixed.reservationDescription ?? null} : null
+    return {plan,retryPort}
+  }
+  async prepareOfflineRemoval(value) {
+    if (Object.keys(value).some(key=>!['releaseIp','retryOf'].includes(key)) ||
+        (Object.hasOwn(value,'releaseIp') && typeof value.releaseIp!=='boolean') ||
+        (Object.hasOwn(value,'retryOf') && !isOfflineRemovalUuid(value.retryOf)))
+      throw offlineRemovalError('OFFLINE_REQUEST_INVALID',400)
+    const retryOf=value.retryOf
+    const blocker=this.offlineRemovalBlocker(retryOf)
+    if (blocker) throw offlineRemovalError(blocker)
+    const source=retryOf && this.offlineRemovalRetrySource(retryOf)
+    const {view,snapshotDigest} = await this.observeOfflineRemoval(retryOf,source?.retryPort)
+    const currentBlocker=this.offlineRemovalBlocker(retryOf)
+    if (currentBlocker) throw offlineRemovalError(currentBlocker)
+    if (!view.available) throw offlineRemovalError(view.reason)
+    if (retryOf) this.offlineRemovalRetrySource(retryOf)
+    const id=randomUUID()
+    const plan = {id,action:'force_remove',title:offlineRemovalTitle,
+      nodeUuid:this.profile.nodeUuid,nodeName:this.profile.nodeName,releaseIp:value.releaseIp ?? source?.plan?.releaseIp ?? false,
+      snapshot:view.evidence,snapshotDigest,
+      confirmation:'離線強制退出 '+this.profile.nodeUuid+(retryOf ? ' 重試 '+id : ''),
+      expiresAt:new Date(Date.now()+120_000).toISOString(),warnings:offlineRemovalWarnings,
+      ...(retryOf ? {retryOf} : {})}
+    const offlineIdentity=this.offlineRemovalIdentity()
+    this.store.plan({...plan,retryPort:source?.retryPort ?? null,offlineIdentity,cycleNumber:offlineIdentity.cycleNumber})
+    return plan
+  }
+  async executeOfflineRemoval(value) {
+    validateOfflineRemovalExecution(value)
+    if (!this.profile.registeredNode) throw offlineRemovalError('NOT_REMOVABLE')
+    const prior=this.store.byIdempotency(value.idempotencyKey)
+    const plan=this.store.getPlan(value.planId)
+    if (plan?.action!=='force_remove' || value.confirmation!==plan.confirmation || value.exclusiveWindow!==true)
+      throw offlineRemovalError('OFFLINE_CONFIRMATION_INVALID')
+    if (prior) {
+      if (prior.plan_id!==plan.id) throw offlineRemovalError('OFFLINE_CONFIRMATION_INVALID')
+      return {jobId:prior.id}
+    }
+    const checkPlan = () => {
+      if (this.store.getPlan(plan.id)?.consumed || !(Date.parse(plan.expiresAt)>Date.now()) ||
+          !this.offlineRemovalIdentityMatches(plan)) throw offlineRemovalError('OFFLINE_CONFIRMATION_INVALID')
+      if (plan.retryOf) this.offlineRemovalRetrySource(plan.retryOf)
+    }
+    const admissionBlocker=this.offlineRemovalBlocker(plan.retryOf)
+    if (admissionBlocker) throw offlineRemovalError(admissionBlocker)
+    checkPlan()
+    const {view,snapshotDigest}=await this.observeOfflineRemoval(plan.retryOf,plan.retryPort)
+    const reason=this.offlineRemovalBlocker(plan.retryOf)
+    if (reason) throw offlineRemovalError(reason)
+    if (!view.available || snapshotDigest!==plan.snapshotDigest) throw offlineRemovalError('LIVE_STATE_DRIFTED')
+    checkPlan()
+    const job=this.store.begin({id:randomUUID(),action:plan.action,title:plan.title,planId:plan.id,
+      idem:value.idempotencyKey,retryOf:plan.retryOf})
+    if (!job.existing) void this.runOfflineRemoval(job.id,plan)
+    return {jobId:job.id}
+  }
+  offlineRemovalRequest(jobId, plan) {
+    return {jobId,jobDate:this.store.getJob(jobId).created_at.slice(0,10),
+      snapshotDigest:plan.snapshotDigest,offlineSnapshot:plan.snapshot,releaseIp:plan.releaseIp}
+  }
+  completeOfflineRemoval(jobId, plan, result) {
+    const fixed=plan.snapshot.fixedIpPort
+    if (result?.forced!==true || result.releaseIp!==plan.releaseIp || result.deleted!==true ||
+        !Array.isArray(result.differences) || result.differences.length || !Array.isArray(result.leftoverPorts) ||
+        !Array.isArray(result.deletedPorts) || (fixed && plan.releaseIp && !result.deletedPorts.includes(fixed.id)) ||
+        (fixed && !plan.releaseIp ? result.reservedPort?.id!==fixed.id || result.reservedPort.ip!==fixed.ip : result.reservedPort!==null))
+      throw offlineRemovalError('OFFLINE_READBACK_MISMATCH')
+    this.store.set('offlineRemovalReceipt:'+jobId,result)
+    this.store.event(jobId,'success','離線退出已核對完成，工作與磁碟核定紀錄保留。')
+    this.store.status(jobId,'completed','離線退出完成。')
+    this.onNodeDeleted?.({offline:true})
+  }
+  async runOfflineRemoval(jobId, plan) {
+    this.store.status(jobId,'running')
+    this.store.event(jobId,'info','已保存離線退出計畫與確認紀錄。')
+    let result
+    try {
+      result=await this.bridge.invoke('force_remove',{...this.offlineRemovalRequest(jobId,plan),
+        ...(plan.retryOf ? {retryOf:plan.retryOf,retryPort:plan.retryPort} : {}),
+        authorized:true,exclusiveWindow:true},entry=>{
+        if (!this.stopping) this.store.event(jobId,entry.kind,this._redactTokens(entry.message))
+      })
+    } catch {
+      result={reason:'OFFLINE_RESULT_UNKNOWN',jobStatus:'unknown'}
+    }
+    if (this.stopping) return
+    if (result?.ok) {
+      try { this.completeOfflineRemoval(jobId,plan,result.result); return }
+      catch (error) {
+        if (this.stopping || this.store.getJob(jobId)?.status==='completed') return
+        result={reason:error?.code ?? 'OFFLINE_RESULT_UNKNOWN',jobStatus:'unknown'}
+      }
+    }
+    const status=result?.jobStatus==='failed' && result.writesStarted===false ? 'failed' : 'unknown'
+    const fallback=status==='failed' ? 'OFFLINE_FAILED_NO_WRITE' : 'OFFLINE_RESULT_UNKNOWN'
+    const reason=Object.hasOwn(offlineRemovalReasons,result?.reason) &&
+      (status==='unknown' || result.reason!=='OFFLINE_RESULT_UNKNOWN') ? result.reason : fallback
+    if (result?.result?.differences) this.store.set('offlineRemovalReceipt:'+jobId,result.result)
+    if (status==='failed') {
+      this.store.failOfflineRemovalWithoutWrite(jobId,reason,offlineRemovalReasons[reason])
+    } else {
+      this.store.event(jobId,'warning',offlineRemovalReasons[reason])
+      this.store.status(jobId,'unknown',reason)
+    }
+    this.offlineRemovalObservation=null
+  }
+  async reconcileOfflineRemoval(value) {
+    if (Object.keys(value).some(k=>k!=='jobId') || !isOfflineRemovalUuid(value.jobId))
+      throw offlineRemovalError('OFFLINE_REQUEST_INVALID',400)
+    const {job,plan}=this.offlineRemovalRecoveryJob(value.jobId)
+    const result=await this.readOfflineRemoval(job,plan)
+    this.offlineRemovalRecoveryJob(job.id)
+    if (result && !plan.offlineIdentity && !this.store.get('offlineRemovalLegacyIdentity:'+plan.id))
+      this.store.set('offlineRemovalLegacyIdentity:'+plan.id,this.offlineRemovalIdentity())
+    const nodeOffline=result?.nodePresent===true && result.offlineEligible===true
+    const resolutionAllowed=result?.nodePresent===true && result.offlineEligible===false && !!result.partialEffects
+    const expiresAt=resolutionAllowed ? new Date(Date.now()+OFFLINE_RESOLUTION_TTL_MS).toISOString() : null
+    this.store.set('offlineRemovalReadback:'+job.id,{nodeOffline,expiresAt,
+      effectsDigest:resolutionAllowed ? batchDigest(result.partialEffects) : null})
+    if (result?.deleted===true) {
+      this.completeOfflineRemoval(job.id,plan,result)
+      return {jobId:job.id,status:'completed',receipt:result}
+    }
+    const differences=result?.differences ?? [{code:'OFFLINE_STATE_UNAVAILABLE',id:plan.nodeUuid}]
+    if (result) this.store.set('offlineRemovalReceipt:'+job.id,result)
+    this.store.event(job.id,'warning',resolutionAllowed ? '節點已恢復上線，可確認終結離線退出。' : '唯讀核對後結果仍未知。')
+    return {jobId:job.id,status:'unknown',differences,
+      retryAllowed:this.forceRemoveOffline === true && this.offlineRemovalCanRetry(job,plan),resolutionAllowed,
+      ...(resolutionAllowed ? {partialEffects:result.partialEffects,resolutionExpiresAt:expiresAt,
+        resolutionConfirmation:this.offlineRemovalResolutionConfirmation(job.id)} : {})}
+  }
+  offlineRemovalRecoveryJob(id) {
+    if (!this.hardwareEnabled) throw offlineRemovalError('OFFLINE_REMOVAL_DISABLED')
+    if (this.stopping) throw offlineRemovalError('OFFLINE_STATE_UNAVAILABLE')
+    const job=this.store.getJob(id)
+    if (job?.action!=='force_remove' || job.status!=='unknown' || job.retried_by)
+      throw offlineRemovalError('OFFLINE_RECONCILE_INVALID')
+    const plan=this.store.getPlan(job.plan_id)
+    if (!plan?.consumed || !this.offlineRemovalIdentityMatches(plan))
+      throw offlineRemovalError('OFFLINE_RECONCILE_INVALID')
+    return {job,plan}
+  }
+  async readOfflineRemoval(job,plan) {
+    try {
+      const result=await this.bridge.invoke('force-remove-reconcile',this.offlineRemovalRequest(job.id,plan))
+      return result?.ok === true ? result.result : null
+    } catch { return null }
+  }
+  offlineRemovalResolutionConfirmation(id) { return '確認終結離線退出 '+id }
+  async resolveOfflineRemoval(value) {
+    if (Object.keys(value).some(k=>!['jobId','confirmation'].includes(k)) || !isOfflineRemovalUuid(value.jobId))
+      throw offlineRemovalError('OFFLINE_REQUEST_INVALID',400)
+    const {job,plan}=this.offlineRemovalRecoveryJob(value.jobId)
+    if (value.confirmation!==this.offlineRemovalResolutionConfirmation(job.id))
+      throw offlineRemovalError('OFFLINE_RESOLUTION_CONFIRMATION_INVALID')
+    const key='offlineRemovalReadback:'+job.id
+    const proof=this.store.get(key)
+    if (!proof?.effectsDigest || !(Date.parse(proof.expiresAt)>Date.now()))
+      throw offlineRemovalError('OFFLINE_RESOLUTION_REQUIRES_READBACK')
+    const result=await this.readOfflineRemoval(job,plan)
+    this.offlineRemovalRecoveryJob(job.id)
+    if (!(Date.parse(proof.expiresAt)>Date.now()) || batchDigest(this.store.get(key))!==batchDigest(proof) ||
+        result?.nodePresent!==true || result.offlineEligible!==false || !result.partialEffects ||
+        batchDigest(result.partialEffects)!==proof.effectsDigest) {
+      this.store.set(key,null)
+      throw offlineRemovalError('OFFLINE_RESOLUTION_REQUIRES_READBACK')
+    }
+    return this.store.finishOfflineRemovalPartial(job.id,result.partialEffects)
+  }
   async prepare(action, imageId, requestedStorageMode, requestedTarget, level) {
     if (isCustomerHoldAction(action)) {
       if ([imageId,requestedStorageMode,requestedTarget,level].some(v => v !== undefined)) throw new Error('客戶機檢測計畫欄位不符')
@@ -398,6 +655,7 @@ export class Controller {
   async execute(value, { beforeBegin } = {}) {
     if(['burnin','burnin_finish'].includes(this.store.getPlan(value.planId)?.action))return this.executeBurnin(value)
     const action = this.store.getPlan(value.planId)?.action
+    if (action === 'force_remove') throw offlineRemovalError('OFFLINE_REQUEST_INVALID',400)
     if (isCustomerHoldAction(action)) {
       if (action !== 'hold_release' || this.store.getPlan(value.planId)?.origin !== 'active') throw new Error('請從跑測入口操作')
       return this.executeCustomerHold(value)
@@ -562,6 +820,7 @@ export class Controller {
   }
   async resumeJob(id,{beforeWorker=false}={}) {
     const jobRow = this.store.getJob(id)
+    if (jobRow?.action === 'force_remove') return null // Only the dedicated readback may resolve it.
     const hold = this.store.customerHoldState()
     if (hold.inconsistent || (hold.blocked && customerHoldFenced.has(jobRow?.action))) return null
     if (jobRow?.status === 'unknown' && jobRow.action === 'hold_release') {

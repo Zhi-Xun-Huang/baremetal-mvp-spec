@@ -273,8 +273,11 @@ export interface Stage {
 export interface JobEvent { at: string; message: string; kind: 'info' | 'success' | 'warning' | 'error' }
 export interface Job {
   earlyRecycle?:boolean
-  id: string; action: ActionId | 'power' | 'set_ip' | BurninAction; title: string; status: StageStatus | 'queued'; createdAt: string;
+  id: string; action: ActionId | 'power' | 'set_ip' | BurninAction | 'force_remove'; title: string; status: StageStatus | 'queued'; createdAt: string;
   finishedAt: string | null; events: JobEvent[]; result: string; retryOf?: string | null; retriedBy?: string | null; resumeNetworkOnly?: boolean; cycleNumber?:number;refreshInventory?:boolean
+  offlineRemovalReceipt?: OfflineRemovalReceipt | null;
+  offlineRemovalRetryAllowed?: boolean;
+  resolution?: 'operator_closed_partial';
 }
 export interface AssetMetadata { customer: string; site: string; rack: string; owner: string; notes: string }
 export interface OsImage {
@@ -393,7 +396,52 @@ export interface GpuDetail {
   burninSerial?:string; burninSerialObservedAt?:string; serialMismatch?:boolean; serialChanged?:boolean;
 }
 export interface BurninView {configured:boolean;image:{name:string;version:string}|null;enabled:boolean;reason?:string;finishPending?:boolean;finishEnabled:boolean;finishReason?:string;origin:BurninOrigin|null;startMode:BurninOrigin|null;restorePending:boolean;restoreReason:string;releaseEnabled:boolean;running:{jobId:string;level:BurninLevel;checkpoint:string|null;startedAt:string;deadlineAt:string}|null;latest:BurninResult|null;history:Array<Pick<BurninResult,'jobId'|'verdict'|'level'|'finishedAt'>>}
+export interface OfflineRemovalPort { id: string; ip: string }
+export interface OfflineRemovalEvidence {
+  node: { uuid: string; name: string; provision_state: string; power_state: string | null;
+    fault: string | null; maintenance: boolean; maintenance_reason: string | null };
+  physicalPortId?: string;
+  vifId?: string | null;
+  fixedIpPort?: (OfflineRemovalPort & { revision: number | null; mac: string | null; deviceId: string | null; bindingHostId: string | null;
+    reservationDescription?: string | null }) | null;
+  orphanPortIds?: string[];
+}
+export interface OfflineRemovalView {
+  available: boolean; reason: string | null; message: string | null; evidence: OfflineRemovalEvidence | null;
+}
+export interface OfflineRemovalPlan {
+  id: string; action: 'force_remove'; title: string; nodeUuid: string; nodeName: string;
+  releaseIp: boolean; snapshot: OfflineRemovalEvidence; snapshotDigest: string;
+  confirmation: string; expiresAt: string; warnings: string[]; retryOf?: string;
+}
+export interface OfflineRemovalDifference { code: string; id: string }
+export type OfflineRemovalRecoveryReasonCode =
+  | 'OFFLINE_REMOVAL_UNRESOLVED' | 'OFFLINE_FAILED_NO_WRITE' | 'OFFLINE_CLOSED_PARTIAL'
+  | 'OFFLINE_RESOLUTION_CONFIRMATION_INVALID' | 'OFFLINE_RESOLUTION_REQUIRES_READBACK';
+export interface OfflineRemovalPartialEffects {
+  maintenanceSetByJob: boolean;
+  maintenanceActive: boolean | null;
+  vifDetached: boolean | null;
+  fixedPort: { id: string; status: 'released' | 'missing' | 'reserved' | 'present' | 'mismatch'; description?: string } | null;
+  leftoverPorts: string[];
+}
+export interface OfflineRemovalReceipt {
+  forced: true; releaseIp: boolean; deleted: boolean; deletedPorts: string[];
+  reservedPort: OfflineRemovalPort | null; leftoverPorts: string[]; differences: OfflineRemovalDifference[];
+  nodePresent?: boolean;
+  offlineEligible?: boolean | null;
+  partialEffects?: OfflineRemovalPartialEffects;
+}
+export type OfflineRemovalReconcile =
+  | { jobId: string; status: 'completed'; receipt: OfflineRemovalReceipt }
+  | { jobId: string; status: 'unknown'; differences: OfflineRemovalDifference[]; retryAllowed?: boolean;
+      resolutionAllowed?: boolean; resolutionConfirmation?: string; resolutionExpiresAt?: string; partialEffects?: OfflineRemovalPartialEffects };
+export interface OfflineRemovalResolveRequest { jobId: string; confirmation: string }
+export interface OfflineRemovalResolveResult {
+  jobId: string; status: 'failed'; resolution: 'operator_closed_partial'; partialEffects: OfflineRemovalPartialEffects;
+}
 export interface DemoState {
+  offlineRemoval?: OfflineRemovalView | null;
   burnin?:BurninView;
   fleetEnabled?:boolean;
   batchBlocked?:boolean;
@@ -418,7 +466,7 @@ export interface DemoState {
     raidSummary?: string
   };
   connection: { connected: boolean; checkedAt: string | null; error: string | null; historical: boolean };
-  capabilities: { hardwareEnabled: boolean; storageMode: StorageMode; raidEnabled: boolean; raidReason: string;inventoryOnly?:boolean;batchDeploy?:boolean;batchDispatch?:boolean;batchInspect?:boolean;batchReady?:boolean;batchPrepare?:boolean;batchErase?:boolean;batchIp?:boolean;batchRecycle?:boolean;batchAccept?:boolean;batchCycle?:boolean;batchApprove?:boolean;batchReadyWithIp?:boolean;batchAutoDeploy?:boolean;burninFromActive?:boolean;burninFromManageable?:boolean };
+  capabilities: { hardwareEnabled: boolean; storageMode: StorageMode; raidEnabled: boolean; raidReason: string;inventoryOnly?:boolean;batchDeploy?:boolean;batchDispatch?:boolean;batchInspect?:boolean;batchReady?:boolean;batchPrepare?:boolean;batchErase?:boolean;batchIp?:boolean;batchRecycle?:boolean;batchAccept?:boolean;batchCycle?:boolean;batchApprove?:boolean;batchReadyWithIp?:boolean;batchAutoDeploy?:boolean;burninFromActive?:boolean;burninFromManageable?:boolean;forceRemoveOffline?:boolean };
   storage?: { mode: StorageMode; configured: boolean; configuredAt: string | null; syncVerified: false; summary: string;target?:StorageTarget|null;deployTarget?:StorageTarget|null };
   stages: Stage[]; jobs: Job[]; evidence: Evidence[];
   assets: Array<{ machine: DemoState['machine']; readOnly: boolean; note: string }>;

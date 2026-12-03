@@ -138,7 +138,10 @@ export class Store {
       if (job.retryOf) {
         const source = this.db.prepare('SELECT * FROM jobs WHERE id=?').get(job.retryOf)
         const latest = this.db.prepare('SELECT id FROM jobs WHERE action=? ORDER BY rowid DESC LIMIT 1').get(job.action)
-        if (!source || source.action !== job.action || !['failed','unknown'].includes(source.status) || source.retried_by || latest?.id !== source.id) throw new Error('原工作已重新嘗試或不是最新失敗工作')
+        // A no-write retry can leave a newer failed row while the original job owns the fence.
+        const ownsOfflineFence = job.action==='force_remove' && pending?.status==='unknown' && pending.id===source?.id
+        if (!source || source.action !== job.action || !['failed','unknown'].includes(source.status) ||
+            source.retried_by || (!ownsOfflineFence && latest?.id!==source.id)) throw new Error('原工作已重新嘗試或不是最新失敗工作')
         this.db.prepare('UPDATE jobs SET retried_by=? WHERE id=?').run(job.id, source.id)
       }
       this.db.prepare("INSERT INTO jobs(id,action,title,status,created_at,idem,plan_id,retry_of,cycle_number) VALUES(?,?,?,'queued',?,?,?,?,?)")
@@ -272,6 +275,45 @@ export class Store {
   status(id, status, result = '') {
     this.db.prepare('UPDATE jobs SET status=?,result=?,finished_at=? WHERE id=?')
       .run(status, result, ['completed', 'failed'].includes(status) ? new Date().toISOString() : null, id)
+  }
+  failOfflineRemovalWithoutWrite(id, reason, message) {
+    this.db.exec('BEGIN IMMEDIATE')
+    try {
+      const job=this.getJob(id)
+      if (job?.action!=='force_remove' || job.status!=='running')
+        throw new Error('OFFLINE_RECONCILE_INVALID')
+      this.status(id,'failed',reason)
+      this.event(id,'error',message)
+      if (job.retry_of) {
+        const restored=this.db.prepare(`UPDATE jobs SET retried_by=NULL
+          WHERE id=? AND action='force_remove' AND status='unknown' AND retried_by=?`).run(job.retry_of,id)
+        if (restored.changes) {
+          this.set('offlineRemovalReadback:'+job.retry_of,null)
+          this.event(id,'warning','原工作 '+job.retry_of+' 恢復為待核對。')
+        }
+      }
+      this.db.exec('COMMIT')
+    } catch (error) {
+      this.db.exec('ROLLBACK')
+      throw error
+    }
+  }
+  finishOfflineRemovalPartial(id, partialEffects) {
+    this.db.exec('BEGIN IMMEDIATE')
+    try {
+      const job=this.getJob(id)
+      if (job?.action!=='force_remove' || job.status!=='unknown' || job.retried_by)
+        throw new Error('OFFLINE_RECONCILE_INVALID')
+      const resolution='operator_closed_partial'
+      this.set('offlineRemovalResolution:'+id,{resolution,partialEffects,at:new Date().toISOString()})
+      this.status(id,'failed','OFFLINE_CLOSED_PARTIAL')
+      this.event(id,'warning','操作者唯讀終結離線退出。請在 Ironic 解除 maintenance，依需要刪除保留 port 或改回 description，再走一般第 8／9 步。')
+      this.db.exec('COMMIT')
+      return {jobId:id,status:'failed',resolution,partialEffects}
+    } catch (error) {
+      this.db.exec('ROLLBACK')
+      throw error
+    }
   }
   jobs() {
     return this.db.prepare('SELECT * FROM jobs ORDER BY rowid DESC LIMIT 100').all().map(r => ({

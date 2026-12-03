@@ -16,6 +16,7 @@ import { onboardingPeerAllowed } from './lan.mjs'
 import { AuthStore, formatSessionCookie } from './auth.mjs'
 import { createReportStore, handleReportUpload } from './ipa_reports.mjs'
 import { validateBurninReport } from './burnin_schema.mjs'
+import { offlineRemovalError, offlineRemovalReasons } from './domain.mjs'
 
 
 // AIDC_BURNIN_IMAGE_CONFIG points to JSON containing name, version, kernelImageId,
@@ -436,8 +437,9 @@ export function createApi(controller, {
     if (req.method==='GET' && path==='/demo-api/images/glance') {
       try { return send(200,await controller.imageApprovals.list(activeCsrf)) } catch(error) { return imageError(error) }
     }
+    const offlineRoute = /^\/demo-api\/offline-removal\/(eligibility|plans|execute|reconcile|resolve)$/.exec(path ?? '')
     let target
-    if (!isBatch && !imageRoute && !subnetRoute && !endpointRoute) {
+    if (!isBatch && !imageRoute && !subnetRoute && !endpointRoute && !offlineRoute) {
       try { target = controller.forNode ? controller.forNode(req.headers['x-demo-node']) : controller }
       catch { return send(409, { error: '找不到指定節點，不會改用其他機器' }) }
     }
@@ -491,8 +493,14 @@ export function createApi(controller, {
       if (tooLarge) return send(413, { error: '輸入超出界限' })
       let value
       try { value = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}') }
-      catch { if (imageRoute || isPlan || isInspect || isReady || isPrepare || isErase || isIp || isRecycle || isBatchLocal || approvalMethod || autoRoute || isBatchConfirm || batchCancel || batchRecovery || templateRoute) return send(400, { error: '輸入必須是有效 JSON' }); throw new Error('輸入必須是有效 JSON') }
+      catch { if (offlineRoute || imageRoute || isPlan || isInspect || isReady || isPrepare || isErase || isIp || isRecycle || isBatchLocal || approvalMethod || autoRoute || isBatchConfirm || batchCancel || batchRecovery || templateRoute) return send(400, { error: '輸入必須是有效 JSON' }); throw new Error('輸入必須是有效 JSON') }
       if (!value || Array.isArray(value) || typeof value !== 'object') return send(400, { error: '輸入必須是物件' })
+      if (offlineRoute) {
+        if (typeof controller.offlineRemoval !== 'function') throw offlineRemovalError('OFFLINE_REMOVAL_DISABLED')
+        const operation=offlineRoute[1]
+        const result=await controller.offlineRemoval(req.headers['x-demo-node'] ?? controller.defaultNode(),operation,value)
+        return send(operation==='execute'?202:200,result)
+      }
       if (endpointRoute) {
         const action = path === openstackEndpointPath ? 'apply' : path.split('/').at(-1)
         const result = await endpoint(action, value, sessionUser)
@@ -678,6 +686,12 @@ export function createApi(controller, {
       if (endpointRoute) return send(400,{error:'OpenStack 連線設定請求無法完成'})
       if (subnetRoute) return send(400,{error:'部署子網請求無法完成'})
       if (templateRoute) return sendBatchTemplateError(send, error)
+      if (offlineRoute) {
+        const known=Object.hasOwn(offlineRemovalReasons,error.code)
+        return send(known ? error.status : 409,{code:known ? error.code : 'OFFLINE_STATE_UNAVAILABLE',
+          error:known ? error.message : offlineRemovalReasons.OFFLINE_STATE_UNAVAILABLE})
+      }
+      if (error.code==='OFFLINE_REMOVAL_UNRESOLVED') return send(409,{code:error.code,error:error.message})
       const publicBatchError = error.status >= 400 && error.status < 500
       if (autoRoute) return send(publicBatchError ? error.status : 500, {
         code: publicBatchError ? error.code : 'BATCH_PLAN_STOPPED',
@@ -813,6 +827,7 @@ export async function startServer({
   reportStore,
   burninImage = loadBurninImage(),
   batchBurninPolicy = {},
+  forceRemoveOffline = process.env.AIDC_ENABLE_FORCE_REMOVE_OFFLINE === '1',
 } = {}) {
   warnObsoleteFlags()
   const isLanMode = lanHosts.length > 0 || process.argv.includes('--lan') || listenHost === '0.0.0.0'
@@ -855,7 +870,7 @@ export async function startServer({
     requireBurninInventory: true,
     crossCheckConductor: effectiveCrossCheck,
   })
-  fleet = new Fleet({ legacy: controller, folder, hardwareEnabled, batchBurninPolicy })
+  fleet = new Fleet({ legacy: controller, folder, hardwareEnabled, batchBurninPolicy, forceRemoveOffline })
   const api = createApi(fleet, {
     port,
     lanHosts,

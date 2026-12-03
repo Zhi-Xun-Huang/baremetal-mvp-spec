@@ -12,7 +12,7 @@ class FakeOpenStack:
     #   max_active_deploys: staged-only shared capacity; a deploy beyond it fails with an unknown 503.
     STAGES = {'active': ('deploying', 'wait call-back', 'active'), 'clean': ('cleaning', 'manageable')}
     NODE_OPS = frozenset(('get_node', 'find_node', 'validate_node', 'list_node_vifs', 'delete_node', 'patch_node',
-                          'set_node_provision_state', 'set_node_power_state', 'unset_node_maintenance',
+                          'set_node_provision_state', 'set_node_power_state', 'set_node_maintenance', 'unset_node_maintenance',
                           'set_node_raid_config', 'attach_vif_to_node', 'detach_vif_from_node'))
 
     def __init__(self, *, nodes=(), ports=(), network_ports=(), networks=(), images=(), project_id='SYN-PROJECT',
@@ -37,10 +37,11 @@ class FakeOpenStack:
         if timeout:kind='timeout'
         if outcome is None:outcome='unknown' if timeout or after or status_code>=500 else 'rejected'
         if after and outcome=='rejected':raise ValueError('APPLIED_WRITE_CANNOT_BE_REJECTED')
+        fault=(outcome,kind,after,status_code if kind in ('http','forbidden') else None)
         if node is None:
-            self.faults.setdefault(op, []).append((outcome, kind, after))
+            self.faults.setdefault(op, []).append(fault)
         else:
-            self.node_faults.setdefault((op, self._node_id(node)), []).append((outcome, kind, after))
+            self.node_faults.setdefault((op, self._node_id(node)), []).append(fault)
 
     def external_change(self, node, **values):
         self.node_data[node].update(deepcopy(values))
@@ -68,10 +69,10 @@ class FakeOpenStack:
         queue = self.node_faults.get((op, node)) or self.faults.get(op)
         fault = queue.pop(0) if queue else None
         if fault and not fault[2]:
-            raise ApiFailure(fault[1], op, write=OPERATIONS[op], outcome=fault[0])
+            raise ApiFailure(fault[1], op, write=OPERATIONS[op], outcome=fault[0], status=fault[3])
         value = action()
         if fault:
-            raise ApiFailure(fault[1], op, write=OPERATIONS[op], outcome=fault[0])
+            raise ApiFailure(fault[1], op, write=OPERATIONS[op], outcome=fault[0], status=fault[3])
         return deepcopy(value)
 
     def _node(self, node):
@@ -119,7 +120,16 @@ class FakeOpenStack:
             if patch['op'] == 'remove': parent.pop(parts[-1],None)
             else: parent[parts[-1]] = deepcopy(patch['value'])
         return value
-    def patch_node(self, node, patch, retry_on_conflict=False): return self._call('patch_node', lambda: self._patch(self._node(node),patch), node, patch)
+    def patch_node(self, node, patch, retry_on_conflict=False):
+        def update():
+            target=self._node(node)
+            # Ironic 2025.1 guards generic PATCH when a provision target is pending.
+            allowed={'deploy failed','inspecting','inspect failed','inspect wait','clean failed','error',
+                     'verifying','adopt failed','rescue failed','unrescue failed','service','service hold','service failed'}
+            if target.get('target_provision_state') and target.get('provision_state') not in allowed:
+                raise ApiFailure('http','patch_node',write=True,outcome='rejected',status=409)
+            return self._patch(target,patch)
+        return self._call('patch_node',update,node,patch)
     def patch_port(self, port, patch): return self._call('patch_port', lambda: self._patch(self.port_data[port],patch),port,patch)
     # Like Ironic: a direct manage (no conductor callback) keeps last_error;
     # clean/provide/deploy/undeploy start work in a callback and clear it.
@@ -172,6 +182,10 @@ class FakeOpenStack:
         # Ironic clears last_error when a power action succeeds.
         return self._call('set_node_power_state', lambda: self._node(node).update(power_state=final,target_power_state=None,last_error=None),node,target,timeout=timeout)
     def unset_node_maintenance(self,node): return self._call('unset_node_maintenance',lambda:self._node(node).update(maintenance=False,is_maintenance=False),node)
+    def set_node_maintenance(self,node,reason):
+        return self._call('set_node_maintenance',
+                          lambda:self._node(node).update(maintenance=True,is_maintenance=True,maintenance_reason=reason),
+                          node,reason=reason)
     def set_node_raid_config(self,node,config): return self._call('set_node_raid_config',lambda:self._node(node).update(target_raid_config=config),node,config)
     def attach_vif_to_node(self,node,vif,port_id=None):
         def attach():
@@ -253,6 +267,11 @@ class FakeOpenStack:
             self.network_port_data.pop(port)
         return self._call('delete_network_port',delete,port)
     def get_image(self,image): return self._call('get_image',lambda:self.image_data[image],image)
+
+    def update_network_port_description(self, port, description):
+        return self._call('update_network_port_description',
+                          lambda: self.network_port_data[port].update(description=description),
+                          port, description=description)
 
 
 def _masked(node):
