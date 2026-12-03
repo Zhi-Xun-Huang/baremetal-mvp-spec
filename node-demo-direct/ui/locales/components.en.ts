@@ -98,6 +98,7 @@ const componentsEn: Record<string, string> = {
   '待開機驗收': 'Boot Acceptance Pending',
   '工作進行中：{title}。完成後會自動更新狀態，請勿重複送出。': 'Job in progress: {title}. Status updates automatically upon completion; do not resubmit.',
   '目前受阻：{title} — {reason}': 'Currently blocked: {title} — {reason}',
+  '全自動模式下此步驟由上方「一次跑完」執行；要單獨執行請切換到「逐步」。': 'In Full Auto mode this step runs through "Run all" above; switch to Step-by-step to run it on its own.',
   '依序完成入庫 → 準備 → 檢測 → 抹除 → 就緒 → 部署 → 驗收；每個步驟都需人工確認後才送出。': 'Complete Enroll → Prepare → Inspect → Erase → Ready → Deploy → Accept in order; each step requires manual confirmation before submission.',
   '暫無可執行動作': 'No executable action',
   '工作進行中（{title}）。狀態每 5 秒自動查詢；請勿重複送出或重新整理重放操作。': 'Job in progress ({title}). Status is polled every 5 seconds; do not resubmit or reload to replay actions.',

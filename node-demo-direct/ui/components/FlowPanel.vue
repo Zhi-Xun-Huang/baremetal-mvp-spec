@@ -8,6 +8,8 @@ import JobLogPanel from './JobLogPanel.vue'
 
 // Stages without a batch counterpart stay single-node only (T200 §3.2 / Q-B).
 const SINGLE_ONLY_STAGES = new Set<ActionId>(['enroll', 'decommission'])
+// T207b: steps 4–6 are run via "Run all" in auto mode; steps 2–3 and 3b stay available as prerequisites.
+const AUTO_MANAGED_STAGES = new Set<ActionId>(['erase', 'ready', 'deploy'])
 
 const props = withDefaults(
   defineProps<{
@@ -27,6 +29,8 @@ const props = withDefaults(
     batchBusy?: boolean
     // D3: briefly highlighted lifecycle stage after clicking a board "next step" button.
     highlightedStage?: ActionId | null
+    // T207b: full-auto mode hides step 4–6 action buttons while keeping prerequisites (steps 2–3, 3b) and status/evidence visible.
+    autoMode?: boolean
   }>(),
   {
     approval: null,
@@ -35,6 +39,7 @@ const props = withDefaults(
     approveBatchEnabled: false,
     batchBusy: false,
     highlightedStage: null,
+    autoMode: false,
   },
 )
 
@@ -82,6 +87,10 @@ function stageTag(stage: Stage) {
 }
 
 const isMultiTarget = computed(() => props.targetCount >= 2)
+
+function isAutoManagedStage(id: ActionId): boolean {
+  return props.autoMode && AUTO_MANAGED_STAGES.has(id)
+}
 
 function hasBatchVersion(id: ActionId): boolean {
   return !SINGLE_ONLY_STAGES.has(id)
@@ -166,6 +175,7 @@ const nextHint = computed(() => {
   const blocked = props.stages.find((s) => s.status === 'blocked' || s.status === 'failed')
   if (blocked) return tr('目前受阻：{title} — {reason}', { title: tr(blocked.title), reason: tr(blocked.reason) })
   if (approvalNext.value) return tr('本次盤點已完成；請核對磁碟清單並核定，才會開放第 4 步擦除與 OS 儲存配置。')
+  if (nextStage.value && isAutoManagedStage(nextStage.value.id)) return tr('全自動模式下此步驟由上方「一次跑完」執行；要單獨執行請切換到「逐步」。')
   return tr('依序完成入庫 → 準備 → 檢測 → 抹除 → 就緒 → 部署 → 驗收；每個步驟都需人工確認後才送出。')
 })
 const nextLabel = computed(() =>
@@ -213,7 +223,7 @@ const nextStageDisabled = computed(() => {
         </span>
       </div>
       <el-button
-        v-else-if="nextStage"
+        v-else-if="nextStage && !isAutoManagedStage(nextStage.id)"
         size="large"
         :type="nextDestructive ? 'danger' : 'primary'"
         :disabled="nextStageDisabled"
@@ -257,7 +267,7 @@ const nextStageDisabled = computed(() => {
         </div>
         <p class="stage-desc">{{ tr(stage.description) }}</p>
         <p class="stage-reason">{{ tr(stage.reason) }}</p>
-        <div class="stage-actions">
+        <div v-if="!isAutoManagedStage(stage.id)" class="stage-actions">
           <span
             v-if="stageBatchNote(stage)"
             class="stage-batch-note"

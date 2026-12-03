@@ -221,6 +221,7 @@ test('next step after a partial prepare batch carries only the succeeded machine
 
 test('an ineligible machine in the work set stays unticked and shows its reason', async ({ page }) => {
   await setupApp(page, { workset: [nodeId(0), nodeId(1)], ineligible: [1] })
+  await page.getByTestId('flow-mode-manual').click()
   await page.getByTestId('phase-inspect').getByRole('button').click()
   await expect(inspectBox(page, 0)).toBeChecked()
   await expect(inspectBox(page, 1)).not.toBeChecked()
@@ -258,6 +259,7 @@ test('the work set survives a page reload and pre-ticks the next step dialog', a
 
 test('turning the erase capability off closes an open erase dialog', async ({ page }) => {
   const state = await setupApp(page, { workset: [nodeId(0), nodeId(1)] })
+  await page.getByTestId('flow-mode-manual').click()
   await page.getByTestId('phase-erase').getByRole('button').click()
   await expect(page.getByTestId('batch-erase-dialog')).toBeVisible()
   state.capabilities.batchErase = false

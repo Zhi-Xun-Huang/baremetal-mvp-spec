@@ -256,11 +256,16 @@ export const BATCH_STEPS: Readonly<Record<string, BatchStepInfo>> = Object.freez
   recycle: { id: 'recycle', step: 8, title: '退役回收' },
 })
 
-// Step heading for the auto-deploy chain progress card. Chain stages reuse the
-// shared lifecycle numbers (reinspect is the same step 3 as inspect; ip is not
-// a numbered lifecycle step). The caller supplies its own tr().
+// Step heading with lifecycle step number (retained for existing consumers/unit tests).
 export function batchStepHeading(stage: string, tr: Tr): string {
   const info = BATCH_STEPS[stage]
   if (!info) return stage
   return info.step === null ? tr(info.title) : tr(`第 ${info.step} 步：${info.title}`)
+}
+
+// Plain stage title without lifecycle step number, used by the auto-deploy chain progress card (T207b).
+export function batchStepTitle(stage: string, tr: Tr): string {
+  const info = BATCH_STEPS[stage]
+  if (!info) return stage
+  return tr(info.title)
 }

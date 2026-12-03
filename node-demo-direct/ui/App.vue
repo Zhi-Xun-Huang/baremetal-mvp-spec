@@ -656,6 +656,35 @@ try {
 } catch { /* ignore */ }
 const activeAutoChain = ref<BatchAutoDeployStatus | null>(null)
 
+/* ---------- Batch Mode Toggle (Full Auto / Manual) ---------- */
+const BATCH_MODE_STORAGE_KEY = 'aidc_batch_operation_mode'
+type BatchOperationMode = 'auto' | 'manual'
+function readStoredBatchMode(): BatchOperationMode {
+  try {
+    const raw = localStorage.getItem(BATCH_MODE_STORAGE_KEY)
+    if (raw === 'auto' || raw === 'manual') return raw
+  } catch { /* ignore */ }
+  return 'auto'
+}
+const batchModePref = ref<BatchOperationMode>(readStoredBatchMode())
+const batchMode = computed<BatchOperationMode>({
+  get: () => (batchAutoDeployEnabled.value ? batchModePref.value : 'manual'),
+  set: (val: BatchOperationMode) => {
+    if (val === 'auto' || val === 'manual') {
+      batchModePref.value = val
+      try {
+        localStorage.setItem(BATCH_MODE_STORAGE_KEY, val)
+      } catch { /* ignore */ }
+    }
+  },
+})
+const MANUAL_ONLY_NEXT_DIALOGS = new Set<BatchDialogId>([
+  'batchErase',
+  'batchIp',
+  'batchReady',
+  'batchDeploy',
+])
+
 const UNFINISHED_BATCH_STATUSES: BatchDeployBatch['status'][] = [
   'confirmed',
   'dispatching',
@@ -715,6 +744,9 @@ async function onBatchNextStep(dialog: BatchDialogId, nodeUuids: string[]) {
     if (activeAssetId.value !== only) return // switch failed: do not tick a machine the buttons would not act on
   }
   writeBatchWorkset(nodeUuids)
+  if (batchMode.value === 'auto' && MANUAL_ONLY_NEXT_DIALOGS.has(dialog)) {
+    batchMode.value = 'manual'
+  }
   const target = DIALOG_TO_HIGHLIGHT[dialog] ?? null
   highlightedStep.value = target
   if (highlightTimer !== null) {
@@ -2022,17 +2054,28 @@ function fmtDiskSize(bytes: number): string {
           {{ tr('此機器尚未接入操作服務。') }}
         </p>
         <div
-          v-if="(batchAutoDeployEnabled && state.assets.length >= 1) || (operationTargets.length >= 2 && (batchCaps.batchApprove || batchCaps.batchIp || batchCaps.batchCycle))"
+          v-if="batchAutoDeployEnabled || (operationTargets.length >= 2 && (batchCaps.batchApprove || batchCaps.batchIp || batchCaps.batchCycle))"
           class="flow-batch-bar"
           data-testid="flow-batch-bar"
         >
+          <el-radio-group
+            v-if="batchAutoDeployEnabled"
+            v-model="batchMode"
+            size="small"
+            class="flow-mode-toggle"
+            data-testid="flow-mode-toggle"
+            :aria-label="tr('生命週期操作模式')"
+          >
+            <el-radio-button value="auto" data-testid="flow-mode-auto">{{ tr('全自動') }}</el-radio-button>
+            <el-radio-button value="manual" data-testid="flow-mode-manual">{{ tr('逐步') }}</el-radio-button>
+          </el-radio-group>
           <el-button
-            v-if="batchAutoDeployEnabled && state.assets.length >= 1"
+            v-if="batchMode === 'auto' && batchAutoDeployEnabled && state.assets.length >= 1"
             type="primary"
             class="flow-run-all-btn"
             data-testid="flow-run-all"
             :disabled="anyBusy || !state.capabilities.hardwareEnabled"
-            :title="tr('從盤點、擦除、選用設定 IP、網路準備到部署一次確認全自動完成')"
+            :title="tr('從盤點、擦除、設定部署 IP、網路準備到部署一次確認全自動完成')"
             @click="openBatchDialog('batchAutoDeploy', operationTargets)"
           >
             {{ tr('一次跑完：盤點 → 部署（{count} 台）', { count: operationTargets.length }) }}
@@ -2050,12 +2093,12 @@ function fmtDiskSize(bytes: number): string {
             {{ tr('{label}（{count} 台）', { label: tr('3b 磁碟核定'), count: operationTargets.length }) }}
           </el-button>
           <div
-            v-if="operationTargets.length >= 2 && (batchCaps.batchIp || batchCaps.batchCycle)"
+            v-if="operationTargets.length >= 2 && ((batchMode === 'manual' && batchCaps.batchIp) || batchCaps.batchCycle)"
             class="flow-multi-secondary"
             data-testid="flow-multi-secondary"
           >
             <el-button
-              v-if="batchCaps.batchIp"
+              v-if="batchMode === 'manual' && batchCaps.batchIp"
               size="small"
               plain
               :class="{ 'is-highlighted': highlightedStep === 'ip' }"
@@ -2090,6 +2133,13 @@ function fmtDiskSize(bytes: number): string {
         >
           {{ tr('操作服務尚未啟用（唯讀模式），批次操作已停用。') }}
         </p>
+        <p
+          v-if="batchMode === 'auto'"
+          class="op-note flow-note"
+          data-testid="flow-auto-mode-note"
+        >
+          {{ tr('全自動模式下第 4–6 步（擦除、網路準備、部署）由「一次跑完」執行。第一次使用的機器請先完成第 3 步盤點與 3b 磁碟核定。') }}
+        </p>
         <FlowPanel
           :stages="flowStages"
           :active-job="operationalView ? latestJob : null"
@@ -2103,6 +2153,7 @@ function fmtDiskSize(bytes: number): string {
           :approve-batch-enabled="batchCaps.batchApprove"
           :batch-busy="anyBusy || !state.capabilities.hardwareEnabled"
           :highlighted-stage="highlightedFlowStage"
+          :auto-mode="batchMode === 'auto'"
           @act="onAct"
           @approve="onApproveStorage"
         />
@@ -2567,6 +2618,10 @@ function fmtDiskSize(bytes: number): string {
   align-items: center;
   gap: 8px 12px;
   margin-bottom: 12px;
+}
+.flow-mode-toggle {
+  flex-shrink: 0;
+  max-width: 100%;
 }
 .flow-batch-bar .el-button {
   margin-left: 0;

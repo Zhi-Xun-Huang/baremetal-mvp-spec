@@ -10,7 +10,7 @@ import RaidMemberPicker from './shared/RaidMemberPicker.vue'
 import StorageModeSelect from './shared/StorageModeSelect.vue'
 import { isPrivateV4, parseIpv4 } from '../ip-utils'
 import { batchWorkset } from '../batch/workset'
-import { findSubnetForIp, formatSubnetPoolsText, normalizePoolList } from '../deploy-subnet-utils'
+import { findSubnetForIp, formatSubnetPoolsText, isIpv4InCidr, normalizePoolList } from '../deploy-subnet-utils'
 import type {
   BatchAutoDeployConfirmRequest,
   BatchAutoDeployMember,
@@ -86,8 +86,7 @@ const nodeHostnameMap = ref<Record<string, string>>({})
 const templateText = ref('')
 const templatePending = ref(false)
 
-// Optional Deployment IP & Subnet
-const withIp = ref(false)
+// Mandatory Deployment IP & Subnet (Section 2)
 const startIp = ref('')
 const startIpOverflow = ref(false)
 const nodeIpMap = ref<Record<string, string>>({})
@@ -137,6 +136,10 @@ function onToggleAll(value: unknown) {
 
 const selectedNodeUuids = computed(() =>
   props.assets.map(a => a.machine.id).filter(id => selectedNodeMap.value[id] === true),
+)
+
+const selectedAssets = computed(() =>
+  props.assets.filter(a => selectedNodeMap.value[a.machine.id] === true),
 )
 
 function currentNodeIp(asset: DemoState['assets'][number]): string {
@@ -253,7 +256,35 @@ function subnetById(id?: string | null): DeploySubnetSummary | null {
 }
 
 function defaultSubnetIdForAsset(asset: DemoState['assets'][number]): string {
-  return asset.machine.subnetId || primarySubnetId.value || availableSubnets.value[0]?.id || ''
+  if (asset.machine.subnetId && availableSubnets.value.some(s => s.id === asset.machine.subnetId)) {
+    return asset.machine.subnetId
+  }
+  const curIp = currentNodeIp(asset)
+  if (curIp && availableSubnets.value.length) {
+    const matched = findSubnetForIp(curIp, availableSubnets.value)
+    if (matched) return matched.id
+  }
+  return primarySubnetId.value || availableSubnets.value[0]?.id || ''
+}
+
+function seedNodeIpDefaults() {
+  const nextIps = { ...nodeIpMap.value }
+  for (const asset of props.assets) {
+    const id = asset.machine.id
+    if (nextIps[id] === undefined) {
+      nextIps[id] = currentNodeIp(asset)
+    }
+  }
+  nodeIpMap.value = nextIps
+}
+
+function resetNodeIp(asset: DemoState['assets'][number]) {
+  const id = asset.machine.id
+  nodeIpMap.value[id] = currentNodeIp(asset)
+  manuallyEditedIp.value[id] = false
+  if (availableSubnets.value.length) {
+    nodeSubnetMap.value[id] = defaultSubnetIdForAsset(asset)
+  }
 }
 
 function autoMatchSubnetForNode(uuid: string, ip: string) {
@@ -341,50 +372,64 @@ function onNodeIpInput(uuid: string) {
 }
 
 function isUnchangedIp(asset: DemoState['assets'][number]): boolean {
-  const custom = nodeIpMap.value[asset.machine.id]?.trim()
+  const custom = nodeIpMap.value[asset.machine.id]?.trim() ?? ''
   const base = currentNodeIp(asset)
-  const ipSame = !custom || custom === base
+  const ipSame = Boolean(custom && custom === base)
   const chosenSubnet = nodeSubnetMap.value[asset.machine.id]?.trim() || ''
-  const baseSubnet = asset.machine.subnetId || primarySubnetId.value || ''
-  const subnetSame = !chosenSubnet || !baseSubnet || chosenSubnet === baseSubnet
+  const baseSubnet = defaultSubnetIdForAsset(asset)
+  const subnetSame = !availableSubnets.value.length || !chosenSubnet || !baseSubnet || chosenSubnet === baseSubnet
   return ipSame && subnetSame
 }
 
+function isMissingNodeIp(nodeUuid: string): boolean {
+  if (!props.batchIpEnabled) return false
+  return !(nodeIpMap.value[nodeUuid]?.trim())
+}
+
 function isInvalidNodeIp(nodeUuid: string): boolean {
-  if (!props.batchIpEnabled || !withIp.value) return false
-  const custom = nodeIpMap.value[nodeUuid]?.trim()
+  if (!props.batchIpEnabled) return false
+  const custom = nodeIpMap.value[nodeUuid]?.trim() ?? ''
   if (!custom) return false
   return !isPrivateV4(custom)
 }
 
-function effectiveExpectedIp(asset: DemoState['assets'][number]): string {
-  if (props.batchIpEnabled && withIp.value) {
-    const custom = nodeIpMap.value[asset.machine.id]?.trim()
-    if (custom) return custom
-  }
-  return currentNodeIp(asset)
+function isMissingNodeSubnet(nodeUuid: string): boolean {
+  if (!props.batchIpEnabled || !availableSubnets.value.length) return false
+  return !(nodeSubnetMap.value[nodeUuid]?.trim())
+}
+
+function isIpOutsideSubnet(nodeUuid: string): boolean {
+  if (!props.batchIpEnabled || !availableSubnets.value.length) return false
+  const custom = nodeIpMap.value[nodeUuid]?.trim() ?? ''
+  if (!custom || !isPrivateV4(custom)) return false
+  const sub = subnetById(nodeSubnetMap.value[nodeUuid])
+  if (!sub?.cidr) return false
+  return !isIpv4InCidr(custom, sub.cidr)
 }
 
 function isDuplicateNodeIp(nodeUuid: string): boolean {
-  if (!props.batchIpEnabled || !withIp.value) return false
+  if (!props.batchIpEnabled) return false
   if (!selectedNodeMap.value[nodeUuid]) return false
-  const asset = props.assets.find(a => a.machine.id === nodeUuid)
-  if (!asset) return false
-  const myIp = effectiveExpectedIp(asset)
+  const myIp = nodeIpMap.value[nodeUuid]?.trim() ?? ''
   if (!myIp) return false
   return selectedNodeUuids.value.some(otherId => {
     if (otherId === nodeUuid) return false
-    const otherAsset = props.assets.find(a => a.machine.id === otherId)
-    return otherAsset ? effectiveExpectedIp(otherAsset) === myIp : false
+    return (nodeIpMap.value[otherId]?.trim() ?? '') === myIp
   })
 }
 
-const hasInvalidFormatIps = computed(() =>
-  selectedNodeUuids.value.some(id => isInvalidNodeIp(id)),
-)
+function nodeIpValidationError(nodeUuid: string): string {
+  if (!props.batchIpEnabled) return ''
+  if (isMissingNodeIp(nodeUuid)) return tr('請填寫部署 IP')
+  if (isInvalidNodeIp(nodeUuid)) return tr('請輸入私有 IPv4 位址')
+  if (isDuplicateNodeIp(nodeUuid)) return tr('批次內重複 IP')
+  if (isMissingNodeSubnet(nodeUuid)) return tr('請選擇部署子網')
+  if (isIpOutsideSubnet(nodeUuid)) return tr('預定部署 IP 不在所選部署子網 CIDR 內。')
+  return ''
+}
 
-const hasDuplicateIps = computed(() =>
-  selectedNodeUuids.value.some(id => isDuplicateNodeIp(id)),
+const hasIpValidationErrors = computed(() =>
+  props.batchIpEnabled && selectedNodeUuids.value.some(id => Boolean(nodeIpValidationError(id))),
 )
 
 const tooManySelected = computed(() => selectedNodeUuids.value.length > MAX_NODES)
@@ -405,7 +450,7 @@ const canRunPreflight = computed(() => {
   if (!selectedNodeUuids.value.length || tooManySelected.value) return false
   if (!selectedImageId.value || !templateText.value.trim()) return false
   if (missingStorageSelection.value) return false
-  if (hasInvalidFormatIps.value || hasDuplicateIps.value) return false
+  if (hasIpValidationErrors.value) return false
   return true
 })
 
@@ -466,7 +511,6 @@ function clearSensitiveAndReset() {
   namingPadWidth.value = 2
   nodeHostnameMap.value = {}
   templateText.value = ''
-  withIp.value = false
   startIp.value = ''
   startIpOverflow.value = false
   nodeIpMap.value = {}
@@ -495,6 +539,7 @@ watch(() => props.open, isOpen => {
     const preset: Record<string, boolean> = {}
     for (const id of batchWorkset.value) if (known.has(id)) preset[id] = true
     selectedNodeMap.value = preset
+    seedNodeIpDefaults()
     templateText.value = props.defaultTemplate || ''
     if (props.batchIpEnabled) {
       void loadAvailableSubnets()
@@ -503,6 +548,12 @@ watch(() => props.open, isOpen => {
     clearSensitiveAndReset()
   }
 }, { immediate: true })
+
+watch(() => props.assets, () => {
+  if (props.open) {
+    seedNodeIpDefaults()
+  }
+})
 
 watch(() => props.defaultTemplate, nextTpl => {
   if (props.open && !templateText.value && nextTpl && step.value === 'select') {
@@ -533,11 +584,11 @@ function buildRequestPayload(): BatchAutoDeployRequest | null {
     const target = resolveChosenTarget(nodeUuid, mode, asset.machine.disks)
     if (!target) return null
     const customHostname = namingMode.value === 'per-node' ? nodeHostnameMap.value[nodeUuid]?.trim() : ''
-    const customIp = props.batchIpEnabled && withIp.value ? nodeIpMap.value[nodeUuid]?.trim() : ''
+    const customIp = props.batchIpEnabled ? (nodeIpMap.value[nodeUuid]?.trim() ?? '') : ''
     const baseIp = currentNodeIp(asset)
     const ipChanged = Boolean(customIp && customIp !== baseIp)
-    const chosenSubnetId = props.batchIpEnabled && withIp.value ? (nodeSubnetMap.value[nodeUuid]?.trim() || '') : ''
-    const baseSubnetId = asset.machine.subnetId || primarySubnetId.value || ''
+    const chosenSubnetId = props.batchIpEnabled ? (nodeSubnetMap.value[nodeUuid]?.trim() || '') : ''
+    const baseSubnetId = defaultSubnetIdForAsset(asset)
     const subnetChanged = Boolean(chosenSubnetId && baseSubnetId && chosenSubnetId !== baseSubnetId)
     const includeSubnet = Boolean(chosenSubnetId && (subnetChanged || ipChanged))
     members.push({
@@ -804,41 +855,162 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <!-- Optional Deployment IP Switch -->
-      <div v-if="batchIpEnabled" class="auto-ip-toggle-box">
-        <el-switch
-          v-model="withIp"
-          data-testid="batch-auto-deploy-with-ip"
-          :disabled="anyBusy"
-          :active-text="tr('同時設定部署 IP')"
-        />
-        <div v-if="withIp" class="batch-ip-start-box">
-          <div class="batch-field-label">{{ tr('起始 IP（自動遞增配置）') }}</div>
-          <div class="batch-ip-start-row">
-            <el-input
-              v-model="startIp"
-              data-testid="batch-auto-deploy-ip-start"
-              placeholder="10.0.0.10"
-              :disabled="anyBusy"
-              class="start-ip-input"
-              @input="onStartIpInput"
-            />
-            <el-button
-              data-testid="batch-auto-deploy-ip-apply-start"
-              :disabled="anyBusy || !parseIpv4(startIp)"
-              @click="applyStartIp(true)"
+      <!-- 2. Mandatory Deployment IP Section -->
+      <div class="auto-ip-section" data-testid="batch-auto-deploy-ip-section">
+        <div class="confirm-subhead">{{ tr('2. 設定部署 IP（必做）') }}</div>
+
+        <template v-if="batchIpEnabled">
+          <div class="batch-ip-start-box">
+            <div class="batch-field-label">{{ tr('起始 IP（自動遞增配置）') }}</div>
+            <div class="batch-ip-start-row">
+              <el-input
+                v-model="startIp"
+                data-testid="batch-auto-deploy-ip-start"
+                placeholder="10.0.0.10"
+                :disabled="anyBusy"
+                class="start-ip-input"
+                @input="onStartIpInput"
+              />
+              <el-button
+                data-testid="batch-auto-deploy-ip-apply-start"
+                :disabled="anyBusy || !parseIpv4(startIp) || !selectedAssets.length"
+                @click="applyStartIp(true)"
+              >
+                {{ tr('重新套用起始 IP') }}
+              </el-button>
+            </div>
+            <div v-if="startIpOverflow" class="batch-ip-overflow-warn">
+              {{ tr('IP 末碼超過 254，部分機器未能自動配置，請手動調整。') }}
+            </div>
+          </div>
+
+          <p v-if="!selectedAssets.length" class="op-note auto-ip-empty" data-testid="batch-auto-deploy-ip-empty">
+            {{ tr('請先在第 4 段勾選機器') }}
+          </p>
+          <div v-else class="auto-ip-rows">
+            <div
+              v-for="asset in selectedAssets"
+              :key="asset.machine.id"
+              class="auto-ip-row"
+              :class="{ 'is-invalid': Boolean(nodeIpValidationError(asset.machine.id)) }"
+              :data-testid="`batch-auto-deploy-ip-row-${asset.machine.id}`"
             >
-              {{ tr('重新套用起始 IP') }}
-            </el-button>
+              <div class="auto-ip-row-head">
+                <strong>{{ asset.machine.name }}</strong>
+                <span class="auto-ip-current mono">{{ tr('目前 IP：') }}{{ currentNodeIp(asset) || tr('未取得') }}</span>
+              </div>
+
+              <div v-if="availableSubnets.length" class="batch-field-row">
+                <label class="batch-field-label">{{ tr('部署子網：') }}</label>
+                <el-select
+                  v-model="nodeSubnetMap[asset.machine.id]"
+                  :data-testid="`batch-auto-deploy-subnet-${asset.machine.id}`"
+                  size="small"
+                  class="batch-mode-select"
+                  :placeholder="tr('選擇部署子網')"
+                  :disabled="anyBusy"
+                >
+                  <el-option
+                    v-for="sub in availableSubnets"
+                    :key="sub.id"
+                    :value="sub.id"
+                    :label="`${sub.name} (${sub.cidr})`"
+                  />
+                </el-select>
+                <span
+                  v-if="subnetById(nodeSubnetMap[asset.machine.id])"
+                  class="mono batch-subnet-hint"
+                  :data-testid="`batch-auto-deploy-subnet-hint-${asset.machine.id}`"
+                >
+                  {{ tr('分配範圍：{pools}', {
+                    pools: formatSubnetPoolsText(subnetById(nodeSubnetMap[asset.machine.id])!.allocationPools),
+                  }) }}
+                </span>
+              </div>
+
+              <div class="batch-field-row">
+                <label class="batch-field-label">{{ tr('部署 IP：') }}</label>
+                <el-input
+                  v-model="nodeIpMap[asset.machine.id]"
+                  :data-testid="`batch-auto-deploy-ip-value-${asset.machine.id}`"
+                  size="small"
+                  class="node-ip-field"
+                  :placeholder="currentNodeIp(asset) || '10.0.0.10'"
+                  :disabled="anyBusy"
+                  @input="onNodeIpInput(asset.machine.id)"
+                />
+                <el-tag
+                  v-if="nodeIpValidationError(asset.machine.id)"
+                  size="small"
+                  type="danger"
+                  effect="plain"
+                  :data-testid="`batch-auto-deploy-ip-error-${asset.machine.id}`"
+                >
+                  {{ nodeIpValidationError(asset.machine.id) }}
+                </el-tag>
+                <el-tag
+                  v-else-if="isUnchangedIp(asset)"
+                  size="small"
+                  type="info"
+                  effect="plain"
+                >
+                  {{ tr('沿用原 IP') }}
+                </el-tag>
+                <el-tag
+                  v-else
+                  size="small"
+                  type="primary"
+                  effect="plain"
+                >
+                  {{ tr('變更 IP') }}
+                </el-tag>
+                <el-button
+                  v-if="!isUnchangedIp(asset) && currentNodeIp(asset)"
+                  size="small"
+                  link
+                  type="primary"
+                  :data-testid="`batch-auto-deploy-ip-keep-${asset.machine.id}`"
+                  :disabled="anyBusy"
+                  @click="resetNodeIp(asset)"
+                >
+                  {{ tr('沿用原 IP') }}
+                </el-button>
+              </div>
+            </div>
           </div>
-          <div v-if="startIpOverflow" class="batch-ip-overflow-warn">
-            {{ tr('IP 末碼超過 254，部分機器未能自動配置，請手動調整。') }}
+        </template>
+
+        <template v-else>
+          <el-alert
+            type="info"
+            :closable="false"
+            show-icon
+            class="auto-ip-readonly-alert"
+            data-testid="batch-auto-deploy-ip-disabled-note"
+            :title="tr('部署 IP 修改功能未啟用，將沿用目前 IP')"
+          />
+          <p v-if="!selectedAssets.length" class="op-note auto-ip-empty" data-testid="batch-auto-deploy-ip-empty">
+            {{ tr('請先在第 4 段勾選機器') }}
+          </p>
+          <div v-else class="auto-ip-rows">
+            <div
+              v-for="asset in selectedAssets"
+              :key="asset.machine.id"
+              class="auto-ip-row is-readonly"
+              :data-testid="`batch-auto-deploy-ip-row-${asset.machine.id}`"
+            >
+              <div class="auto-ip-row-head">
+                <strong>{{ asset.machine.name }}</strong>
+                <span class="mono">{{ currentNodeIp(asset) || tr('未取得') }}</span>
+                <el-tag size="small" type="info" effect="plain">{{ tr('沿用原 IP') }}</el-tag>
+              </div>
+            </div>
           </div>
-        </div>
+        </template>
       </div>
 
-      <!-- Naming Mode Selection -->
-      <div class="confirm-subhead">{{ tr('2. 主機命名方式（擇一）') }}</div>
+      <!-- 3. Naming Mode Selection -->
+      <div class="confirm-subhead">{{ tr('3. 主機命名方式（擇一）') }}</div>
       <div class="auto-naming-mode-row">
         <el-radio-group
           v-model="namingMode"
@@ -884,10 +1056,10 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <!-- Machine List & Storage Mode/Target Selection -->
+      <!-- 4. Machine List & Storage Mode/Target Selection -->
       <div class="batch-subhead-row">
         <div class="confirm-subhead">
-          {{ tr('3. 勾選機器與每台儲存模式（已選 {count} / {total} 台）', { count: selectedNodeUuids.length, total: assets.length }) }}
+          {{ tr('4. 勾選機器與每台儲存模式（已選 {count} / {total} 台）', { count: selectedNodeUuids.length, total: assets.length }) }}
         </div>
       </div>
       <p v-if="tooManySelected" class="op-note is-warning">
@@ -1036,93 +1208,12 @@ onBeforeUnmount(() => {
                 :disabled="anyBusy"
               />
             </div>
-
-            <!-- Per-node Deployment Subnet & IP (when batchIpEnabled && withIp) -->
-            <div
-              v-if="batchIpEnabled && withIp && selectedNodeMap[asset.machine.id] && availableSubnets.length"
-              class="batch-field-row"
-              style="margin-top: 6px"
-            >
-              <label class="batch-field-label">{{ tr('部署子網：') }}</label>
-              <el-select
-                v-model="nodeSubnetMap[asset.machine.id]"
-                :data-testid="`batch-auto-deploy-subnet-${asset.machine.id}`"
-                size="small"
-                class="batch-mode-select"
-                :placeholder="tr('選擇部署子網')"
-                :disabled="anyBusy"
-              >
-                <el-option
-                  v-for="sub in availableSubnets"
-                  :key="sub.id"
-                  :value="sub.id"
-                  :label="`${sub.name} (${sub.cidr})`"
-                />
-              </el-select>
-              <span
-                v-if="subnetById(nodeSubnetMap[asset.machine.id])"
-                class="mono batch-subnet-hint"
-                :data-testid="`batch-auto-deploy-subnet-hint-${asset.machine.id}`"
-              >
-                {{ tr('分配範圍：{pools}', {
-                  pools: formatSubnetPoolsText(subnetById(nodeSubnetMap[asset.machine.id])!.allocationPools),
-                }) }}
-              </span>
-            </div>
-            <div
-              v-if="batchIpEnabled && withIp && selectedNodeMap[asset.machine.id]"
-              class="batch-field-row"
-              style="margin-top: 6px"
-            >
-              <label class="batch-field-label">{{ tr('部署 IP：') }}</label>
-              <el-input
-                v-model="nodeIpMap[asset.machine.id]"
-                :data-testid="`batch-auto-deploy-ip-value-${asset.machine.id}`"
-                size="small"
-                class="node-ip-field"
-                :placeholder="currentNodeIp(asset) || tr('留空沿用原 IP')"
-                :disabled="anyBusy"
-                @input="onNodeIpInput(asset.machine.id)"
-              />
-              <el-tag
-                v-if="isInvalidNodeIp(asset.machine.id)"
-                size="small"
-                type="danger"
-                effect="plain"
-              >
-                {{ tr('請輸入私有 IPv4 位址') }}
-              </el-tag>
-              <el-tag
-                v-else-if="isDuplicateNodeIp(asset.machine.id)"
-                size="small"
-                type="danger"
-                effect="plain"
-              >
-                {{ tr('批次內重複 IP') }}
-              </el-tag>
-              <el-tag
-                v-else-if="isUnchangedIp(asset)"
-                size="small"
-                type="info"
-                effect="plain"
-              >
-                {{ tr('沿用原 IP') }}
-              </el-tag>
-              <el-tag
-                v-else
-                size="small"
-                type="primary"
-                effect="plain"
-              >
-                {{ tr('變更 IP') }}
-              </el-tag>
-            </div>
           </div>
         </div>
       </div>
 
-      <!-- ConfigDrive Template -->
-      <div class="confirm-subhead">{{ tr('4. 共用 ConfigDrive 範本（user_data / #cloud-config）') }}</div>
+      <!-- 5. ConfigDrive Template -->
+      <div class="confirm-subhead">{{ tr('5. 共用 ConfigDrive 範本（user_data / #cloud-config）') }}</div>
       <BatchConfigDriveTemplatePicker v-model="templateText" :open="open" :default-template="defaultTemplate"
         input-id="batch-auto-deploy-template" :rows="8" :disabled="anyBusy" @busy="templatePending = $event" />
     </div>
@@ -1444,17 +1535,57 @@ onBeforeUnmount(() => {
   color: var(--muted);
   overflow-wrap: anywhere;
 }
-.auto-ip-toggle-box {
+.auto-ip-section {
   margin-bottom: 14px;
-  padding: 10px 12px;
+  padding: 12px 14px;
   background: var(--surface-subtle);
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: 10px;
+  box-sizing: border-box;
+  max-width: 100%;
 }
 .batch-ip-start-box {
-  margin-top: 10px;
-  padding-top: 10px;
-  border-top: 1px dashed var(--line);
+  margin-bottom: 10px;
+}
+.auto-ip-readonly-alert {
+  margin-bottom: 10px;
+}
+.auto-ip-empty {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.auto-ip-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.auto-ip-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+}
+.auto-ip-row.is-invalid {
+  border-color: var(--danger);
+}
+.auto-ip-row-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 13px;
+}
+.auto-ip-current {
+  font-size: 12px;
+  color: var(--muted);
 }
 .batch-ip-start-row {
   display: flex;

@@ -569,9 +569,6 @@ test.describe('T164 Multi-Subnet UI Workflows', () => {
     await page.getByTestId('batch-auto-deploy-image-select').click()
     await page.getByRole('option', { name: 'ubuntu-24.04-pure-os' }).click()
 
-    // Toggle "同時設定部署 IP"
-    await page.getByTestId('batch-auto-deploy-with-ip').click()
-
     // NODE_A is pre-ticked from the active target (coordinator Fix #2); tick NODE_B as well
     await expect(page.getByTestId(`batch-auto-deploy-check-${NODE_A_ID}`).getByRole('checkbox')).toBeChecked()
     await page.getByTestId(`batch-auto-deploy-check-${NODE_B_ID}`).click()

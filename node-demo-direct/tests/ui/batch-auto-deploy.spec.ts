@@ -262,10 +262,10 @@ test('preflight blocks ineligible row until unchecked and explicitly rechecked',
   await expect(by(page,'plan-member-'+nodeId(1))).toHaveCount(0)
 })
 
-test('optional IP auto-increments, keeps a manual override, and requires release consent',async ({page})=>{
+test('mandatory IP section auto-increments, keeps a manual override, and requires release consent',async ({page})=>{
   const api=await open(page)
   await configure(page)
-  await by(page,'with-ip').click()
+  await expect(by(page,'with-ip')).toHaveCount(0)
   await field(page,'ip-start').fill('10.89.7.50')
   const first=field(page,'ip-value-'+nodeId(0)), second=field(page,'ip-value-'+nodeId(1))
   await expect(first).toHaveValue('10.89.7.50')
@@ -275,7 +275,7 @@ test('optional IP auto-increments, keeps a manual override, and requires release
   await expect(second).toHaveValue('10.89.7.77')
   await expect(first).toHaveValue('10.89.7.60')
   await first.fill(ipFor(0))
-  await expect(by(page,'node-'+nodeId(0))).toContainText('沿用原 IP')
+  await expect(by(page,'ip-row-'+nodeId(0))).toContainText('沿用原 IP')
   await freeze(page)
   const request=structuredClone(expectedRequest)
   request.members[1]!.ip='10.89.7.77'
@@ -288,10 +288,14 @@ test('optional IP auto-increments, keeps a manual override, and requires release
   expect(api.at('execute')[0]?.body).toEqual({...expectedConfirm,releaseNetwork:true})
 })
 
-test('batchIp off hides all IP controls and omits the field',async ({page})=>{
+test('batchIp off renders section 2 read-only, hides editable IP controls, and omits the field',async ({page})=>{
   const api=await open(page,{ip:false})
   await configure(page)
   await expect(by(page,'with-ip')).toHaveCount(0)
+  await expect(by(page,'ip-section')).toBeVisible()
+  await expect(by(page,'ip-disabled-note')).toContainText('部署 IP 修改功能未啟用，將沿用目前 IP')
+  await expect(by(page,'ip-row-'+nodeId(0))).toContainText(ipFor(0))
+  await expect(by(page,'ip-row-'+nodeId(1))).toContainText(ipFor(1))
   await expect(by(page,'ip-start')).toHaveCount(0)
   await expect(by(page,'ip-value-'+nodeId(0))).toHaveCount(0)
   await freeze(page)
@@ -320,7 +324,8 @@ for(const [phase,label] of Object.entries({running:'執行中',completed:'已全
     await expect(cards).toHaveCount(7)
     expect(await cards.evaluateAll(elements=>elements.map(el=>el.getAttribute('data-testid'))))
       .toEqual(stepIds.map(stage=>'batch-auto-deploy-step-'+stage))
-    await expect(by(page,'step-prepare')).toContainText('第 2 步：回收至可管理')
+    await expect(by(page,'step-prepare')).toContainText('回收至可管理')
+    await expect(by(page,'step-prepare')).not.toContainText(/第 \d+ 步：/)
     const statuses=['已略過','已完成','已完成','已略過','已略過',phase==='stopped'?'待核對或收尾':phase==='completed'||phase==='partial'?'已完成':'派發中',
       phase==='completed'||phase==='partial'?'已完成':'尚未開始']
     for(const [i,stage] of stepIds.entries())await expect(by(page,'step-'+stage)).toContainText(statuses[i]!)
@@ -394,7 +399,6 @@ test('English dark 390px shows all three steps and progress without untranslated
   await page.getByTestId('theme-toggle').click()
   await expect(page.locator('html')).toHaveAttribute('data-theme','dark')
   await configure(page,{english:true})
-  await by(page,'with-ip').click()
   await field(page,'ip-start').fill('10.89.7.60')
   for(const step of ['step-select','preflight','review']){
     await expect(by(page,step)).toBeVisible()
@@ -409,7 +413,8 @@ test('English dark 390px shows all three steps and progress without untranslated
   await by(page,'confirm-release').click()
   await by(page,'confirm-submit').click()
   await expect(by(page,'chain')).not.toContainText(noHan)
-  await expect(by(page,'step-prepare')).toContainText('Step 2: Return to Manageable')
+  await expect(by(page,'step-prepare')).toContainText('Return to Manageable')
+  await expect(by(page,'step-prepare')).not.toContainText(/Step \d+:/)
   await fits390(page,'chain')
 })
 
@@ -457,4 +462,95 @@ test('T195 Q2 apply-to-batch: direct fills selected machines; raid1 only raid-ca
   expect(plans).toHaveLength(1)
   expect(plans[0]!.body).toEqual({imageId:image.id,template,concurrency:2,namingRule:{prefix:'rack-',startIndex:1,padWidth:2},
     members:[0,1].map(i=>({nodeUuid:nodeId(i),storageMode:'direct',storageTarget:{kind:'disk',memberWwns:['synthetic-'+i+'-0']}}))})
+})
+
+/* ---------- T207: mandatory IP section (5 sections), validation, and exact payload ---------- */
+
+test('T207 dialog renders 5 sections in order, places IP/subnet only in section 2, and enforces mandatory IP validation',async ({page})=>{
+  const primarySubnet = {
+    id:'sub-primary', name:'primary-net', cidr:'10.89.7.0/24', netmask:'255.255.255.0',
+    gatewayIp:'10.89.7.1', dnsNameservers:['10.89.7.2'],
+    allocationPools:[{start:'10.89.7.10',end:'10.89.7.100'}],
+    usage:{poolSize:91,used:2,free:89}, machineCount:2, portCount:2, isPrimary:true, deletable:false, deleteBlockReason:null,
+  }
+  const secondarySubnet = {
+    id:'sub-secondary', name:'secondary-net', cidr:'10.20.30.0/24', netmask:'255.255.255.0',
+    gatewayIp:'10.20.30.1', dnsNameservers:['10.20.30.2'],
+    allocationPools:[{start:'10.20.30.10',end:'10.20.30.50'}],
+    usage:{poolSize:41,used:0,free:41}, machineCount:0, portCount:0, isPrimary:false, deletable:true, deleteBlockReason:null,
+  }
+  const api=await open(page,{},{
+    'network/deploy-subnet':json({primarySubnetId:primarySubnet.id,subnets:[primarySubnet,secondarySubnet]}),
+  })
+  await configure(page)
+
+  // No with-ip switch; all 5 numbered sections appear in exact order.
+  await expect(by(page,'with-ip')).toHaveCount(0)
+  const heads = await by(page,'step-select').locator('.confirm-subhead').allInnerTexts()
+  const numbered = heads.filter(t => /^\d+\./.test(t.trim()))
+  expect(numbered.map(t => t.trim())).toEqual([
+    '1. 選擇共用核准映像',
+    '2. 設定部署 IP（必做）',
+    '3. 主機命名方式（擇一）',
+    '4. 勾選機器與每台儲存模式（已選 2 / 2 台）',
+    '5. 共用 ConfigDrive 範本（user_data / #cloud-config）',
+  ])
+
+  // Subnet & IP inputs live ONLY inside section 2, NOT inside section 4 machine cards.
+  const ipSection = by(page,'ip-section')
+  for (const i of [0,1]) {
+    await expect(ipSection.getByTestId('batch-auto-deploy-ip-row-'+nodeId(i))).toBeVisible()
+    await expect(ipSection.getByTestId('batch-auto-deploy-subnet-'+nodeId(i))).toBeVisible()
+    await expect(ipSection.getByTestId('batch-auto-deploy-ip-value-'+nodeId(i))).toHaveValue(ipFor(i))
+    const nodeCard = by(page,'node-'+nodeId(i))
+    await expect(nodeCard.getByTestId('batch-auto-deploy-subnet-'+nodeId(i))).toHaveCount(0)
+    await expect(nodeCard.getByTestId('batch-auto-deploy-ip-value-'+nodeId(i))).toHaveCount(0)
+  }
+
+  // Clearing a selected machine's IP disables preflight and displays the reason.
+  const preflightBtn = by(page,'preflight-btn')
+  await expect(preflightBtn).toBeEnabled()
+  const ip0 = field(page,'ip-value-'+nodeId(0))
+  await ip0.fill('')
+  await expect(preflightBtn).toBeDisabled()
+  await expect(by(page,'ip-error-'+nodeId(0))).toContainText('請填寫部署 IP')
+
+  // Public IPv4 is rejected; duplicate IP is rejected; IP outside selected subnet CIDR is rejected.
+  await ip0.fill('8.8.8.8')
+  await expect(preflightBtn).toBeDisabled()
+  await expect(by(page,'ip-error-'+nodeId(0))).toContainText('請輸入私有 IPv4 位址')
+
+  await ip0.fill(ipFor(1))
+  await expect(preflightBtn).toBeDisabled()
+  await expect(by(page,'ip-error-'+nodeId(0))).toContainText('批次內重複 IP')
+
+  await ip0.fill('10.99.99.99')
+  await expect(preflightBtn).toBeDisabled()
+  await expect(by(page,'ip-error-'+nodeId(0))).toContainText('不在所選部署子網 CIDR 內')
+
+  // Restoring via "沿用原 IP" re-enables preflight and keeps original IP omitted from payload.
+  await by(page,'ip-keep-'+nodeId(0)).click()
+  await expect(ip0).toHaveValue(ipFor(0))
+  await expect(preflightBtn).toBeEnabled()
+
+  // Unchecking all machines shows the section-4 prompt inside section 2.
+  await by(page,'select-all').click()
+  await expect(by(page,'ip-empty')).toContainText('請先在第 4 段勾選機器')
+  await by(page,'select-all').click()
+  await expect(by(page,'ip-row-'+nodeId(0))).toBeVisible()
+
+  // Keeping all original IPs sends NO ip or subnetId on any member.
+  await by(page,'preflight-btn').click()
+  await expect(by(page,'preflight')).toBeVisible()
+  expect(api.at('preflight')[0]?.body).toEqual(expectedRequest)
+
+  // Go back and change only node 1's IP to secondary subnet: ONLY node 1 carries ip + subnetId.
+  await by(page,'back-select').click()
+  await field(page,'ip-value-'+nodeId(1)).fill('10.20.30.25')
+  await by(page,'preflight-btn').click()
+  await expect(by(page,'preflight')).toBeVisible()
+  const lastBody = api.at('preflight').at(-1)?.body as BatchAutoDeployRequest
+  expect(lastBody.members[0]).not.toHaveProperty('ip')
+  expect(lastBody.members[0]).not.toHaveProperty('subnetId')
+  expect(lastBody.members[1]).toMatchObject({ ip:'10.20.30.25', subnetId:secondarySubnet.id })
 })

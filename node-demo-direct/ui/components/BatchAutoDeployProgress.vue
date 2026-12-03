@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { ElMessageBox } from 'element-plus'
 import { tr, locale } from '../i18n'
-import { batchStepHeading } from '../batch/labels'
+import { batchStepTitle } from '../batch/labels'
 import { fmtTime as fmtTimeShared } from '../batch/format'
 import BatchProgressBoard from './BatchProgressBoard.vue'
 import type {
@@ -76,11 +76,10 @@ function stageLabel(stage: BatchAutoDeployStage | null): string {
   }
 }
 
-// Chain stage headings reuse the shared lifecycle step numbers (S1): prepare
-// is step 2, inspect/reinspect step 3, erase 4, ready 5, deploy 6; ip is not
-// a numbered lifecycle step.
+// Chain stage headings display plain localized stage names without lifecycle
+// step numbers (T207b).
 function stepHeading(stage: BatchAutoDeployStage): string {
-  return batchStepHeading(stage, tr)
+  return batchStepTitle(stage, tr)
 }
 
 function phaseLabel(phase: BatchAutoDeployStatus['phase']): string {

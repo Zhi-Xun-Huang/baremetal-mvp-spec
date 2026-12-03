@@ -389,6 +389,19 @@ const messages: Record<string, string> = {
   '檢視：': 'View: ',
   '檢視中': 'Viewing',
   '操作對象：{count} / {total} 台': 'Targets: {count} / {total}',
+  // T207 lifecycle auto/manual mode & mandatory IP in Run All dialog
+  '生命週期操作模式': 'Lifecycle operation mode',
+  '逐步': 'Step-by-step',
+  '從盤點、擦除、設定部署 IP、網路準備到部署一次確認全自動完成': 'Run inspect, erase, deployment IP setup, network prep, and deploy automatically with one confirmation',
+  '全自動模式下第 4–6 步（擦除、網路準備、部署）由「一次跑完」執行。第一次使用的機器請先完成第 3 步盤點與 3b 磁碟核定。': 'In Full Auto mode, steps 4–6 (erase, network prep, deploy) run via "Run all". For first-time machines, complete step 3 inventory and 3b disk approval first.',
+  '2. 設定部署 IP（必做）': '2. Configure Deployment IP (Required)',
+  '請先在第 4 段勾選機器': 'Select machines in section 4 first.',
+  '請填寫部署 IP': 'Enter a deployment IP',
+  '請選擇部署子網': 'Select a deployment subnet',
+  '部署 IP 修改功能未啟用，將沿用目前 IP': 'Deployment IP editing is not enabled; current IPs will be kept.',
+  '3. 主機命名方式（擇一）': '3. Hostname Mode (Choose One)',
+  '4. 勾選機器與每台儲存模式（已選 {count} / {total} 台）': '4. Select Machines & Storage Mode ({count} / {total} selected)',
+  '5. 共用 ConfigDrive 範本（user_data / #cloud-config）': '5. Shared ConfigDrive Template (user_data / #cloud-config)',
 }
 
 export default messages

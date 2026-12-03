@@ -494,6 +494,7 @@ test('single target mismatch shows flow-target-mismatch and blocks single-node s
   await expect(page.getByTestId('flow-target-mismatch')).toBeVisible()
   const countBefore = apiCalls.length
 
+  await page.getByTestId('flow-mode-manual').click()
   await page.getByTestId('phase-inspect').getByRole('button').click()
   await expect(page.locator('.el-message--warning')).toContainText('勾選的那台不是目前檢視的機器')
   await expect(page.getByTestId('confirm-dialog')).toHaveCount(0)
