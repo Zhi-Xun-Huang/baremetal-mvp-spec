@@ -75,7 +75,9 @@ async function open(page:Page, baseURL:string, mode:'auto'|'manual', rows:BatchC
   if (mode === 'auto') {
     await page.getByTestId('flow-run-all').click()
   } else {
-    await page.getByTestId('machine-targets-all').click()
+    await page.getByTestId('machine-targets-toggle').click()
+  await page.getByTestId('machine-targets-all').click()
+  await page.getByTestId('machine-targets-toggle').click()
     await page.getByTestId('phase-deploy').getByRole('button').click()
   }
   return {requests, input:page.getByTestId(mode==='auto'?'batch-auto-deploy-template':'batch-template').and(page.locator('textarea')),

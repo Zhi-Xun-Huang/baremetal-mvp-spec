@@ -105,6 +105,7 @@ async function setupBarApp(
     specs?: MachineSpec[]
     fleetBlockers?: DemoState['fleetBlockers']
     ineligibleInspect?: string[]
+    delayStateGate?: () => Promise<void>
   } = {},
 ) {
   const specs = opts.specs ?? defaultMachines()
@@ -131,6 +132,7 @@ async function setupBarApp(
     if (path === 'state' || path === 'refresh' || path === 'images') {
       if (path === 'state' && headerNode && stateById.has(headerNode)) {
         selectCalls.push(headerNode)
+        if (opts.delayStateGate) await opts.delayStateGate()
         currentId = headerNode
       }
       return route.fulfill({ json: stateById.get(currentId)! })
@@ -163,34 +165,119 @@ async function setupBarApp(
   return { specs, selectCalls }
 }
 
+async function openViewDropdown(page: Page) {
+  await page.getByTestId('machine-view-select').click()
+  await expect(page.locator('.el-select-dropdown.machine-view-popper:visible')).toBeVisible()
+}
+
+async function selectViewMachine(page: Page, id: string) {
+  await openViewDropdown(page)
+  await page.getByTestId(`machine-view-${id}`).click()
+}
+
+async function openTargets(page: Page) {
+  const toggle = page.getByTestId('machine-targets-toggle')
+  if ((await toggle.getAttribute('aria-expanded')) !== 'true') {
+    await toggle.click()
+  }
+  await expect(page.getByTestId('machine-targets-panel')).toBeVisible()
+}
+
+async function closeTargets(page: Page) {
+  const toggle = page.getByTestId('machine-targets-toggle')
+  if ((await toggle.getAttribute('aria-expanded')) === 'true') {
+    await toggle.click()
+  }
+  await expect(page.getByTestId('machine-targets-panel')).not.toBeVisible()
+}
+
 const targetCheckbox = (page: Page, id: string) =>
   page.getByTestId(`machine-target-${id}`).getByRole('checkbox')
 
-test('clicking a machine name switches current view while ticking checkboxes keeps current view unchanged and does not write default to sessionStorage', async ({ page }) => {
-  const { selectCalls } = await setupBarApp(page)
+test('1440px desktop header aligns view dropdown, targets dropdown, collapsed status tags, and toggle on a single row', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await setupBarApp(page)
 
-  // Default state: node 0 is viewed and visually checked, but sessionStorage stays empty.
-  await expect(page.getByTestId(`machine-view-${nodeId(0)}`)).toHaveAttribute('aria-current', 'true')
-  await expect(targetCheckbox(page, nodeId(0))).toBeChecked()
-  await expect(targetCheckbox(page, nodeId(1))).not.toBeChecked()
-  await expect(page.getByTestId('machine-targets-count')).toContainText('1 / 4')
+  // Expanded header single row
+  const head = page.getByTestId('machine-card').locator('.machine-card-head')
+  const [titleBox, viewBox, targetsBox, toggleBox] = await Promise.all([
+    head.locator('h3').boundingBox(),
+    page.getByTestId('machine-view-select').boundingBox(),
+    page.getByTestId('machine-targets-toggle').boundingBox(),
+    page.getByTestId('machine-card-toggle').boundingBox(),
+  ])
+  const refCenter = titleBox!.y + titleBox!.height / 2
+  for (const box of [viewBox!, targetsBox!, toggleBox!]) {
+    expect(Math.abs(box.y + box.height / 2 - refCenter)).toBeLessThanOrEqual(6)
+  }
+  expect(titleBox!.x).toBeLessThan(viewBox!.x)
+  expect(viewBox!.x).toBeLessThan(targetsBox!.x)
+  expect(targetsBox!.x).toBeLessThan(toggleBox!.x)
+
+  // Collapsed header keeps both dropdowns, compact status tags, and toggle on the same single row
+  await page.getByTestId('machine-card-toggle').click()
+  await expect(page.getByTestId('machine-compact-status')).toBeVisible()
+  const [cTitle, cView, cTargets, cStatus, cToggle] = await Promise.all([
+    head.locator('h3').boundingBox(),
+    page.getByTestId('machine-view-select').boundingBox(),
+    page.getByTestId('machine-targets-toggle').boundingBox(),
+    page.getByTestId('machine-compact-status').boundingBox(),
+    page.getByTestId('machine-card-toggle').boundingBox(),
+  ])
+  const cRefCenter = cTitle!.y + cTitle!.height / 2
+  for (const box of [cView!, cTargets!, cStatus!, cToggle!]) {
+    expect(Math.abs(box.y + box.height / 2 - cRefCenter)).toBeLessThanOrEqual(6)
+  }
+  expect(cView!.x).toBeLessThan(cTargets!.x)
+  expect(cTargets!.x).toBeLessThan(cStatus!.x)
+  expect(cStatus!.x).toBeLessThan(cToggle!.x)
+})
+
+test('view dropdown switches current machine, preserves multi-target ticks, and disables while switch is in flight', async ({ page }) => {
+  let releaseSwitch: (() => void) | null = null
+  let blockNextSwitch = false
+  const { selectCalls } = await setupBarApp(page, {
+    delayStateGate: async () => {
+      if (!blockNextSwitch) return
+      await new Promise<void>(resolve => { releaseSwitch = resolve })
+    },
+  })
+
+  // Default trigger shows count without opening popover, and sessionStorage stays untouched.
+  await expect(page.getByTestId('machine-targets-count')).toContainText('操作對象：1 / 4 台')
+  await expect(page.getByTestId('machine-view-select')).toContainText('SYN-NODE-1')
   expect(await page.evaluate(k => sessionStorage.getItem(k), WORKSET_KEY)).toBeNull()
 
-  // Ticking node 1 updates targets and writes workset, without switching current view.
+  // Tick node 1 in targets popover: updates count/workset without changing viewed machine.
   const callsBeforeTick = selectCalls.length
-  await page.getByTestId(`machine-target-${nodeId(1)}`).click()
+  await openTargets(page)
+  await expect(page.getByTestId(`machine-viewing-badge-${nodeId(0)}`)).toHaveText('檢視中')
   await expect(targetCheckbox(page, nodeId(0))).toBeChecked()
-  await expect(targetCheckbox(page, nodeId(1))).toBeChecked()
-  await expect(page.getByTestId('machine-targets-count')).toContainText('2 / 4')
-  await expect(page.getByTestId(`machine-view-${nodeId(0)}`)).toHaveAttribute('aria-current', 'true')
+  await expect(targetCheckbox(page, nodeId(1))).not.toBeChecked()
+  await page.getByTestId(`machine-target-${nodeId(1)}`).click()
+  await expect(page.getByTestId('machine-targets-count')).toContainText('操作對象：2 / 4 台')
   await expect(page.locator('.machine-name')).toHaveText('SYN-NODE-1')
   expect(selectCalls.length).toBe(callsBeforeTick)
+  await closeTargets(page)
 
-  // Clicking node 2's name switches the viewed machine without altering ticked targets.
-  await page.getByTestId(`machine-view-${nodeId(2)}`).click()
+  // Switch viewed machine to node 2 while blocking the response to verify disabled gate.
+  blockNextSwitch = true
+  await selectViewMachine(page, nodeId(2))
+  await expect.poll(() => selectCalls.includes(nodeId(2))).toBe(true)
+  const selectInput = page.getByTestId('machine-view-select').locator('input')
+  await expect(selectInput).toBeDisabled()
+  const countDuringBlock = selectCalls.length
+  releaseSwitch!()
+  blockNextSwitch = false
+
   await expect(page.locator('.machine-name')).toHaveText('SYN-NODE-3')
-  await expect(page.getByTestId(`machine-view-${nodeId(2)}`)).toHaveAttribute('aria-current', 'true')
-  await expect(page.getByTestId(`machine-view-${nodeId(0)}`)).not.toHaveAttribute('aria-current', 'true')
+  await expect(page.getByTestId('machine-view-select')).toContainText('SYN-NODE-3')
+  expect(selectCalls.length).toBe(countDuringBlock)
+
+  // Multi-target selection stays intact after switching view.
+  await openTargets(page)
+  await expect(page.getByTestId(`machine-viewing-badge-${nodeId(2)}`)).toHaveText('檢視中')
+  await expect(page.getByTestId(`machine-viewing-badge-${nodeId(0)}`)).toHaveCount(0)
   await expect(targetCheckbox(page, nodeId(0))).toBeChecked()
   await expect(targetCheckbox(page, nodeId(1))).toBeChecked()
   await expect(targetCheckbox(page, nodeId(2))).not.toBeChecked()
@@ -199,6 +286,7 @@ test('clicking a machine name switches current view while ticking checkboxes kee
 test('ticked targets persist in sessionStorage aidc_batch_workset across page reload', async ({ page }) => {
   await setupBarApp(page)
 
+  await openTargets(page)
   await page.getByTestId(`machine-target-${nodeId(2)}`).click()
   expect(await page.evaluate(k => sessionStorage.getItem(k), WORKSET_KEY)).toBe(
     JSON.stringify([nodeId(0), nodeId(2)]),
@@ -206,14 +294,16 @@ test('ticked targets persist in sessionStorage aidc_batch_workset across page re
 
   await page.reload()
   await expect(page.getByTestId('machine-select')).toBeVisible()
+  await expect(page.getByTestId('machine-targets-count')).toContainText('操作對象：2 / 4 台')
+  await openTargets(page)
   await expect(targetCheckbox(page, nodeId(0))).toBeChecked()
   await expect(targetCheckbox(page, nodeId(1))).not.toBeChecked()
   await expect(targetCheckbox(page, nodeId(2))).toBeChecked()
-  await expect(page.getByTestId('machine-targets-count')).toContainText('2 / 4')
 })
 
-test('select-all, select-same-state (by provisionState), and clear shortcuts update targets and workset', async ({ page }) => {
+test('select-all, select-same-state (by provisionState), and clear shortcuts update trigger count and workset', async ({ page }) => {
   await setupBarApp(page)
+  await openTargets(page)
 
   // Select all -> 4 / 4
   await page.getByTestId('machine-targets-all').click()
@@ -236,28 +326,66 @@ test('select-all, select-same-state (by provisionState), and clear shortcuts upd
   await expect(page.getByTestId('machine-targets-count')).toContainText('0 / 4')
   for (const i of [0, 1, 2, 3]) await expect(targetCheckbox(page, nodeId(i))).not.toBeChecked()
   expect(await page.evaluate(k => sessionStorage.getItem(k), WORKSET_KEY)).toBe(JSON.stringify([]))
+
+  // Closing popover preserves count on trigger button.
+  await closeTargets(page)
+  await expect(page.getByTestId('machine-targets-count')).toContainText('0 / 4')
 })
 
-test('shows in-progress, pending-check, and read-only badges from fleetBlockers and assets', async ({ page }) => {
+test('view dropdown shows blocker/read-only badges and omits empty powerState tags everywhere', async ({ page }) => {
+  const specs = defaultMachines(4)
+  specs[0]!.powerState = ''
+  specs[2]!.powerState = '   '
   await setupBarApp(page, {
+    specs,
     fleetBlockers: [
       { nodeUuid: nodeId(1), nodeName: 'SYN-NODE-2', jobId: 'job-run', action: 'inspect', status: 'running' },
       { nodeUuid: nodeId(2), nodeName: 'SYN-NODE-3', jobId: 'job-unk', action: 'erase', status: 'unknown' },
     ],
   })
 
+  // Trigger label for node 0 has no dangling separator when powerState is empty.
+  await expect(page.getByTestId('machine-view-select')).not.toContainText('·')
+
+  // Collapsed compact status omits empty power tag.
+  await page.getByTestId('machine-card-toggle').click()
+  const compactTags = page.getByTestId('machine-compact-status').locator('.el-tag')
+  await expect(compactTags).toHaveCount(1)
+  await expect(compactTags.first()).toContainText('manageable')
+  await page.getByTestId('machine-card-toggle').click()
+
+  // View dropdown options: blockers, readonly, and zero empty tags.
+  await openViewDropdown(page)
   await expect(page.getByTestId(`machine-job-${nodeId(0)}`)).toHaveCount(0)
   await expect(page.getByTestId(`machine-job-${nodeId(1)}`)).toHaveText('進行中')
   await expect(page.getByTestId(`machine-job-${nodeId(2)}`)).toHaveText('待核對')
   await expect(page.getByTestId(`machine-readonly-${nodeId(3)}`)).toHaveText('唯讀')
+
+  const opt0Tags = page.getByTestId(`machine-view-${nodeId(0)}`).locator('.el-tag')
+  await expect(opt0Tags).toHaveCount(1)
+  await expect(opt0Tags.first()).toHaveText('manageable')
+
+  const opt2Tags = page.getByTestId(`machine-view-${nodeId(2)}`).locator('.el-tag')
+  await expect(opt2Tags).toHaveCount(2) // manageable + 待核對 (empty powerState omitted)
+  await page.keyboard.press('Escape')
+
+  // Targets popover also omits empty powerState tags (node 0 has only 檢視中 + manageable).
+  await openTargets(page)
+  const row0 = page.locator('.machine-target-row').first()
+  const row0Tags = row0.locator('.el-tag')
+  await expect(row0Tags).toHaveCount(2)
+  await expect(row0Tags.nth(0)).toHaveText('檢視中')
+  await expect(row0Tags.nth(1)).toHaveText('manageable')
 })
 
-test('ticking machines in the bar pre-ticks eligible targets when opening a batch dialog', async ({ page }) => {
+test('ticking machines in the targets popover pre-ticks eligible targets when opening a batch dialog', async ({ page }) => {
   await setupBarApp(page, { ineligibleInspect: [nodeId(1)] })
 
   // Tick node 1 (ineligible) and node 2 (eligible) in addition to default node 0 (eligible).
+  await openTargets(page)
   await page.getByTestId(`machine-target-${nodeId(1)}`).click()
   await page.getByTestId(`machine-target-${nodeId(2)}`).click()
+  await closeTargets(page)
 
   await page.getByTestId('phase-inspect').getByRole('button').click()
   await expect(page.getByTestId('batch-inspect-dialog')).toBeVisible()
@@ -270,19 +398,18 @@ test('ticking machines in the bar pre-ticks eligible targets when opening a batc
   await expect(page.getByTestId(`batch-inspect-node-${nodeId(3)}`).getByRole('checkbox')).not.toBeChecked()
 })
 
-test('shows first 8 machines by default and expands/collapses when more than 8 exist', async ({ page }) => {
+test('lists with more than 8 machines scroll internally inside targets popover without an expand button', async ({ page }) => {
   await setupBarApp(page, { specs: defaultMachines(10) })
 
-  await expect(page.locator('.machine-select-item')).toHaveCount(8)
-  const expandBtn = page.getByTestId('machine-select-expand')
-  await expect(expandBtn).toContainText('10')
-  await expandBtn.click()
-  await expect(page.locator('.machine-select-item')).toHaveCount(10)
-  await expandBtn.click()
-  await expect(page.locator('.machine-select-item')).toHaveCount(8)
+  await expect(page.getByTestId('machine-select-expand')).toHaveCount(0)
+  await openTargets(page)
+  await expect(page.locator('.machine-target-row')).toHaveCount(10)
+
+  const scrollable = await page.getByTestId('machine-targets-list').evaluate(el => el.scrollHeight > el.clientHeight)
+  expect(scrollable).toBe(true)
 })
 
-test('English mode contains no residual Chinese and 390px viewport has no horizontal overflow', async ({ page }) => {
+test('English mode contains no residual Chinese and 390px viewport stacks both dropdowns without horizontal overflow', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await setupBarApp(page, {
     specs: defaultMachines(10),
@@ -299,17 +426,31 @@ test('English mode contains no residual Chinese and 390px viewport has no horizo
 
   const bar = page.getByTestId('machine-select')
   await expect(bar).not.toContainText(noHan)
-  await expect(page.getByTestId('machine-targets-count')).toContainText('1 / 10 selected')
+  await expect(page.getByTestId('machine-targets-count')).toContainText('Targets: 1 / 10')
+
+  // On 390px, both dropdowns stack full-width on separate lines.
+  const [viewBox, targetsBox] = await Promise.all([
+    page.getByTestId('machine-view-select').boundingBox(),
+    page.getByTestId('machine-targets-toggle').boundingBox(),
+  ])
+  expect(targetsBox!.y).toBeGreaterThanOrEqual(viewBox!.y + viewBox!.height - 1)
+  expect(Math.abs(viewBox!.width - targetsBox!.width)).toBeLessThanOrEqual(4)
 
   await expect.poll(() =>
     page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth),
   ).toBeLessThanOrEqual(1)
-  await expect.poll(() =>
-    bar.evaluate(el => el.scrollWidth - el.clientWidth),
-  ).toBeLessThanOrEqual(1)
 
-  await page.getByTestId('machine-select-expand').click()
-  await expect(bar).not.toContainText(noHan)
+  // Open view dropdown: no Chinese, no overflow.
+  await openViewDropdown(page)
+  await expect(page.locator('.el-select-dropdown.machine-view-popper:visible')).not.toContainText(noHan)
+  await expect.poll(() =>
+    page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth),
+  ).toBeLessThanOrEqual(1)
+  await page.keyboard.press('Escape')
+
+  // Open targets popover: no Chinese, no overflow.
+  await openTargets(page)
+  await expect(page.getByTestId('machine-targets-panel')).not.toContainText(noHan)
   await expect.poll(() =>
     page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth),
   ).toBeLessThanOrEqual(1)

@@ -284,6 +284,33 @@ test('batch tab is removed and stored batch tab falls back to flow', async ({ pa
   await expect(page.getByTestId('flow-progress-section')).toHaveCount(0)
 })
 
+async function openTargets(page: Page) {
+  const toggle = page.getByTestId('machine-targets-toggle')
+  if ((await toggle.getAttribute('aria-expanded')) !== 'true') {
+    await toggle.click()
+  }
+  await expect(page.getByTestId('machine-targets-panel')).toBeVisible()
+}
+
+async function closeTargets(page: Page) {
+  const toggle = page.getByTestId('machine-targets-toggle')
+  if ((await toggle.getAttribute('aria-expanded')) === 'true') {
+    await toggle.click()
+  }
+  await expect(page.getByTestId('machine-targets-panel')).toHaveCount(0)
+}
+
+async function selectAllTargets(page: Page) {
+  await openTargets(page)
+  await page.getByTestId('machine-targets-all').click()
+  await closeTargets(page)
+}
+
+async function selectViewMachine(page: Page, id: string) {
+  await page.getByTestId('machine-view-select').click()
+  await page.locator('.el-select-dropdown.machine-view-popper:visible').getByTestId(`machine-view-${id}`).click()
+}
+
 test('flow-run-all respects batchAutoDeploy capability and opens auto-deploy dialog for 1 or N targets', async ({ page }) => {
   await mountMergedApp(page, { capabilities: { batchAutoDeploy: false } })
   await expect(page.getByTestId('flow-run-all')).toHaveCount(0)
@@ -299,7 +326,7 @@ test('flow-run-all respects batchAutoDeploy capability and opens auto-deploy dia
   await expect(page.getByTestId('batch-auto-deploy-dialog')).not.toBeVisible()
 
   // Selecting all 3 machines updates the Run All target count and still opens the dialog.
-  await page.getByTestId('machine-targets-all').click()
+  await selectAllTargets(page)
   await expect(runAll).toContainText('一次跑完：盤點 → 部署（3 台）')
   await runAll.click()
   await expect(page.getByTestId('batch-auto-deploy-dialog')).toBeVisible()
@@ -338,9 +365,11 @@ test('board and auto-deploy next-step buttons carry succeeded machines into Mach
   await page.getByTestId('batch-next-step').click()
   await expect(page.getByTestId('batch-erase-dialog')).not.toBeVisible()
   await expect(page.getByTestId('machine-targets-count')).toContainText('2 / 3')
+  await openTargets(page)
   await expect(page.getByTestId(`machine-target-${nodeId(0)}`).locator('input[type="checkbox"]')).toBeChecked()
   await expect(page.getByTestId(`machine-target-${nodeId(1)}`).locator('input[type="checkbox"]')).not.toBeChecked()
   await expect(page.getByTestId(`machine-target-${nodeId(2)}`).locator('input[type="checkbox"]')).toBeChecked()
+  await closeTargets(page)
   await expect(page.getByTestId('phase-erase')).toHaveAttribute('data-highlighted', 'true')
 
   // 2) Board "next step approve" (3b disk approval): highlights flow-batch-approve and opens NO dialog.
@@ -352,9 +381,11 @@ test('board and auto-deploy next-step buttons carry succeeded machines into Mach
   await page.getByTestId('batch-auto-deploy-next-accept').click()
   await expect(page.getByTestId('batch-accept-dialog')).not.toBeVisible()
   await expect(page.getByTestId('machine-targets-count')).toContainText('2 / 3')
+  await openTargets(page)
   await expect(page.getByTestId(`machine-target-${nodeId(0)}`).locator('input[type="checkbox"]')).toBeChecked()
   await expect(page.getByTestId(`machine-target-${nodeId(1)}`).locator('input[type="checkbox"]')).toBeChecked()
   await expect(page.getByTestId(`machine-target-${nodeId(2)}`).locator('input[type="checkbox"]')).not.toBeChecked()
+  await closeTargets(page)
   await expect(page.getByTestId('phase-accept')).toHaveAttribute('data-highlighted', 'true')
 })
 
@@ -401,7 +432,7 @@ test('English dark mode at 390px has zero Chinese text and zero horizontal overf
 
   await page.getByTestId('language-toggle').click()
   await page.getByTestId('theme-toggle').click()
-  await page.getByTestId('machine-targets-all').click()
+  await selectAllTargets(page)
 
   await expect(page.getByTestId('flow-run-all')).toContainText('Run all: inspect → deploy (3 machines)')
   await expect(page.getByTestId('flow-batch-approve')).toContainText('3b Disk approval (3 machines)')
@@ -432,7 +463,9 @@ test('flow-run-all pre-ticks exact operation targets in BatchAutoDeployDialog fo
   await expect(page.getByTestId('batch-auto-deploy-dialog')).not.toBeVisible()
 
   // Select 2 targets (node 0 and node 2): only 0 and 2 are pre-ticked, 1 stays unchecked.
+  await openTargets(page)
   await page.getByTestId(`machine-target-${nodeId(2)}`).click()
+  await closeTargets(page)
   await page.getByTestId('flow-run-all').click()
   await expect(page.getByTestId('batch-auto-deploy-dialog')).toBeVisible()
   await expect(checkOf(0)).toBeChecked()
@@ -442,7 +475,7 @@ test('flow-run-all pre-ticks exact operation targets in BatchAutoDeployDialog fo
   await expect(page.getByTestId('batch-auto-deploy-dialog')).not.toBeVisible()
 
   // Select all 3 targets: all 3 are pre-ticked.
-  await page.getByTestId('machine-targets-all').click()
+  await selectAllTargets(page)
   await page.getByTestId('flow-run-all').click()
   await expect(page.getByTestId('batch-auto-deploy-dialog')).toBeVisible()
   await expect(checkOf(0)).toBeChecked()
@@ -453,8 +486,10 @@ test('flow-run-all pre-ticks exact operation targets in BatchAutoDeployDialog fo
 test('single target mismatch shows flow-target-mismatch and blocks single-node step without sending API', async ({ page }) => {
   // View node 1 (B), tick node 0 (A) only.
   const { apiCalls } = await mountMergedApp(page, { initialNodeIndex: 1 })
+  await openTargets(page)
   await page.getByTestId(`machine-target-${nodeId(0)}`).click()
   await page.getByTestId(`machine-target-${nodeId(1)}`).click()
+  await closeTargets(page)
 
   await expect(page.getByTestId('flow-target-mismatch')).toBeVisible()
   const countBefore = apiCalls.length
@@ -471,11 +506,13 @@ test('switching view clears single-node workset matching old view so target foll
   await expect(page.getByTestId('machine-targets-count')).toContainText('1 / 3')
   await expect(page.getByTestId('flow-target-mismatch')).toHaveCount(0)
 
-  await page.getByTestId(`machine-view-${nodeId(1)}`).click()
+  await selectViewMachine(page, nodeId(1))
   await expect(page.getByTestId('machine-card')).toContainText('SYN-MERGE-2')
   await expect(page.getByTestId('machine-targets-count')).toContainText('1 / 3')
+  await openTargets(page)
   await expect(page.getByTestId(`machine-target-${nodeId(1)}`).locator('input[type="checkbox"]')).toBeChecked()
   await expect(page.getByTestId(`machine-target-${nodeId(0)}`).locator('input[type="checkbox"]')).not.toBeChecked()
+  await closeTargets(page)
   await expect(page.getByTestId('flow-target-mismatch')).toHaveCount(0)
 })
 
@@ -497,9 +534,11 @@ test('board next-step with 1 succeeded machine switches view to it once, selects
   expect(selectCallsForA).toBe(1)
 
   await expect(page.getByTestId('machine-targets-count')).toContainText('1 / 3')
+  await openTargets(page)
   await expect(page.getByTestId(`machine-target-${nodeId(0)}`).locator('input[type="checkbox"]')).toBeChecked()
   await expect(page.getByTestId(`machine-target-${nodeId(1)}`).locator('input[type="checkbox"]')).not.toBeChecked()
   await expect(page.getByTestId(`machine-target-${nodeId(2)}`).locator('input[type="checkbox"]')).not.toBeChecked()
+  await closeTargets(page)
   await expect(page.getByTestId('phase-erase')).toHaveAttribute('data-highlighted', 'true')
   await expect(page.getByTestId('flow-target-mismatch')).toHaveCount(0)
   await expect(page.getByTestId('batch-erase-dialog')).not.toBeVisible()
@@ -507,8 +546,10 @@ test('board next-step with 1 succeeded machine switches view to it once, selects
 
 test('English mode renders flow-target-mismatch with no Chinese characters', async ({ page }) => {
   await mountMergedApp(page, { initialNodeIndex: 1 })
+  await openTargets(page)
   await page.getByTestId(`machine-target-${nodeId(0)}`).click()
   await page.getByTestId(`machine-target-${nodeId(1)}`).click()
+  await closeTargets(page)
   await page.getByTestId('language-toggle').click()
 
   const notice = page.getByTestId('flow-target-mismatch')

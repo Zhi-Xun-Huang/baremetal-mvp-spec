@@ -57,7 +57,11 @@ async function api(page: Page, initial = state(), initialBatches: BatchDeployBat
   })
   await page.goto('/')
   await expect(page.getByTestId('language-toggle')).toBeVisible()
-  if (initial.assets.length >= 2) await page.getByTestId('machine-targets-all').click()
+  if (initial.assets.length >= 2) {
+    await page.getByTestId('machine-targets-toggle').click()
+    await page.getByTestId('machine-targets-all').click()
+    await page.getByTestId('machine-targets-toggle').click()
+  }
   return control
 }
 type Control = Awaited<ReturnType<typeof api>>
@@ -226,7 +230,9 @@ test('06 exact confirmation payload, double click sends once, successful send bu
   release(); await expect(page.getByTestId('batch-dialog')).not.toBeVisible()
   expect(await page.evaluate(() => JSON.stringify({ local: { ...localStorage }, session: { ...sessionStorage }, url: location.href }))).not.toContain('SYN-TEMPLATE-SECRET-44')
   expect(c.console.join('\n')).not.toContain('SYN-TEMPLATE-SECRET-44')
+  await page.getByTestId('machine-targets-toggle').click()
   await page.getByTestId('machine-targets-all').click()
+  await page.getByTestId('machine-targets-toggle').click()
   await page.getByTestId('phase-deploy').getByRole('button').click()
   await expect(page.getByTestId('batch-dialog')).toBeVisible()
   await expect(input(page, 'batch-template')).toHaveValue(TEMPLATE)
@@ -255,7 +261,9 @@ test('07 successful send removes a user-edited template from the next dialog and
   await input(page, 'batch-template').fill(secret)
   await page.getByTestId('batch-plan-create').click(); await consent(page); await page.getByTestId('batch-confirm-submit').click()
   await expect(page.getByTestId('batch-dialog')).not.toBeVisible()
+  await page.getByTestId('machine-targets-toggle').click()
   await page.getByTestId('machine-targets-all').click()
+  await page.getByTestId('machine-targets-toggle').click()
   await page.getByTestId('phase-deploy').getByRole('button').click()
   await expect(page.getByTestId('batch-dialog')).toBeVisible()
   await expect(input(page, 'batch-template')).toHaveValue(TEMPLATE)

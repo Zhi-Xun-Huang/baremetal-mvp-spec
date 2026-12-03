@@ -211,9 +211,11 @@ test('next step after a partial prepare batch carries only the succeeded machine
   await next.click()
   await expect(page.getByTestId('batch-inspect-dialog')).not.toBeVisible()
   await expect(page.getByTestId('phase-inspect')).toHaveAttribute('data-highlighted', 'true')
+  await page.getByTestId('machine-targets-toggle').click()
   await expect(page.getByTestId('machine-target-' + nodeId(0)).locator('input[type="checkbox"]')).toBeChecked()
   await expect(page.getByTestId('machine-target-' + nodeId(1)).locator('input[type="checkbox"]')).not.toBeChecked()
   await expect(page.getByTestId('machine-target-' + nodeId(2)).locator('input[type="checkbox"]')).not.toBeChecked()
+  await page.getByTestId('machine-targets-toggle').click()
   expect(await page.evaluate(k => sessionStorage.getItem(k), WORKSET_KEY)).toBe(JSON.stringify([nodeId(0)]))
 })
 
@@ -234,8 +236,10 @@ test('a finished auto chain next-accept selects only the deployed machine and hi
   await next.click()
   await expect(page.getByTestId('batch-accept-dialog')).not.toBeVisible()
   await expect(page.getByTestId('phase-accept')).toHaveAttribute('data-highlighted', 'true')
+  await page.getByTestId('machine-targets-toggle').click()
   await expect(page.getByTestId('machine-target-' + nodeId(0)).locator('input[type="checkbox"]')).toBeChecked()
   await expect(page.getByTestId('machine-target-' + nodeId(1)).locator('input[type="checkbox"]')).not.toBeChecked()
+  await page.getByTestId('machine-targets-toggle').click()
   expect(await page.evaluate(k => sessionStorage.getItem(k), WORKSET_KEY)).toBe(JSON.stringify([nodeId(0)]))
 })
 

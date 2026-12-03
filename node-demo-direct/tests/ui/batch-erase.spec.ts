@@ -160,7 +160,9 @@ async function openBatchTab(page: Page, options: { state?: DemoState; batches?: 
   })
   await page.goto('/')
   await expect(page.getByTestId('tab-flow')).toBeVisible()
+  await page.getByTestId('machine-targets-toggle').click()
   await page.getByTestId('machine-targets-all').click()
+  await page.getByTestId('machine-targets-toggle').click()
   return control
 }
 

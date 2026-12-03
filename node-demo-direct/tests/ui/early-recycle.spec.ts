@@ -335,7 +335,9 @@ test('single-node normal delivered recycle keeps original button label, no abort
 test('batch recycle dialog shows mixed Delivered / Abort Cycle tags and counts early-recycle nodes on review screen', async ({ page }) => {
   await setupApi(page, makeState({ earlyRecycle: true, batchRecycle: true }))
   await page.goto('/')
+  await page.getByTestId('machine-targets-toggle').click()
   await page.getByTestId('machine-target-node-B').click()
+  await page.getByTestId('machine-targets-toggle').click()
   await page.getByTestId('phase-recycle').getByRole('button').click()
 
   const dlg = page.getByTestId('batch-recycle-dialog')
@@ -392,7 +394,9 @@ test('English locale, dark mode, and 390px mobile layout fit without Chinese tex
   await confirmDialog.getByRole('button', { name: 'Cancel' }).click()
 
   // Batch recycle selection + review in English / dark / 390px.
+  await page.getByTestId('machine-targets-toggle').click()
   await page.getByTestId('machine-targets-all').click()
+  await page.getByTestId('machine-targets-toggle').click()
   await page.getByTestId('phase-recycle').getByRole('button').click()
   const batchDlg = page.getByTestId('batch-recycle-dialog')
   await expect(batchDlg.getByTestId('batch-recycle-mode-node-A')).toHaveText('Delivered')

@@ -243,8 +243,10 @@ async function setupFlowApp(
 }
 
 async function selectThreeMachines(page: Page) {
+  await page.getByTestId('machine-targets-toggle').click()
   await page.getByTestId(`machine-target-${nodeId(1)}`).click()
   await page.getByTestId(`machine-target-${nodeId(2)}`).click()
+  await page.getByTestId('machine-targets-toggle').click()
   await expect(page.getByTestId('machine-targets-count')).toContainText('3 / 4')
 }
 

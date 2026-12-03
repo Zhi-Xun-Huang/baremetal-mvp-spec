@@ -98,7 +98,9 @@ function acceptRow(index: number, overrides: Partial<BatchAcceptPreflightNode> =
 }
 
 async function openFlowBatchDialog(page: Page, kind: 'accept' | 'cycle') {
+  await page.getByTestId('machine-targets-toggle').click()
   await page.getByTestId('machine-targets-all').click()
+  await page.getByTestId('machine-targets-toggle').click()
   if (kind === 'accept') {
     await page.getByTestId('phase-accept').getByRole('button').click()
   } else {

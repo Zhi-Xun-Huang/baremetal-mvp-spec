@@ -73,7 +73,11 @@ async function api(page: Page, initial = state(), batches: BatchDeployBatch[] = 
     return route.fulfill({ json: c.state })
   })
   await page.goto('/'); await expect(page.getByTestId('language-toggle')).toBeVisible()
-  if (initial.assets.length >= 2) await page.getByTestId('machine-targets-all').click()
+  if (initial.assets.length >= 2) {
+    await page.getByTestId('machine-targets-toggle').click()
+    await page.getByTestId('machine-targets-all').click()
+    await page.getByTestId('machine-targets-toggle').click()
+  }
   return c
 }
 type Control = Awaited<ReturnType<typeof api>>

@@ -375,6 +375,20 @@ const messages: Record<string, string> = {
   '一次跑完：盤點 → 部署（{count} 台）': 'Run all: inspect → deploy ({count} machines)',
   '3b 磁碟核定': '3b Disk approval',
   '勾選的那台不是目前檢視的機器；請先切換檢視到該機器，或勾選兩台以上改走批次。': 'The ticked machine is not the one on screen; switch the view to it first, or tick two or more machines to use the batch flow.',
+  // Archive a machine already deleted from OpenStack outside the Demo
+  '移除已不在 OpenStack 的機器紀錄': 'Remove record of machine no longer in OpenStack',
+  '只適用於已在 OpenStack 刪除的機器：核對 Ironic 已無此節點後，移除 Demo 的機器卡片。': 'Only for a machine already deleted in OpenStack: after confirming Ironic no longer has the node, removes the Demo machine card.',
+  'Ironic 仍有 {name} 的節點紀錄；請改用第 9 步「退出並刪除機器」，不會從這裡刪除。': 'Ironic still has a node record for {name}; use step 9 "Exit and delete machine" instead. Nothing is deleted from here.',
+  'Ironic 已查無 {name}（UUID：{uuid}）。只移除 Demo 的機器卡片與磁碟核定，不會對 OpenStack 送出任何寫入；歷史工作保留，要再使用須重新入庫。': 'Ironic no longer has {name} (UUID: {uuid}). Only the Demo machine card and disk approval are removed; nothing is written to OpenStack. Job history is kept; to use the machine again it must be enrolled again.',
+  '移除機器紀錄': 'Remove machine record',
+  '已移除 {name} 的機器紀錄，歷史工作保留。': 'Removed the machine record for {name}; job history is kept.',
+  '前置核對停止；沒有移除，可重新嘗試。': 'Pre-check stopped; nothing was removed. You can try again.',
+  '結果待確認，請按「查詢機器刪除結果」': 'Result pending; press "Check machine deletion result"',
+  // D1b MachineSelectBar dropdowns
+  '檢視機器': 'Viewed machine',
+  '檢視：': 'View: ',
+  '檢視中': 'Viewing',
+  '操作對象：{count} / {total} 台': 'Targets: {count} / {total}',
 }
 
 export default messages

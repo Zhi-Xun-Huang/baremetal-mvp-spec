@@ -119,6 +119,24 @@ async function onRemoveOldRecord(){
   }catch(error){if(error!=='cancel'&&error!=='close')actionError.value=error instanceof Error?error.message:tr('結果待確認，請查詢原移除工作')}
   finally{busy.value=false}
 }
+// Only for a machine whose Ironic node was already deleted outside the Demo:
+// the server re-reads Ironic, and the plan is executed only when it reports the
+// node absent. That execute re-checks absence and only archives the card; it
+// sends no OpenStack write. A node that still exists is left to stage 9.
+async function onRemoveAbsentMachine(){
+  if(anyBusy.value||insecureLan)return
+  busy.value=true;actionError.value=''
+  try{
+    const plan=await machineRemovalApi.prepare() as {id:string;nodeUuid:string;nodeName:string;confirmation:string;alreadyAbsent?:boolean}
+    if(plan.alreadyAbsent!==true){ElMessage.info(tr('Ironic 仍有 {name} 的節點紀錄；請改用第 9 步「退出並刪除機器」，不會從這裡刪除。',{name:plan.nodeName}));return}
+    await ElMessageBox.confirm(tr('Ironic 已查無 {name}（UUID：{uuid}）。只移除 Demo 的機器卡片與磁碟核定，不會對 OpenStack 送出任何寫入；歷史工作保留，要再使用須重新入庫。',{name:plan.nodeName,uuid:plan.nodeUuid}),tr('移除機器紀錄'),
+      {confirmButtonText:tr('移除機器紀錄'),cancelButtonText:tr('取消'),type:'warning'})
+    const r=await machineRemovalApi.execute(plan.id,plan.confirmation)
+    if(r.deleted){writeBatchWorkset(batchWorkset.value.filter(id=>id!==plan.nodeUuid));state.value=await demoApi.bootstrap();selectedAssetId.value=state.value.machine.id;ElMessage.success(tr('已移除 {name} 的機器紀錄，歷史工作保留。',{name:plan.nodeName}))}
+    else actionError.value=r.reason??tr('前置核對停止；沒有移除，可重新嘗試。')
+  }catch(error){if(error!=='cancel'&&error!=='close')actionError.value=error instanceof Error?error.message:tr('結果待確認，請按「查詢機器刪除結果」')}
+  finally{busy.value=false}
+}
 async function onResolveEnrollment(operationId:string){
   if(anyBusy.value||insecureLan)return
   busy.value=true
@@ -1881,8 +1899,8 @@ function fmtDiskSize(bytes: number): string {
           />
           <span v-else-if="machine && !machineCardOpen" class="machine-compact-name">{{ machine.name }}</span>
           <div v-if="machine && !machineCardOpen" class="machine-status machine-status-compact" data-testid="machine-compact-status">
-            <el-tag type="primary" effect="light">{{ tr('佈建狀態：') }}{{ machine.provisionState }}</el-tag>
-            <el-tag type="info" effect="light">{{ tr('電源：') }}{{ machine.powerState }}</el-tag>
+            <el-tag v-if="machine.provisionState && machine.provisionState.trim()" type="primary" effect="light">{{ tr('佈建狀態：') }}{{ machine.provisionState }}</el-tag>
+            <el-tag v-if="machine.powerState && machine.powerState.trim()" type="info" effect="light">{{ tr('電源：') }}{{ machine.powerState }}</el-tag>
             <el-tag v-if="operationalView && runningJob(state)" type="warning" effect="dark">{{ tr('工作執行中（自動輪詢）') }}</el-tag>
             <el-tag v-if="operationalView && state.quarantine" type="danger" effect="dark">{{ tr('上次操作未完成') }}</el-tag>
           </div>
@@ -2216,6 +2234,7 @@ function fmtDiskSize(bytes: number): string {
               <el-button data-testid="edit-registration" :disabled="anyBusy||insecureLan||!state.capabilities.hardwareEnabled||state.noNodes" @click="registrationOpen=true">{{tr(state.onboardingStatus?.editPendingNodeUuid===state.machine.id?'查詢入庫設定更新':'編輯入庫設定')}}</el-button>
               <!-- Deleting a machine is stage 9; this only resolves a deletion left pending by the old button. -->
               <el-button v-if="state.onboardingStatus?.oldRemovalPending" data-testid="delete-machine" type="danger" plain :disabled="anyBusy||insecureLan||!state.capabilities.hardwareEnabled" @click="onRemoveOldRecord">{{ tr('查詢機器刪除結果') }}</el-button>
+              <el-button v-else-if="!state.noNodes" data-testid="remove-absent-machine" type="danger" plain :disabled="anyBusy||insecureLan||!state.capabilities.hardwareEnabled" :title="tr('只適用於已在 OpenStack 刪除的機器：核對 Ironic 已無此節點後，移除 Demo 的機器卡片。')" @click="onRemoveAbsentMachine">{{ tr('移除已不在 OpenStack 的機器紀錄') }}</el-button>
               <el-button type="primary" data-testid="onboarding-open" :disabled="anyBusy||!state.capabilities.hardwareEnabled" @click="onboardingOpen=true">{{ tr('新增機器入庫') }}</el-button>
             </div>
           </div>
@@ -2597,8 +2616,21 @@ function fmtDiskSize(bytes: number): string {
 .head-actions .el-button {
   margin-left: 0;
 }
-.machine-select {
-  width: 100%;
+.machine-card-head {
+  display: flex;
+  align-items: center;
+  gap: 10px 12px;
+  flex-wrap: wrap;
+}
+.machine-card-head h3 {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+.machine-card-head .machine-select {
+  flex: 0 1 auto;
+  width: auto;
+  max-width: 100%;
+  min-width: 0;
 }
 .machine-body.has-switch {
   margin-top: 14px;
@@ -2608,10 +2640,22 @@ function fmtDiskSize(bytes: number): string {
 .machine-compact-name {
   font-weight: 700;
   font-size: 16px;
+  flex-shrink: 0;
 }
 .machine-status-compact {
   margin-top: 0;
-  flex: 1 1 auto;
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.machine-card-head .card-toggle {
+  margin-left: auto;
+  flex-shrink: 0;
+}
+@media (max-width: 640px) {
+  .machine-card-head .machine-select {
+    flex: 1 1 100%;
+    width: 100%;
+  }
 }
 .approval-meta {
   margin: 0 0 10px;

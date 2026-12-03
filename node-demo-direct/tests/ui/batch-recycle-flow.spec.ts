@@ -68,7 +68,9 @@ async function open(page: Page, initial: DemoState, handlers: Record<string, Han
   await page.goto('/')
   await expect(page.getByTestId('tab-flow')).toBeVisible()
   if (initial.assets.length >= 2) {
-    await page.getByTestId('machine-targets-all').click()
+    await page.getByTestId('machine-targets-toggle').click()
+  await page.getByTestId('machine-targets-all').click()
+  await page.getByTestId('machine-targets-toggle').click()
   }
   return { calls, at: (path: string) => calls.filter(call => call.path === path) }
 }
