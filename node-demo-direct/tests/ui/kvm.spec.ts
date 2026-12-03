@@ -442,18 +442,21 @@ test('the KVM job log stacks below the console on narrow viewports and fits 390p
   await connect(page)
   await expect(page.getByTestId('kvm-status')).toHaveText('已連線')
 
-  const main = page.locator('.kvm-main')
-  const log = page.getByTestId('kvm-job-log')
   const content = page.getByTestId('kvm-log-content')
   await expect(page.getByTestId('kvm-log-toggle')).toHaveCount(0)
   await expect(content).toBeVisible()
 
-  const [main850, log850] = await Promise.all([main.boundingBox(), log.boundingBox()])
-  expect(main850!.y + main850!.height).toBeLessThanOrEqual(log850!.y)
+  // Both boxes come from one layout frame; separate boundingBox() calls right
+  // after a resize could straddle a reflow and compare two different layouts.
+  const logGap = () => page.evaluate(() => {
+    const m = document.querySelector('.kvm-main')!.getBoundingClientRect()
+    const l = document.querySelector('[data-testid="kvm-job-log"]')!.getBoundingClientRect()
+    return l.top - m.bottom
+  })
+  await expect.poll(logGap).toBeGreaterThanOrEqual(0)
 
   await page.setViewportSize({ width: 390, height: 844 })
-  const [main390, log390] = await Promise.all([main.boundingBox(), log.boundingBox()])
-  expect(main390!.y + main390!.height).toBeLessThanOrEqual(log390!.y)
+  await expect.poll(logGap).toBeGreaterThanOrEqual(0)
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
   expect(await content.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0)
 })

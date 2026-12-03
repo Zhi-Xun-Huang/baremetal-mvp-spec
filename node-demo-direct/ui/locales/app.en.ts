@@ -371,6 +371,10 @@ const messages: Record<string, string> = {
   '{label}（{count} 台）': '{label} ({count} machines)',
   '此步驟一次只能操作一台，請只勾選一台': 'This step can only run on one machine at a time; select only one machine',
   '此步驟的批次功能未開啟': 'Batch capability is not enabled for this step',
+  // D3 merged flow progress & Run All
+  '一次跑完：盤點 → 部署（{count} 台）': 'Run all: inspect → deploy ({count} machines)',
+  '3b 磁碟核定': '3b Disk approval',
+  '勾選的那台不是目前檢視的機器；請先切換檢視到該機器，或勾選兩台以上改走批次。': 'The ticked machine is not the one on screen; switch the view to it first, or tick two or more machines to use the batch flow.',
 }
 
 export default messages

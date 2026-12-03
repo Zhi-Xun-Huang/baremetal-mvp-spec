@@ -201,8 +201,8 @@ async function openBatchTab(page: Page, options: {
     return route.fulfill({ status: 404, json: { error: 'Unexpected synthetic API request.' } })
   })
   await page.goto('/')
-  await page.getByTestId('tab-batch').click()
-  await expect(page.getByTestId('batch-actions')).toBeVisible()
+  await expect(page.getByTestId('tab-flow')).toBeVisible()
+  await page.getByTestId('machine-targets-all').click()
   return control
 }
 
@@ -216,8 +216,13 @@ const board = (page: Page) => page.getByTestId('batch-board')
 const member = (page: Page, index: number) => page.getByTestId('batch-member-' + id(index))
 
 async function openErase(page: Page) {
-  await control(page, 'open').click()
+  await page.getByTestId('flow-batch-ip').click()
   await expect(control(page, 'dialog')).toBeVisible()
+  const selectAll = control(page, 'select-all')
+  await expect(selectAll.getByRole('checkbox')).toBeEnabled()
+  if (await selectAll.getByRole('checkbox').isChecked()) {
+    await selectAll.click()
+  }
 }
 async function select(page: Page, index: number) {
   await expect(box(page, index)).toBeEnabled()
@@ -236,7 +241,7 @@ test('disabled or missing batchIp capability hides entry and never preflights', 
   delete state.capabilities.batchIp
   const api = await openBatchTab(page, { state })
   await page.clock.runFor(10_000)
-  await expect(control(page, 'open')).toHaveCount(0)
+  await expect(page.getByTestId('flow-batch-ip')).toHaveCount(0)
   expect([...api.calls(preflightPath), ...api.calls(plansPath)]).toEqual([])
 })
 
@@ -341,7 +346,7 @@ test('expired plan cannot submit even after consent', async ({ page }) => {
 test('English mode shows no Chinese anywhere in selection and review', async ({ page }) => {
   await openBatchTab(page, { planNeedsRelease: true })
   await page.getByTestId('language-toggle').click()
-  await expect(control(page, 'open')).toHaveText(/batch configure deployment ip/i)
+  await expect(page.getByTestId('flow-batch-ip')).toHaveText(/configure deployment ip/i)
   await openErase(page)
   await select(page, 0)
   await expect(control(page, 'dialog')).toContainText('Current IP:')

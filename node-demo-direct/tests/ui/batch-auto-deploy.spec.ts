@@ -3,7 +3,7 @@ import type { BatchAutoDeployPlan, BatchAutoDeployRequest, BatchAutoDeployStatus
 
 test.use({ serviceWorkers: 'block' })
 
-const origin = 'http://127.0.0.1:5374'
+const activeOrigin = () => test.info().project.use.baseURL ?? 'http://127.0.0.1:5374'
 const routeBase = 'batch/auto-deploy/'
 const chainId = '00000000-0000-4000-8000-000000000010'
 const planId = '00000000-0000-4000-8000-000000000011'
@@ -103,7 +103,7 @@ async function open(page:Page, options:{enabled?:boolean;ip?:boolean;phase?:Batc
   await page.context().routeWebSocket('**/*',socket=>socket.close())
   await page.context().route('**/*',async route=>{
     const request=route.request(), url=new URL(request.url())
-    if(url.origin!==origin || url.pathname.startsWith('/api/'))return route.abort()
+    if(url.origin!==activeOrigin() || url.pathname.startsWith('/api/'))return route.abort()
     if(!url.pathname.startsWith('/demo-api/'))return route.continue()
     const path=url.pathname.slice('/demo-api/'.length)
     const call={path,method:request.method(),body:request.postDataJSON()}
@@ -125,7 +125,7 @@ async function open(page:Page, options:{enabled?:boolean;ip?:boolean;phase?:Batc
     return route.fulfill({status:404,json:{error:'Unexpected synthetic route'}})
   })
   await page.goto('/')
-  await page.getByTestId('tab-batch').click()
+  await expect(page.getByTestId('tab-flow')).toBeVisible()
   return {at:(suffix:string)=>calls.filter(c=>c.path===routeBase+suffix), gone:()=>{missing=true}}
 }
 
@@ -136,7 +136,7 @@ async function choose(page:Page,suffix:string,option:string|RegExp) {
   await page.getByRole('option',{name:option,exact:typeof option==='string'}).click()
 }
 async function configure(page:Page,{english=false,raid=false}={}) {
-  await by(page,'open').click()
+  await page.getByTestId('flow-run-all').click()
   await choose(page,'image-select',/Synthetic Rocky/)
   await by(page,'select-all').click()
   for(const i of [0,1]){
@@ -167,7 +167,7 @@ const expectedConfirm={planId,digest:'b'.repeat(64),confirmation:'AUTO-DEPLOY 2'
 
 test('feature off hides the entry and never requests auto deploy',async ({page})=>{
   const api=await open(page,{enabled:false})
-  await expect(by(page,'open')).toHaveCount(0)
+  await expect(page.getByTestId('flow-run-all')).toHaveCount(0)
   for(const endpoint of ['preflight','plans','execute'])expect(api.at(endpoint)).toHaveLength(0)
 })
 
@@ -417,7 +417,7 @@ test('English dark 390px shows all three steps and progress without untranslated
 
 test('T195 Q2 apply-to-batch: direct fills selected machines; raid1 only raid-capable and never picks members',async ({page})=>{
   const api=await open(page)
-  await by(page,'open').click()
+  await page.getByTestId('flow-run-all').click()
   await choose(page,'image-select',/Synthetic Rocky/)
   await by(page,'select-all').click()
 

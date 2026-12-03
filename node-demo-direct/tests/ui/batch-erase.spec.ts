@@ -64,7 +64,15 @@ function fixture(count = 3): DemoState {
       hardwareEnabled: true, batchDeploy: true, batchInspect: true, batchErase: true, batchReady: true,
       batchPrepare: true, batchDispatch: true, storageMode: 'direct', raidEnabled: true, raidReason: '',
     },
-    stages: [], jobs: [], evidence: [], quarantine: false, updatedAt: checkedAt,
+    stages: ([
+      ['prepare', '準備機器'],
+      ['inspect', '硬體盤點'],
+      ['erase', '完整磁碟擦除'],
+      ['ready', '部署準備'],
+      ['deploy', '部署作業系統'],
+    ] as const).map(([id, title]) => ({
+      id, title, buttonLabel: title, description: title, reason: '', destructive: id === 'erase' || id === 'deploy', enabled: true, status: 'ready' as const,
+    })), jobs: [], evidence: [], quarantine: false, updatedAt: checkedAt,
     catalog: { images: [], checkedAt, error: null, notice: '' },
   }
 }
@@ -151,8 +159,8 @@ async function openBatchTab(page: Page, options: { state?: DemoState; batches?: 
     return route.fulfill({ status: 404, json: { error: 'Unexpected synthetic API request.' } })
   })
   await page.goto('/')
-  await page.getByTestId('tab-batch').click()
-  await expect(page.getByTestId('batch-actions')).toBeVisible()
+  await expect(page.getByTestId('tab-flow')).toBeVisible()
+  await page.getByTestId('machine-targets-all').click()
   return control
 }
 
@@ -166,8 +174,16 @@ const board = (page: Page) => page.getByTestId('batch-board')
 const member = (page: Page, index: number) => page.getByTestId('batch-member-' + id(index))
 
 async function openErase(page: Page) {
-  await control(page, 'open').click()
+  await page.getByTestId('phase-erase').getByRole('button').click()
   await expect(control(page, 'dialog')).toBeVisible()
+  const selectAll = control(page, 'select-all')
+  await expect(selectAll.getByRole('checkbox')).toBeEnabled()
+  if (await selectAll.getByRole('checkbox').isChecked()) {
+    await selectAll.click()
+  }
+  for (const i of [0, 1, 2]) {
+    await expect(box(page, i)).not.toBeChecked()
+  }
 }
 async function select(page: Page, index: number) {
   await expect(box(page, index)).toBeEnabled()
@@ -215,21 +231,21 @@ async function grantConsent(page: Page) {
   await control(page, 'confirm-overwrite').click()
 }
 
-for (const flag of [false, undefined]) test(`disabled or missing erase capability (${flag}) hides entry and never preflights`, async ({ page }) => {
+for (const flag of [false, undefined]) test(`disabled or missing erase capability (${flag}) disables multi-target step and never preflights`, async ({ page }) => {
   await page.clock.install()
   const state = fixture()
   if (flag === undefined) delete state.capabilities.batchErase
   else state.capabilities.batchErase = flag
   const api = await openBatchTab(page, { state })
   await page.clock.runFor(10_000)
-  await expect(control(page, 'open')).toHaveCount(0)
-  await expect(page.getByTestId('batch-actions').getByRole('button')).toHaveText(['2批次回收至可管理', '3批次盤點', '5批次網路準備', '6批次部署'])
+  await expect(page.getByTestId('phase-erase').getByRole('button')).toBeDisabled()
+  await expect(page.getByTestId('phase-batch-note-erase')).toContainText('此步驟的批次功能未開啟')
   expect([...api.calls(preflightPath), ...api.calls(plansPath)]).toEqual([])
 })
 
 test('erase entry follows lifecycle order and opening reads preflight for the whole fleet', async ({ page }) => {
   const api = await openBatchTab(page)
-  await expect(page.getByTestId('batch-actions').getByRole('button')).toHaveText(['2批次回收至可管理', '3批次盤點', '4批次擦除', '5批次網路準備', '6批次部署'])
+  await expect(page.getByTestId('phase-erase').getByRole('button')).toBeEnabled()
   expect(api.calls(preflightPath)).toEqual([])
   await openErase(page)
   await expect(box(page, 0)).toBeEnabled()
@@ -504,7 +520,7 @@ test('English selection and confirmation use translated labels and disclose the 
   const api = await openBatchTab(page)
   for (const row of api.rows) if (row.raidReason) row.raidReason = 'OS RAID1 needs at least two approved disks'
   await page.getByTestId('language-toggle').click()
-  await expect(control(page, 'open')).toHaveText(/batch erase/i)
+  await expect(page.getByTestId('phase-erase').getByRole('button')).toHaveText(/full disk erase/i)
   await openErase(page)
   await expect(control(page, 'dialog')).toContainText('Select Machines and Storage Mode')
   await select(page, 1)

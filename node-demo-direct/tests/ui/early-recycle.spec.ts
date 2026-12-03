@@ -335,8 +335,8 @@ test('single-node normal delivered recycle keeps original button label, no abort
 test('batch recycle dialog shows mixed Delivered / Abort Cycle tags and counts early-recycle nodes on review screen', async ({ page }) => {
   await setupApi(page, makeState({ earlyRecycle: true, batchRecycle: true }))
   await page.goto('/')
-  await page.getByTestId('tab-batch').click()
-  await page.getByTestId('batch-recycle-open').click()
+  await page.getByTestId('machine-target-node-B').click()
+  await page.getByTestId('phase-recycle').getByRole('button').click()
 
   const dlg = page.getByTestId('batch-recycle-dialog')
   await expect(dlg).toBeVisible()
@@ -346,8 +346,8 @@ test('batch recycle dialog shows mixed Delivered / Abort Cycle tags and counts e
   await expect(dlg.getByTestId('batch-recycle-mode-node-B')).toHaveText('中止本輪')
   await expect(dlg.getByTestId('batch-recycle-mode-node-C')).toHaveText('中止本輪')
 
-  // Selecting ONLY delivered node-A -> review shows 已交付 and NO early-recycle notice.
-  await dlg.getByTestId('batch-recycle-node-node-A').locator('label.el-checkbox').click()
+  // Uncheck pre-ticked node-B so ONLY delivered node-A stays selected -> review shows 已交付 and NO early-recycle notice.
+  await dlg.getByTestId('batch-recycle-node-node-B').locator('label.el-checkbox').click()
   await dlg.getByTestId('batch-recycle-plan-create').click()
   await expect(dlg.getByTestId('batch-recycle-review')).toBeVisible()
   await expect(dlg.getByTestId('batch-recycle-review-mode-node-A')).toHaveText('已交付')
@@ -392,15 +392,15 @@ test('English locale, dark mode, and 390px mobile layout fit without Chinese tex
   await confirmDialog.getByRole('button', { name: 'Cancel' }).click()
 
   // Batch recycle selection + review in English / dark / 390px.
-  await page.getByTestId('tab-batch').click()
-  await page.getByTestId('batch-recycle-open').click()
+  await page.getByTestId('machine-targets-all').click()
+  await page.getByTestId('phase-recycle').getByRole('button').click()
   const batchDlg = page.getByTestId('batch-recycle-dialog')
   await expect(batchDlg.getByTestId('batch-recycle-mode-node-A')).toHaveText('Delivered')
   await expect(batchDlg.getByTestId('batch-recycle-mode-node-B')).toHaveText('Abort Cycle')
   expect((await batchDlg.innerText()).trim()).not.toMatch(noHan)
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(391)
 
-  await batchDlg.getByTestId('batch-recycle-select-all').click()
+  // All 3 machines are already pre-ticked from MachineSelectBar.
   await batchDlg.getByTestId('batch-recycle-plan-create').click()
   await expect(batchDlg.getByTestId('batch-recycle-early-notice')).toContainText('2 of these machines have not been delivered/accepted')
   expect((await batchDlg.innerText()).trim()).not.toMatch(noHan)

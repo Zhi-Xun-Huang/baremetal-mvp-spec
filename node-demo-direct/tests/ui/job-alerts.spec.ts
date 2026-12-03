@@ -235,22 +235,19 @@ async function setupApi(
     batches?: BatchDeployBatch[]
     autoChains?: Record<string, BatchAutoDeployStatus>
     initialTab?: string
-    initialBatchMode?: 'auto' | 'manual'
     initialAutoChainId?: string
   },
 ) {
   await page.addInitScript(
-    ({ tab, batchMode, chainId }) => {
+    ({ tab, chainId }) => {
       try {
         sessionStorage.setItem('aidc-demo-tab', tab)
-        if (batchMode) localStorage.setItem('aidc_batch_operation_mode', batchMode)
         if (chainId) sessionStorage.setItem('aidc_active_auto_deploy_chain', chainId)
         else sessionStorage.removeItem('aidc_active_auto_deploy_chain')
       } catch { /* ignore */ }
     },
     {
       tab: opts.initialTab ?? 'flow',
-      batchMode: opts.initialBatchMode ?? 'manual',
       chainId: opts.initialAutoChainId ?? '',
     },
   )
@@ -524,7 +521,7 @@ test('decommission deleting operated node emits completed alert and clicking vie
   expect(findWriteRequests(requests)).toEqual([])
 })
 
-test('batch completion alerts once with summary, suppresses member node jobs, and view selects the batch (auto -> manual)', async ({ page }) => {
+test('batch completion alerts once with summary, suppresses member node jobs, and view switches to flow and selects the batch', async ({ page }) => {
   await page.clock.install()
   const eraseBatchId = 'batch-erase-4ok-1fail'
   const inspectBatchId = 'batch-inspect-ok'
@@ -564,8 +561,7 @@ test('batch completion alerts once with summary, suppresses member node jobs, an
   })
 
   const { control, requests } = await setupApi(page, {
-    initialTab: 'flow',
-    initialBatchMode: 'auto',
+    initialTab: 'burnin',
     batches: [runningInspectBatch, runningEraseBatch, olderBatch],
     nodes: {
       [NODE_A_ID]: makeNodeState({
@@ -648,10 +644,9 @@ test('batch completion alerts once with summary, suppresses member node jobs, an
   await expect(inspectAlert).toHaveCount(0)
   await expect(eraseAlert).toBeVisible()
 
-  // Clicking "查看" on eraseAlert switches to batch tab, switches mode from auto -> manual so the finished
-  // standalone batch is visible, and selects eraseBatchId (NOT the newer inspectBatchId).
+  // Clicking "查看" on eraseAlert switches to flow tab and focuses eraseBatchId (NOT the newer inspectBatchId).
   await eraseAlert.getByTestId('job-alert-view').click()
-  await expect(page.getByTestId('tab-batch')).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByTestId('tab-flow')).toHaveAttribute('aria-selected', 'true')
   await expect(page.getByTestId('batch-board')).toBeVisible()
   await expect(page.getByTestId('batch-board')).toContainText(eraseBatchId)
   await expect(eraseAlert).toHaveCount(0)
@@ -726,7 +721,7 @@ test('batch needs_reconciliation and cancelled statuses alert once without auto-
   await expect(cancelBody).toHaveCount(1)
 })
 
-test('full-auto deploy chain alerts once with stopped stage, suppresses stage batches and member jobs, and view opens auto mode', async ({ page }) => {
+test('full-auto deploy chain alerts once with stopped stage, suppresses stage batches and member jobs, and view switches to flow tab', async ({ page }) => {
   await page.clock.install()
   const chainId = 'chain-auto-stop-1'
   const inspectBatchId = 'batch-auto-stage-inspect'
@@ -775,8 +770,7 @@ test('full-auto deploy chain alerts once with stopped stage, suppresses stage ba
   }
 
   const { control, requests } = await setupApi(page, {
-    initialTab: 'flow',
-    initialBatchMode: 'manual',
+    initialTab: 'burnin',
     initialAutoChainId: chainId,
     batches: [stageEraseRunning, stageInspectDone],
     autoChains: { [chainId]: runningChain },
@@ -855,9 +849,10 @@ test('full-auto deploy chain alerts once with stopped stage, suppresses stage ba
   await page.clock.runFor(15_000)
   await expect(chainAlert).toBeVisible()
 
-  // Clicking "查看" opens batch tab in auto mode so BatchAutoDeployProgress is visible.
+  await expect(page.getByTestId('tab-burnin')).toHaveAttribute('aria-selected', 'true')
+  // Clicking "查看" switches from burnin to flow tab where BatchAutoDeployProgress is visible.
   await chainAlert.getByTestId('job-alert-view').click()
-  await expect(page.getByTestId('tab-batch')).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByTestId('tab-flow')).toHaveAttribute('aria-selected', 'true')
   await expect(page.getByTestId('batch-auto-deploy-chain')).toBeVisible()
   expect(findWriteRequests(requests)).toEqual([])
 })

@@ -60,7 +60,17 @@ function state(count = 3): DemoState {
       raidEnabled: true,
       raidReason: '',
     },
-    stages: [],
+    stages: ([
+      ['prepare', '準備機器'],
+      ['inspect', '硬體盤點'],
+      ['erase', '完整磁碟擦除'],
+      ['ready', '部署準備'],
+      ['deploy', '部署作業系統'],
+      ['accept', '交付驗收'],
+      ['recycle', '退役回收'],
+    ] as const).map(([id, title]) => ({
+      id, title, buttonLabel: title, description: title, reason: '', destructive: id === 'erase' || id === 'deploy' || id === 'recycle', enabled: true, status: 'ready' as const,
+    })),
     jobs: [],
     evidence: [],
     quarantine: false,
@@ -160,13 +170,7 @@ type Call = { path: string; method: string; body: any }
 type Handler = (route: Route) => Promise<void>
 
 async function api(page: Page, initial = state(), batches: BatchDeployBatch[] = []) {
-  await page.addInitScript(() => {
-    try {
-      if (!sessionStorage.getItem('aidc-demo-tab')) sessionStorage.setItem('aidc-demo-tab', 'batch')
-    } catch {
-      /* ignore */
-    }
-  })
+  // Merged lifecycle flow hosts batch steps and progress board.
   const c = {
     state: initial,
     batches,
@@ -224,6 +228,7 @@ async function api(page: Page, initial = state(), batches: BatchDeployBatch[] = 
   })
   await page.goto('/')
   await expect(page.getByTestId('language-toggle')).toBeVisible()
+  if (initial.assets.length >= 2) await page.getByTestId('machine-targets-all').click()
   return c
 }
 
@@ -232,30 +237,42 @@ const requests = (c: Control, path: string) => c.requests.filter(r => r.path ===
 const row = (page: Page, suffix: string) => page.getByTestId('batch-recycle-node-node-' + suffix)
 const checkbox = (page: Page, suffix: string) => row(page, suffix).getByRole('checkbox')
 
+async function openRecycle(page: Page, clear = true) {
+  await page.getByTestId('phase-recycle').getByRole('button').click()
+  await expect(page.getByTestId('batch-recycle-dialog')).toBeVisible()
+  if (!clear) return
+  const all = page.getByTestId('batch-recycle-select-all')
+  await expect(all.getByRole('checkbox')).toBeEnabled()
+  if (await all.getByRole('checkbox').isChecked()) {
+    await all.click()
+  }
+  for (const suffix of ['A', 'B', 'C']) {
+    await expect(checkbox(page, suffix)).not.toBeChecked()
+  }
+}
 async function checkNode(page: Page, suffix: string) {
   await expect(checkbox(page, suffix)).toBeEnabled()
   await row(page, suffix).locator('label.el-checkbox').click()
   await expect(checkbox(page, suffix)).toBeChecked()
 }
 
-test('01 feature gate: batchRecycle=false or undefined hides button', async ({ page }) => {
+test('01 feature gate: batchRecycle=false or undefined disables multi-target step button', async ({ page }) => {
   for (const flag of [false, undefined]) {
     const s = state()
     if (flag === undefined) delete s.capabilities.batchRecycle
     else s.capabilities.batchRecycle = flag
     const c = await api(page, s)
-    await expect(page.getByTestId('batch-recycle-open')).toHaveCount(0)
+    await expect(page.getByTestId('phase-recycle').getByRole('button')).toBeDisabled()
+    await expect(page.getByTestId('phase-batch-note-recycle')).toContainText('此步驟的批次功能未開啟')
     expect(requests(c, 'batch/recycle/preflight')).toHaveLength(0)
   }
 })
 
-test('02 feature gate: batchRecycle=true shows button with step 8 badge and title', async ({ page }) => {
+test('02 feature gate: batchRecycle=true enables step 8 button with target count', async ({ page }) => {
   await api(page)
-  const btn = page.getByTestId('batch-recycle-open')
-  await expect(btn).toBeVisible()
-  await expect(btn).toHaveText('8批次退役回收')
-  await expect(btn).toHaveAttribute('title', '第 8 步：批次退役回收')
-  await expect(btn).toHaveAttribute('aria-label', '第 8 步：批次退役回收')
+  const btn = page.getByTestId('phase-recycle').getByRole('button')
+  await expect(btn).toBeEnabled()
+  await expect(btn).toContainText('退役回收（3 台）')
 })
 
 test('03 preflight renders nodes, storage modes, disk count, acceptance and warning colors', async ({ page }) => {
@@ -267,7 +284,7 @@ test('03 preflight renders nodes, storage modes, disk count, acceptance and warn
   c.nodes[1]!.storageMode = 'raid1'
   c.nodes[2]!.accepted = false
 
-  await page.getByTestId('batch-recycle-open').click()
+  await openRecycle(page, true)
   await expect(page.getByTestId('batch-recycle-dialog')).toBeVisible()
   expect(requests(c, 'batch/recycle/preflight')[0]!.body).toEqual({
     nodeUuids: ['node-A', 'node-B', 'node-C'],
@@ -307,7 +324,7 @@ test('04 ineligible reasons: RECYCLE_STAGE_UNAVAILABLE shows backend message and
   c.nodes[1]!.accepted = true
   c.nodes[1]!.reasons = [{ code: 'RECYCLE_DISKS_NOT_APPROVED', message: '' }]
 
-  await page.getByTestId('batch-recycle-open').click()
+  await openRecycle(page, true)
 
   const reasonsA = page.getByTestId('batch-recycle-reasons-node-A')
   await expect(reasonsA).toContainText('請先完成上一個步驟。（RECYCLE_STAGE_UNAVAILABLE）')
@@ -323,7 +340,7 @@ test('05 select all toggles eligible nodes and creates plan with forceOffFallbac
   c.nodes[1]!.eligible = false
   c.nodes[1]!.reasons = [{ code: 'JOB_IN_PROGRESS', message: 'busy' }]
 
-  await page.getByTestId('batch-recycle-open').click()
+  await openRecycle(page, true)
   const selectAll = page.getByTestId('batch-recycle-select-all')
   await selectAll.click()
 
@@ -379,7 +396,7 @@ test('05 select all toggles eligible nodes and creates plan with forceOffFallbac
 
 test('06 going back invalidates frozen plan and resets consents', async ({ page }) => {
   await api(page)
-  await page.getByTestId('batch-recycle-open').click()
+  await openRecycle(page, true)
   await checkNode(page, 'A')
   await page.getByTestId('batch-recycle-plan-create').click()
   await expect(page.getByTestId('batch-recycle-review')).toBeVisible()
@@ -418,11 +435,9 @@ test('08 English localization covers button, dialog titles, unaccepted hint, and
 
   await page.getByTestId('language-toggle').click()
 
-  const openBtn = page.getByTestId('batch-recycle-open')
-  await expect(openBtn).toHaveText('8Batch Retire & Recycle')
-  await expect(openBtn).toHaveAttribute('title', 'Step 8: Batch Retire & Recycle')
-
-  await openBtn.click()
+  const openBtn = page.getByTestId('phase-recycle').getByRole('button')
+  await expect(openBtn).toContainText('Decommission & Recycle (3 machines)')
+  await openRecycle(page, true)
   const dlg = page.getByTestId('batch-recycle-dialog')
   await expect(dlg).toContainText('Batch Retire & Recycle · Select Machines')
 
@@ -447,7 +462,7 @@ test('08 English localization covers button, dialog titles, unaccepted hint, and
 test('09 390px viewport fits selection and review without horizontal overflow', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await api(page)
-  await page.getByTestId('batch-recycle-open').click()
+  await openRecycle(page, true)
 
   const dlg = page.getByTestId('batch-recycle-dialog')
   await expect(dlg).toBeVisible()
@@ -470,7 +485,7 @@ test('09 390px viewport fits selection and review without horizontal overflow', 
   await checkOverflow()
 })
 
-test('10 screenshot: 1440x900 dark theme batch operations with all 6 buttons and badges', async ({ page }) => {
+test('10 1440x900 dark theme multi-target lifecycle flow enables all 6 batch steps', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   const s = state()
   s.capabilities.batchPrepare = true
@@ -482,30 +497,18 @@ test('10 screenshot: 1440x900 dark theme batch operations with all 6 buttons and
 
   await api(page, s)
 
-  // Switch to dark theme
   await page.getByTestId('theme-toggle').click()
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
 
-  // Verify all 6 buttons are visible
-  const actions = page.getByTestId('batch-actions')
-  await expect(actions.getByTestId('batch-prepare-open')).toBeVisible()
-  await expect(actions.getByTestId('batch-inspect-open')).toBeVisible()
-  await expect(actions.getByTestId('batch-erase-open')).toBeVisible()
-  await expect(actions.getByTestId('batch-ready-open')).toBeVisible()
-  await expect(actions.getByTestId('batch-open')).toBeVisible()
-  await expect(actions.getByTestId('batch-recycle-open')).toBeVisible()
-
-  // Save screenshot to system temp
-  const tmpDir = process.env.TEMP || process.env.TMP || '/tmp'
-  const screenshotPath = `${tmpDir}\\aidc-t95-batch-actions-dark-1440x900.png`.replace(/\//g, '\\')
-  await page.screenshot({ path: screenshotPath })
-  console.log('T95_SCREENSHOT_PATH:', screenshotPath)
+  for (const id of ['phase-prepare', 'phase-inspect', 'phase-erase', 'phase-ready', 'phase-deploy', 'phase-recycle']) {
+    await expect(page.getByTestId(id).getByRole('button')).toBeEnabled()
+  }
 })
 
 test('11 expired recycle plan cannot submit even after both consents are checked', async ({ page }) => {
   await page.clock.install()
   const c = await api(page)
-  await page.getByTestId('batch-recycle-open').click()
+  await openRecycle(page, true)
   await checkNode(page, 'A')
   await page.getByTestId('batch-recycle-plan-create').click()
   await expect(page.getByTestId('batch-recycle-review')).toBeVisible()
@@ -525,7 +528,7 @@ test('11 expired recycle plan cannot submit even after both consents are checked
 
 test('12 closing dialog resets selection, forceOffFallback, and frozen plan on reopen', async ({ page }) => {
   await api(page)
-  await page.getByTestId('batch-recycle-open').click()
+  await openRecycle(page, true)
   await checkNode(page, 'A')
   const forceOff = page.getByTestId('batch-recycle-force-off')
   await forceOff.click()
@@ -536,10 +539,11 @@ test('12 closing dialog resets selection, forceOffFallback, and frozen plan on r
   await page.getByTestId('batch-recycle-cancel').click()
   await expect(page.getByTestId('batch-recycle-dialog')).not.toBeVisible()
 
-  await page.getByTestId('batch-recycle-open').click()
-  await expect(page.getByTestId('batch-recycle-dialog')).toBeVisible()
+  await openRecycle(page, false)
   await expect(page.getByTestId('batch-recycle-review')).toHaveCount(0)
-  await expect(checkbox(page, 'A')).not.toBeChecked()
   await expect(page.getByTestId('batch-recycle-force-off')).not.toBeChecked()
-  await expect(page.getByTestId('batch-recycle-plan-create')).toBeDisabled()
+  // Workset (A, B, C from MachineSelectBar) is re-applied cleanly rather than keeping only A.
+  await expect(checkbox(page, 'A')).toBeChecked()
+  await expect(checkbox(page, 'B')).toBeChecked()
+  await expect(checkbox(page, 'C')).toBeChecked()
 })

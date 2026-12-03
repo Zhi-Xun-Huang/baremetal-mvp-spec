@@ -15,7 +15,6 @@ function activeOrigin(): string {
   return test.info().project.use.baseURL ?? 'http://127.0.0.1:5374'
 }
 const WORKSET_KEY = 'aidc_batch_workset'
-const MODE_KEY = 'aidc_batch_operation_mode'
 const AUTO_CHAIN_KEY = 'aidc_active_auto_deploy_chain'
 const chainId = '00000000-0000-4000-8000-000000000201'
 const nodeId = (i: number) => '00000000-0000-4000-8000-00000000001' + i
@@ -69,7 +68,9 @@ function makeState(): DemoState {
       batchCycle: true,
       batchAutoDeploy: true,
     },
-    stages: [],
+    stages: (['prepare', 'inspect', 'erase', 'ready', 'deploy', 'accept', 'recycle'] as const).map(id => ({
+      id, title: id, buttonLabel: id, description: id, reason: '', destructive: false, enabled: true, status: 'ready' as const,
+    })),
     jobs: [],
     evidence: [],
     quarantine: false,
@@ -141,7 +142,6 @@ const reason = { code: 'NOT_MANAGEABLE', message: 'Synthetic: not manageable' }
 async function setupApp(
   page: Page,
   opts: {
-    mode?: 'auto' | 'manual'
     batches?: BatchDeployBatch[]
     chain?: BatchAutoDeployStatus
     ineligible?: number[]
@@ -150,7 +150,6 @@ async function setupApp(
 ) {
   const state = makeState()
   const ineligible = new Set((opts.ineligible ?? []).map(nodeId))
-  await page.addInitScript(({ k, v }) => localStorage.setItem(k, v), { k: MODE_KEY, v: opts.mode ?? 'manual' })
   if (opts.workset) {
     await page.addInitScript(({ k, v }) => {
       if (!sessionStorage.getItem(k)) sessionStorage.setItem(k, v)
@@ -197,29 +196,30 @@ async function setupApp(
     return route.fulfill({ status: 404, json: { error: 'Unexpected synthetic route' } })
   })
   await page.goto('/')
-  await page.getByTestId('tab-batch').click()
+  await expect(page.getByTestId('tab-flow')).toBeVisible()
   return state
 }
 
 const inspectBox = (page: Page, i: number) =>
   page.getByTestId('batch-inspect-node-' + nodeId(i)).getByRole('checkbox')
 
-test('next step after a partial prepare batch pre-ticks only the succeeded machine', async ({ page }) => {
+test('next step after a partial prepare batch carries only the succeeded machine to MachineSelectBar and highlights inspect without opening dialog', async ({ page }) => {
   await setupApp(page, { batches: [makeBatch('batch_prepare', 'partial', ['succeeded', 'failed'])] })
   const next = page.getByTestId('batch-next-step')
   await expect(next).toContainText('第 3 步：批次盤點')
   await expect(next).toContainText('1 台')
   await next.click()
-  await expect(page.getByTestId('batch-inspect-dialog')).toBeVisible()
-  await expect(inspectBox(page, 0)).toBeChecked()
-  await expect(inspectBox(page, 1)).not.toBeChecked()
-  await expect(inspectBox(page, 2)).not.toBeChecked()
+  await expect(page.getByTestId('batch-inspect-dialog')).not.toBeVisible()
+  await expect(page.getByTestId('phase-inspect')).toHaveAttribute('data-highlighted', 'true')
+  await expect(page.getByTestId('machine-target-' + nodeId(0)).locator('input[type="checkbox"]')).toBeChecked()
+  await expect(page.getByTestId('machine-target-' + nodeId(1)).locator('input[type="checkbox"]')).not.toBeChecked()
+  await expect(page.getByTestId('machine-target-' + nodeId(2)).locator('input[type="checkbox"]')).not.toBeChecked()
   expect(await page.evaluate(k => sessionStorage.getItem(k), WORKSET_KEY)).toBe(JSON.stringify([nodeId(0)]))
 })
 
 test('an ineligible machine in the work set stays unticked and shows its reason', async ({ page }) => {
   await setupApp(page, { workset: [nodeId(0), nodeId(1)], ineligible: [1] })
-  await page.getByTestId('batch-inspect-open').click()
+  await page.getByTestId('phase-inspect').getByRole('button').click()
   await expect(inspectBox(page, 0)).toBeChecked()
   await expect(inspectBox(page, 1)).not.toBeChecked()
   await expect(inspectBox(page, 1)).toBeDisabled()
@@ -227,39 +227,34 @@ test('an ineligible machine in the work set stays unticked and shows its reason'
   await expect(inspectBox(page, 2)).not.toBeChecked()
 })
 
-test('without a work set every dialog still opens with nothing ticked', async ({ page }) => {
-  await setupApp(page)
-  await page.getByTestId('batch-inspect-open').click()
-  for (const i of [0, 1, 2]) await expect(inspectBox(page, i)).toBeEnabled()
-  for (const i of [0, 1, 2]) await expect(inspectBox(page, i)).not.toBeChecked()
-})
-
-test('a finished auto chain offers batch acceptance with the deployed machine pre-ticked', async ({ page }) => {
-  await setupApp(page, { mode: 'auto', chain: makeChain() })
+test('a finished auto chain next-accept selects only the deployed machine and highlights accept without opening dialog', async ({ page }) => {
+  await setupApp(page, { chain: makeChain() })
   const next = page.getByTestId('batch-auto-deploy-next-accept')
   await expect(next).toContainText('1 台')
   await next.click()
-  await expect(page.getByTestId('batch-accept-dialog')).toBeVisible()
-  await expect(page.getByTestId('batch-accept-check-' + nodeId(0)).getByRole('checkbox')).toBeChecked()
-  await expect(page.getByTestId('batch-accept-check-' + nodeId(1)).getByRole('checkbox')).not.toBeChecked()
+  await expect(page.getByTestId('batch-accept-dialog')).not.toBeVisible()
+  await expect(page.getByTestId('phase-accept')).toHaveAttribute('data-highlighted', 'true')
+  await expect(page.getByTestId('machine-target-' + nodeId(0)).locator('input[type="checkbox"]')).toBeChecked()
+  await expect(page.getByTestId('machine-target-' + nodeId(1)).locator('input[type="checkbox"]')).not.toBeChecked()
+  expect(await page.evaluate(k => sessionStorage.getItem(k), WORKSET_KEY)).toBe(JSON.stringify([nodeId(0)]))
 })
 
-test('the work set survives a page reload', async ({ page }) => {
+test('the work set survives a page reload and pre-ticks the next step dialog', async ({ page }) => {
   await setupApp(page, { batches: [makeBatch('batch_prepare', 'completed', ['succeeded', 'succeeded'])] })
   await page.getByTestId('batch-next-step').click()
-  await expect(inspectBox(page, 1)).toBeChecked()
+  await expect(page.getByTestId('phase-inspect')).toHaveAttribute('data-highlighted', 'true')
   await page.reload()
-  await page.getByTestId('tab-batch').click()
+  await expect(page.getByTestId('tab-flow')).toBeVisible()
   expect(await page.evaluate(k => sessionStorage.getItem(k), WORKSET_KEY)).toBe(JSON.stringify([nodeId(0), nodeId(1)]))
-  await page.getByTestId('batch-inspect-open').click()
+  await page.getByTestId('phase-inspect').getByRole('button').click()
   await expect(inspectBox(page, 0)).toBeChecked()
   await expect(inspectBox(page, 1)).toBeChecked()
   await expect(inspectBox(page, 2)).not.toBeChecked()
 })
 
 test('turning the erase capability off closes an open erase dialog', async ({ page }) => {
-  const state = await setupApp(page)
-  await page.getByTestId('batch-erase-open').click()
+  const state = await setupApp(page, { workset: [nodeId(0), nodeId(1)] })
+  await page.getByTestId('phase-erase').getByRole('button').click()
   await expect(page.getByTestId('batch-erase-dialog')).toBeVisible()
   state.capabilities.batchErase = false
   // The modal overlay covers the header; the poll is what normally delivers this.

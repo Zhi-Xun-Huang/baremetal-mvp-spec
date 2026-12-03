@@ -14,7 +14,7 @@ const image = (id = 'image-A'): OsImage => ({ id, name: id, distro: 'rocky', var
 const target = (suffix = 'A') => ({ kind: 'disk' as const, memberWwns: ['wwn-' + suffix] })
 function state(): DemoState {
   const machine: DemoState['machine'] = { id: 'node-A', name: 'node-A', vendor: 'Synthetic', model: 'Fixture', serial: 'SYN-A', managementIp: '10.0.0.1', deploymentIp: '10.0.0.11', mac: '02:00:00:00:00:01', bmcUrl: '', cpu: 'Synthetic CPU', cpuThreads: 8, memoryGiB: 32, gpus: [], disks: ['A','B'].map(s => ({ model: 'SSD-' + s, serial: 'serial-' + s, wwn: 'wwn-' + s, sizeBytes: 1e12, role: 'OS' })), provisionState: 'available', powerState: 'power off', lastError: null, raidInterface: 'software', disablePowerOff: false, enrolled: true, metadata: { customer: '', site: '', rack: '', owner: '', notes: '' } }
-  return { fleetEnabled: true, machine, connection: { connected: true, checkedAt: new Date().toISOString(), error: null, historical: false }, capabilities: { hardwareEnabled: true, batchDeploy: true, batchDispatch: true, storageMode: 'direct', raidEnabled: true, raidReason: '' }, stages: [], jobs: [], evidence: [], quarantine: false, updatedAt: new Date().toISOString(), assets: [machine, { ...machine, id: 'node-B', name: 'node-B', deploymentIp: '10.0.0.12', mac: '02:00:00:00:00:02' }].map(machine => ({ machine, readOnly: false, note: '' })), catalog: { images: [image(), image('image-B')], checkedAt: new Date().toISOString(), error: null, notice: '' } }
+  return { fleetEnabled: true, machine, connection: { connected: true, checkedAt: new Date().toISOString(), error: null, historical: false }, capabilities: { hardwareEnabled: true, batchDeploy: true, batchDispatch: true, storageMode: 'direct', raidEnabled: true, raidReason: '' }, stages: [{ id: 'deploy', title: '部署作業系統', buttonLabel: '部署作業系統', description: '部署作業系統', reason: '', destructive: true, enabled: true, status: 'ready' }], jobs: [], evidence: [], quarantine: false, updatedAt: new Date().toISOString(), assets: [machine, { ...machine, id: 'node-B', name: 'node-B', deploymentIp: '10.0.0.12', mac: '02:00:00:00:00:02' }].map(machine => ({ machine, readOnly: false, note: '' })), catalog: { images: [image(), image('image-B')], checkedAt: new Date().toISOString(), error: null, notice: '' } }
 }
 function preflight(): BatchPreflightNode[] {
   return ['node-A','node-B'].map(nodeUuid => ({ nodeUuid, eligible: true, reasons: [], warnings: [], storageMode: 'direct', storageTargets: [target()], configDrive: 'pending-template' }))
@@ -28,8 +28,7 @@ function batch(status: BatchRunStatus = 'needs_reconciliation', states: BatchMem
 type Call = { path: string; body: any }
 type Handler = (route: Route) => Promise<void>
 async function api(page: Page, initial = state(), initialBatches: BatchDeployBatch[] = []) {
-  // Batch and burn-in content live in their own tabs.
-  await page.addInitScript(() => { try { if (!sessionStorage.getItem('aidc-demo-tab')) sessionStorage.setItem('aidc-demo-tab', 'batch') } catch { /* ignore */ } })
+  // Merged lifecycle flow hosts batch steps and progress board.
   const control = { state: initial, batches: initialBatches, nodes: preflight(), eligible: true, requests: [] as Call[], plans: [] as BatchDeployPlan[], handlers: new Map<string, Handler>(), console: [] as string[], errors: [] as string[] }
   page.on('console', m => control.console.push(m.text()))
   page.on('pageerror', e => control.errors.push(e.message))
@@ -58,6 +57,7 @@ async function api(page: Page, initial = state(), initialBatches: BatchDeployBat
   })
   await page.goto('/')
   await expect(page.getByTestId('language-toggle')).toBeVisible()
+  if (initial.assets.length >= 2) await page.getByTestId('machine-targets-all').click()
   return control
 }
 type Control = Awaited<ReturnType<typeof api>>
@@ -68,9 +68,13 @@ async function choose(page: Page, id: string, label: string | RegExp) {
   await page.getByRole('option', { name: label, exact: typeof label === 'string' }).click()
 }
 async function select(page: Page) {
-  await page.getByTestId('batch-open').click()
+  await page.getByTestId('phase-deploy').getByRole('button').click()
   await choose(page, 'batch-image-select', 'image-A')
-  await page.getByTestId('batch-node-node-A').click()
+  const boxA = page.getByTestId('batch-node-node-A').getByRole('checkbox')
+  const boxB = page.getByTestId('batch-node-node-B').getByRole('checkbox')
+  await expect(boxA).toBeEnabled()
+  if (!(await boxA.isChecked())) await page.getByTestId('batch-node-node-A').click()
+  if ((await boxB.isEnabled()) && (await boxB.isChecked())) await page.getByTestId('batch-node-node-B').click()
 }
 async function freeze(page: Page) {
   await select(page)
@@ -95,7 +99,7 @@ test.describe('01 feature gate', () => {
     const s = state(); s.capabilities.batchDeploy = enabled
     const c = await api(page, s, [batch()])
     await page.clock.runFor(12000)
-    await expect(page.getByTestId('batch-open')).toHaveCount(0)
+    await expect(page.getByTestId('phase-deploy').getByRole('button')).toBeDisabled()
     await expect(page.getByTestId('batch-board')).toHaveCount(0)
     expect(c.requests.filter(r => r.path.startsWith('batch-deploy/'))).toEqual([])
   })
@@ -222,7 +226,9 @@ test('06 exact confirmation payload, double click sends once, successful send bu
   release(); await expect(page.getByTestId('batch-dialog')).not.toBeVisible()
   expect(await page.evaluate(() => JSON.stringify({ local: { ...localStorage }, session: { ...sessionStorage }, url: location.href }))).not.toContain('SYN-TEMPLATE-SECRET-44')
   expect(c.console.join('\n')).not.toContain('SYN-TEMPLATE-SECRET-44')
-  await page.getByTestId('batch-open').click()
+  await page.getByTestId('machine-targets-all').click()
+  await page.getByTestId('phase-deploy').getByRole('button').click()
+  await expect(page.getByTestId('batch-dialog')).toBeVisible()
   await expect(input(page, 'batch-template')).toHaveValue(TEMPLATE)
   expect(c.errors).toEqual([])
 })
@@ -249,7 +255,9 @@ test('07 successful send removes a user-edited template from the next dialog and
   await input(page, 'batch-template').fill(secret)
   await page.getByTestId('batch-plan-create').click(); await consent(page); await page.getByTestId('batch-confirm-submit').click()
   await expect(page.getByTestId('batch-dialog')).not.toBeVisible()
-  await page.getByTestId('batch-open').click()
+  await page.getByTestId('machine-targets-all').click()
+  await page.getByTestId('phase-deploy').getByRole('button').click()
+  await expect(page.getByTestId('batch-dialog')).toBeVisible()
   await expect(input(page, 'batch-template')).toHaveValue(TEMPLATE)
   const persisted = await page.evaluate(() => JSON.stringify([{ ...localStorage }, { ...sessionStorage }, location.href]))
   expect(persisted).not.toContain('SYN-EPHEMERAL-TEMPLATE-44'); expect(c.console.join('\n')).not.toContain('SYN-EPHEMERAL-TEMPLATE-44')
@@ -338,7 +346,8 @@ test('11 dispatch-disabled confirmed notice and hardware-disabled writes', async
   const c = await api(page, s, [batch('confirmed')])
   await expect(page.getByTestId('batch-dispatch-disabled-notice')).toContainText('派發功能未開啟')
   await expect(page.getByTestId('batch-dispatch-not-started-notice')).toHaveCount(0)
-  for (const id of ['batch-open','batch-cancel','batch-reconcile','batch-close']) await expect(page.getByTestId(id)).toBeDisabled()
+  await expect(page.getByTestId('phase-deploy').getByRole('button')).toBeDisabled()
+  for (const id of ['batch-cancel','batch-reconcile','batch-close']) await expect(page.getByTestId(id)).toBeDisabled()
   expect(c.requests.filter(r => r.path.startsWith('batch-deploy/') && r.body)).toHaveLength(0)
 })
 
@@ -351,7 +360,8 @@ test('11 dispatch enabled but still confirmed tells the operator it did not star
 test('11 hardware disabled also prevents otherwise available recovery writes', async ({ page }) => {
   const s = state(); s.capabilities.hardwareEnabled = false
   const c = await api(page, s, [batch()])
-  for (const id of ['batch-open','batch-cancel','batch-reconcile','batch-close']) await expect(page.getByTestId(id)).toBeDisabled()
+  await expect(page.getByTestId('phase-deploy').getByRole('button')).toBeDisabled()
+  for (const id of ['batch-cancel','batch-reconcile','batch-close']) await expect(page.getByTestId(id)).toBeDisabled()
   await expect(page.getByTestId('batch-board')).toContainText('操作服務未啟用')
   expect(c.requests.filter(r => r.path.startsWith('batch-deploy/') && r.body)).toHaveLength(0)
 })
@@ -473,10 +483,11 @@ test('14 mobile 390px selection, frozen confirmation and board have no horizonta
 test('select all checks every eligible machine only and toggles off', async ({ page }) => {
   const c = await api(page)
   c.nodes[1]!.eligible = false; c.nodes[1]!.reasons = [{ code: 'NODE_NOT_READY', message: 'not ready' }]
-  await page.getByTestId('batch-open').click()
+  await page.getByTestId('phase-deploy').getByRole('button').click()
   await choose(page, 'batch-image-select', 'image-A')
   const all = page.getByTestId('batch-select-all')
   await expect(all).toContainText('1')
+  if (await all.getByRole('checkbox').isChecked()) await all.click()
   await all.click()
   await expect(page.getByTestId('batch-node-node-A').getByRole('checkbox')).toBeChecked()
   await expect(page.getByTestId('batch-node-node-B').getByRole('checkbox')).not.toBeChecked()

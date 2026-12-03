@@ -21,7 +21,7 @@ import { isBmcVideo } from './hardware'
 // same stage again (stage.retryOf, still gated by enabled/reason); the operator
 // then walks the normal prepare -> confirm path, which yields a new plan and a
 // new job. The original job record and any partial effects stay as they are.
-import { computed, h, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, h, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox, ElNotification, type NotificationHandle } from 'element-plus'
 import { tr, locale, setLocale } from './i18n'
 import { theme, toggleTheme } from './theme'
@@ -96,7 +96,14 @@ async function onSelectMachine(id:string) {
   if(switchBusy.value)return
   ++reconcileEpoch
   busy.value=true;stopPolling();registrationOpen.value=false;configEditorOpen.value=false;confirmOpen.value=false;acceptOpen.value=false;confirmPlan.value=null
-  try{state.value=await demoApi.selectNode(id);selectedAssetId.value=id;selectedImageId.value='';actionError.value='';awaitingState.value=false;schedulePoll()}
+  const previousId=activeAssetId.value
+  try{
+    state.value=await demoApi.selectNode(id);selectedAssetId.value=id;selectedImageId.value='';actionError.value='';awaitingState.value=false
+    // A work set holding only the previously viewed machine was the implicit
+    // single target; let it follow the new view instead of pointing elsewhere.
+    if(previousId&&previousId!==id&&batchWorkset.value.length===1&&batchWorkset.value[0]===previousId)writeBatchWorkset([])
+    schedulePoll()
+  }
   catch(error){actionError.value=error instanceof Error?error.message:tr('無法切換節點')}
   finally{busy.value=false;schedulePoll()}
 }
@@ -253,12 +260,10 @@ async function viewJobAlert(target: JobAlertPayload['target'], close?: () => voi
 
   if (target.kind === 'batch') {
     if (batchAnyEnabled.value) {
-      if (batchMode.value === 'auto' && !visibleBatches.value.some(b => b.batchId === target.batchId)) {
-        batchMode.value = 'manual'
-      }
-      activeTab.value = 'batch'
+      activeTab.value = 'flow'
       focusedBatchId.value = target.batchId
       focusedBatchSeq.value += 1
+      scrollToBatchProgress()
     }
     close?.()
     return
@@ -266,10 +271,8 @@ async function viewJobAlert(target: JobAlertPayload['target'], close?: () => voi
 
   if (target.kind === 'auto_deploy') {
     if (batchAnyEnabled.value) {
-      if (batchAutoDeployEnabled.value) {
-        batchMode.value = 'auto'
-      }
-      activeTab.value = 'batch'
+      activeTab.value = 'flow'
+      scrollToBatchProgress()
     }
     close?.()
   }
@@ -478,6 +481,7 @@ async function onStartCycle() {
 const storageApproval=computed(()=>state.value?.storageApproval)
 async function onApproveStorage(){
   if(operationTargets.value.length>=2){await openBatchDialog(APPROVE_BATCH_DIALOG,operationTargets.value);return}
+  if(warnTargetMismatch())return
   const s=state.value
   if(!s||!operationalView.value||anyBusy.value||runningJob(s)||!s.storageApproval?.eligible)return
   busy.value=true;actionError.value=''
@@ -550,34 +554,28 @@ function stopPolling() {
 
 /* ---------- W-16 / W-17 batch deploy, inspect, ready & prepare state & polling ---------- */
 const BATCH_POLL_MS = 3000
-/* ---------- S5: one table drives the batch toolbar, dialogs and capability gates ---------- */
+/* ---------- S5/D3: one table drives batch dialogs and capability gates ---------- */
 type BatchDialogId =
   | 'batchPrepare' | 'batchInspect' | 'batchApprove' | 'batchErase' | 'batchIp' | 'batchReady'
   | 'batchDeploy' | 'batchAccept' | 'batchRecycle' | 'batchCycle' | 'batchAutoDeploy'
 interface BatchStepDef {
   id: BatchDialogId
   capability: keyof DemoState['capabilities']
-  step?: number
-  testId?: string // toolbar button; the auto-deploy entry has its own primary button
-  label?: string
-  ariaLabel?: string
-  title?: string
-  autoMode?: boolean // also shown in auto mode: 7, 8 and new cycle (Q3 setup buttons removed by operator decision)
-  countsForTab?: boolean // keeps the batch tab visible on its own
+  countsForTab?: boolean // enables batch progress & polling when capability is on
   loadsCatalog?: boolean // needs the image list and default ConfigDrive template
   local?: boolean // synchronous local write: closing refreshes state instead of a batch run
 }
 const BATCH_STEPS: BatchStepDef[] = [
-  { id: 'batchPrepare', capability: 'batchPrepare', step: 2, testId: 'batch-prepare-open', label: '批次回收至可管理', ariaLabel: '第 2 步：批次回收至可管理', title: '第 2 步：把機器退回 manageable；已部署的機器請用批次退役回收', countsForTab: true },
-  { id: 'batchInspect', capability: 'batchInspect', step: 3, testId: 'batch-inspect-open', label: '批次盤點', ariaLabel: '第 3 步：批次盤點', title: '第 3 步：批次盤點', countsForTab: true },
-  { id: 'batchApprove', capability: 'batchApprove', testId: 'batch-approve-open', label: '3b 批次磁碟核定', ariaLabel: '3b 批次磁碟核定（非編號生命週期步驟）', title: '3b 批次磁碟核定：把每台本次盤點的完整磁碟集合寫入核定紀錄；不擦除、不開關機', local: true },
-  { id: 'batchErase', capability: 'batchErase', step: 4, testId: 'batch-erase-open', label: '批次擦除', ariaLabel: '第 4 步：批次擦除', title: '第 4 步：批次擦除', countsForTab: true },
-  { id: 'batchIp', capability: 'batchIp', testId: 'batch-ip-open', label: '批次設定部署 IP', ariaLabel: '批次設定部署 IP（非生命週期步驟）', title: '批次設定部署 IP（不重擦、不重新盤點；改 IP 後需重新做網路準備）' },
-  { id: 'batchReady', capability: 'batchReady', step: 5, testId: 'batch-ready-open', label: '批次網路準備', ariaLabel: '第 5 步：批次網路準備', title: '第 5 步：批次網路準備', countsForTab: true },
-  { id: 'batchDeploy', capability: 'batchDeploy', step: 6, testId: 'batch-open', label: '批次部署', ariaLabel: '第 6 步：批次部署', title: '第 6 步：批次部署', countsForTab: true, loadsCatalog: true },
-  { id: 'batchAccept', capability: 'batchAccept', step: 7, testId: 'batch-accept-open', label: '批次驗收', ariaLabel: '第 7 步：批次驗收', title: '第 7 步：批次驗收', autoMode: true, countsForTab: true, local: true },
-  { id: 'batchRecycle', capability: 'batchRecycle', step: 8, testId: 'batch-recycle-open', label: '批次退役回收', ariaLabel: '第 8 步：批次退役回收', title: '第 8 步：批次退役回收', autoMode: true, countsForTab: true },
-  { id: 'batchCycle', capability: 'batchCycle', testId: 'batch-cycle-open', label: '批次開始新一輪', ariaLabel: '批次開始新一輪', title: '開始新一輪生命週期流程', autoMode: true, countsForTab: true, local: true },
+  { id: 'batchPrepare', capability: 'batchPrepare', countsForTab: true },
+  { id: 'batchInspect', capability: 'batchInspect', countsForTab: true },
+  { id: 'batchApprove', capability: 'batchApprove', local: true },
+  { id: 'batchErase', capability: 'batchErase', countsForTab: true },
+  { id: 'batchIp', capability: 'batchIp' },
+  { id: 'batchReady', capability: 'batchReady', countsForTab: true },
+  { id: 'batchDeploy', capability: 'batchDeploy', countsForTab: true, loadsCatalog: true },
+  { id: 'batchAccept', capability: 'batchAccept', countsForTab: true, local: true },
+  { id: 'batchRecycle', capability: 'batchRecycle', countsForTab: true },
+  { id: 'batchCycle', capability: 'batchCycle', countsForTab: true, local: true },
   { id: 'batchAutoDeploy', capability: 'batchAutoDeploy', countsForTab: true, loadsCatalog: true },
 ]
 const batchCaps = computed(() => Object.fromEntries(
@@ -604,6 +602,16 @@ const operationTargets = computed<string[]>(() => {
   }
   return activeAssetId.value ? [activeAssetId.value] : []
 })
+// One ticked machine that is not the viewed one: the single-machine buttons
+// would act on the viewed machine, so they refuse until the view matches.
+const singleTargetMismatch = computed(() =>
+  operationTargets.value.length === 1 && operationTargets.value[0] !== activeAssetId.value,
+)
+function warnTargetMismatch(): boolean {
+  if (!singleTargetMismatch.value) return false
+  ElMessage.warning(tr('勾選的那台不是目前檢視的機器；請先切換檢視到該機器，或勾選兩台以上改走批次。'))
+  return true
+}
 const stageBatchCaps = computed<Partial<Record<ActionId, boolean>>>(() => {
   const caps: Partial<Record<ActionId, boolean>> = {}
   for (const [actionId, dialogId] of Object.entries(ACTION_TO_BATCH_DIALOG) as Array<[ActionId, BatchDialogId]>) {
@@ -630,29 +638,6 @@ try {
 } catch { /* ignore */ }
 const activeAutoChain = ref<BatchAutoDeployStatus | null>(null)
 
-/* ---------- Batch Mode Toggle (Full Auto / Manual) ---------- */
-const BATCH_MODE_STORAGE_KEY = 'aidc_batch_operation_mode'
-type BatchOperationMode = 'auto' | 'manual'
-function readStoredBatchMode(): BatchOperationMode {
-  try {
-    const raw = localStorage.getItem(BATCH_MODE_STORAGE_KEY)
-    if (raw === 'auto' || raw === 'manual') return raw
-  } catch { /* ignore */ }
-  return 'auto'
-}
-const batchModePref = ref<BatchOperationMode>(readStoredBatchMode())
-const batchMode = computed<BatchOperationMode>({
-  get: () => (batchAutoDeployEnabled.value ? batchModePref.value : 'manual'),
-  set: (val: BatchOperationMode) => {
-    if (val === 'auto' || val === 'manual') {
-      batchModePref.value = val
-      try {
-        localStorage.setItem(BATCH_MODE_STORAGE_KEY, val)
-      } catch { /* ignore */ }
-    }
-  },
-})
-
 const UNFINISHED_BATCH_STATUSES: BatchDeployBatch['status'][] = [
   'confirmed',
   'dispatching',
@@ -667,26 +652,76 @@ const hasUnfinishedAutoChain = computed(() => {
   if (!activeAutoChain.value) return Boolean(activeAutoChainId.value)
   return activeAutoChain.value.phase === 'running'
 })
-const autoChainBatchIds = computed(() => {
-  const ids = new Set<string>()
-  for (const step of activeAutoChain.value?.steps ?? []) {
-    if (step.batchId) ids.add(step.batchId)
-  }
-  return ids
-})
-const visibleBatches = computed(() => {
-  if (!batchAutoDeployEnabled.value || batchMode.value === 'manual') {
-    return batches.value
-  }
-  return batches.value.filter(
-    b => !autoChainBatchIds.value.has(b.batchId) && UNFINISHED_BATCH_STATUSES.includes(b.status),
-  )
-})
+const visibleBatches = computed(() => batches.value)
 const showAutoDeployProgress = computed(() =>
-  batchAnyEnabled.value
-  && Boolean(activeAutoChain.value)
-  && (batchMode.value === 'auto' || activeAutoChain.value!.phase === 'running'),
+  batchAnyEnabled.value && Boolean(activeAutoChain.value),
 )
+
+/* ---------- D3: board next-step focus & deep-link scroll ---------- */
+type HighlightTarget = ActionId | 'approve' | 'ip' | 'cycle'
+const DIALOG_TO_HIGHLIGHT: Partial<Record<BatchDialogId, HighlightTarget>> = {
+  batchPrepare: 'prepare',
+  batchInspect: 'inspect',
+  batchApprove: 'approve',
+  batchErase: 'erase',
+  batchIp: 'ip',
+  batchReady: 'ready',
+  batchDeploy: 'deploy',
+  batchAccept: 'accept',
+  batchRecycle: 'recycle',
+  batchCycle: 'cycle',
+}
+const highlightedStep = ref<HighlightTarget | null>(null)
+const highlightedFlowStage = computed<ActionId | null>(() => {
+  const target = highlightedStep.value
+  if (!target || target === 'approve' || target === 'ip' || target === 'cycle') return null
+  return target
+})
+let highlightTimer: number | null = null
+const batchProgressEl = ref<HTMLElement | null>(null)
+
+function scrollToBatchProgress() {
+  void nextTick(() => {
+    batchProgressEl.value?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
+  })
+}
+
+// D3: clicking "next step" on a completed batch writes succeeded machines to the
+// workset and scrolls/highlights the corresponding lifecycle step without opening a dialog.
+// A single succeeded machine that is not the one on screen becomes the viewed
+// machine first: with one target the step buttons act on the viewed machine.
+async function onBatchNextStep(dialog: BatchDialogId, nodeUuids: string[]) {
+  const only = nodeUuids.length === 1 ? nodeUuids[0] : undefined
+  if (only && only !== activeAssetId.value) {
+    await onSelectMachine(only)
+    if (activeAssetId.value !== only) return // switch failed: do not tick a machine the buttons would not act on
+  }
+  writeBatchWorkset(nodeUuids)
+  const target = DIALOG_TO_HIGHLIGHT[dialog] ?? null
+  highlightedStep.value = target
+  if (highlightTimer !== null) {
+    window.clearTimeout(highlightTimer)
+    highlightTimer = null
+  }
+  if (target) {
+    highlightTimer = window.setTimeout(() => {
+      highlightedStep.value = null
+      highlightTimer = null
+    }, 2500)
+  }
+  activeTab.value = 'flow'
+  void nextTick(() => {
+    if (typeof document === 'undefined' || !target) return
+    const selector = target === 'approve'
+      ? '[data-testid="flow-batch-approve"], [data-testid="storage-approval"], [data-testid="next-action-approve"]'
+      : target === 'ip'
+        ? '[data-testid="flow-batch-ip"]'
+        : target === 'cycle'
+          ? '[data-testid="flow-batch-cycle"], [data-testid="start-cycle"]'
+          : `[data-testid="phase-${target}"]`
+    document.querySelector(selector)?.scrollIntoView?.({ behavior: 'smooth', block: 'center' })
+  })
+}
 const hasBlockingBatch = computed(() =>
   batches.value.some(b => ['dispatching', 'draining', 'paused_restart', 'needs_reconciliation'].includes(b.status))
   || state.value?.batchBlocked === true,
@@ -809,21 +844,6 @@ async function onBatchSelectNode(nodeUuid: string) {
   await onSelectMachine(nodeUuid)
   activeTab.value = 'flow'
 }
-
-const visibleBatchActionButtons = computed(() =>
-  BATCH_STEPS
-    .filter(step => step.testId && (batchMode.value !== 'auto' || step.autoMode))
-    .map(step => ({
-      id: step.id,
-      step: step.step,
-      testId: step.testId!,
-      label: tr(step.label!),
-      ariaLabel: tr(step.ariaLabel!),
-      title: tr(step.title!),
-      enabled: batchCaps.value[step.id],
-      onClick: () => { void openBatchDialog(step.id) },
-    })),
-)
 
 async function onBatchSubmitted(_batchId: string) {
   activeBatchDialog.value = null
@@ -978,6 +998,10 @@ onBeforeUnmount(() => {
   stopPolling()
   stopBatchPolling()
   stopAutoRefresh()
+  if (highlightTimer !== null) {
+    window.clearTimeout(highlightTimer)
+    highlightTimer = null
+  }
   document.removeEventListener('visibilitychange', onVisibilityChange)
   backgroundAlertLevel.value = 'none'
   syncDocumentTitle()
@@ -1144,6 +1168,7 @@ async function onAct(id: ActionId) {
     if (batchId) await openBatchDialog(batchId, operationTargets.value)
     return
   }
+  if (warnTargetMismatch()) return
   if (!operationalView.value) return // preview-only selection: nothing may be sent
   if (anyBusy.value || runningJob(s)) return
   if (id === 'deploy') {
@@ -1466,17 +1491,17 @@ async function onSaveAsset(assetId: string, metadata: AssetMetadata) {
 }
 
 /* ---------- tabs ---------- */
-type TabId = 'flow' | 'burnin' | 'batch' | 'kvm' | 'configdrive' | 'images' | 'network' | 'asset'
+type TabId = 'flow' | 'burnin' | 'kvm' | 'configdrive' | 'images' | 'network' | 'asset'
 const TAB_KEY = 'aidc-demo-tab'
-const tabIds: TabId[] = ['flow', 'burnin', 'batch', 'kvm', 'configdrive', 'images', 'network', 'asset']
+const tabIds: TabId[] = ['flow', 'burnin', 'kvm', 'configdrive', 'images', 'network', 'asset']
 // The open tab survives a reload within this browser tab; storage may be unavailable.
 function storedTab(): TabId {
   try { const v = sessionStorage.getItem(TAB_KEY) as TabId | null; return v && tabIds.includes(v) ? v : 'flow' } catch { return 'flow' }
 }
 const activeTab = ref<TabId>(storedTab())
 watch(activeTab, tab => { try { sessionStorage.setItem(TAB_KEY, tab) } catch { /* not persisted */ } })
-// Batch, image, deploy-network and asset-record tabs are not about the operated machine.
-const showMachineCard = computed(() => !['batch', 'images', 'network', 'asset'].includes(activeTab.value))
+// Image, deploy-network and asset-record tabs are not about the operated machine.
+const showMachineCard = computed(() => !['images', 'network', 'asset'].includes(activeTab.value))
 const CARD_KEY = 'aidc-demo-machine-card'
 function storedCardOpen(): boolean { try { return localStorage.getItem(CARD_KEY) !== 'collapsed' } catch { return true } }
 const machineCardOpen = ref(storedCardOpen())
@@ -1484,16 +1509,12 @@ watch(machineCardOpen, open => { try { localStorage.setItem(CARD_KEY, open ? 'op
 const tabSources: Array<{ id: TabId; label: string }> = [
   { id: 'flow', label: '生命週期流程' },
   { id: 'burnin', label: 'GPU 跑測' },
-  { id: 'batch', label: '批次操作' },
   { id: 'kvm', label: 'KVM 主控台' },
   { id: 'configdrive', label: 'ConfigDrive' },
   { id: 'images', label: '映像' },
   { id: 'network', label: '部署網路' },
   { id: 'asset', label: '機器入庫資訊' },
 ]
-// Recomputed when the UI language changes.
-// The batch tab exists only while a batch feature is enabled.
-const tabs = computed(() => tabSources.filter(tab => tab.id !== 'batch' || batchAnyEnabled.value).map(tab => ({ ...tab, label: tr(tab.label) })))
 
 const SIDEBAR_KEY = 'aidc-demo-sidebar-collapsed'
 function storedSidebarCollapsed(): boolean {
@@ -1516,8 +1537,6 @@ const machineGroupTabs = computed(() =>
 const assetGroupTabs = computed(() =>
   tabSources.filter(t => assetTabIds.includes(t.id)).map(t => ({ ...t, label: tr(t.label) }))
 )
-// Only once state is loaded: before that the capability is simply not known yet.
-watch(() => !!state.value && !batchAnyEnabled.value && activeTab.value === 'batch', leave => { if (leave) activeTab.value = 'flow' }, { immediate: true })
 // The language button names the language it switches to, in that language.
 function toggleLanguage() { setLocale(locale.value === 'en' ? 'zh-TW' : 'en') }
 
@@ -1633,29 +1652,6 @@ function fmtDiskSize(bytes: number): string {
                 <path d="M14 3v5h5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
               </svg>
               <span class="label">{{ tab.label }}</span>
-            </button>
-          </div>
-
-          <!-- Group 2: 批次 (only when batchAnyEnabled is true) -->
-          <div v-if="batchAnyEnabled" class="sidebar-group">
-            <div class="group-title"><span>{{ tr('批次') }}</span></div>
-            <button
-              class="sidebar-item"
-              :class="{ 'is-active': activeTab === 'batch' }"
-              data-testid="tab-batch"
-              role="tab"
-              :aria-selected="activeTab === 'batch'"
-              type="button"
-              @click="activeTab = 'batch'"
-            >
-              <svg viewBox="0 0 24 24" class="tab-icon" aria-hidden="true">
-                <rect x="3" y="4" width="7" height="7" rx="1.5" stroke="currentColor" stroke-width="2"/>
-                <rect x="14" y="4" width="7" height="7" rx="1.5" stroke="currentColor" stroke-width="2"/>
-                <rect x="3" y="13" width="7" height="7" rx="1.5" stroke="currentColor" stroke-width="2"/>
-                <rect x="14" y="13" width="7" height="7" rx="1.5" stroke="currentColor" stroke-width="2"/>
-              </svg>
-              <span class="label">{{ tr('批次操作') }}</span>
-              <span v-if="batches.length" class="count">{{ batches.length }}</span>
             </button>
           </div>
 
@@ -1959,7 +1955,7 @@ function fmtDiskSize(bytes: number): string {
           <el-button data-testid="registration-retry" :disabled="busy||refreshing||savingAsset||!!runningJob(state)" @click="onRetryRegistration">{{ tr('重新核對並準備重試') }}</el-button>
           <p v-if="state.connection.error">{{ tr('目前核對結果：') }}{{state.connection.error}}</p>
         </el-alert>
-        <section v-if="operationalView && storageApproval?.required" class="panel-card" data-testid="storage-approval">
+        <section v-if="operationalView && storageApproval?.required" class="panel-card" :class="{ 'is-highlighted': highlightedStep === 'approve' }" :data-highlighted="highlightedStep === 'approve' ? 'true' : undefined" data-testid="storage-approval">
           <div class="panel-head"><h3>{{ tr('核定此機器的磁碟') }}</h3></div>
           <p>{{ tr('擦除、RAID 與部署只會使用這台機器本次盤點回報的完整磁碟集合；核定後才開放第 4 步。擦除永遠涵蓋全部已核定磁碟，RAID／部署目標在各步驟另行選擇。') }}</p>
           <p class="op-note approval-meta">{{ tr('盤點時間：{time}　·　共 {count} 顆磁碟',{time:fmtTime(storageApproval.inventoryCapturedAt),count:storageApproval.disks.length}) }}</p>
@@ -1993,7 +1989,7 @@ function fmtDiskSize(bytes: number): string {
           <strong>{{ tr('第 {number} 輪生命週期',{number:state.cycle.number}) }}</strong>
           <p v-if="state.cycle.decommissioned" data-testid="cycle-decommissioned">{{ tr('已完成退出前整理；這台機器不再開始新一輪。請到機器資訊按「刪除機器」移除，要再使用須重新入庫。') }}</p>
           <p v-else-if="state.cycle.canStartNext">{{ tr('本輪已完成退役回收入池，可以開始下一輪；若機器要退出，改做第 9 步「退出並刪除機器」。') }}</p>
-          <el-button v-if="state.cycle.canStartNext" type="primary" data-testid="start-cycle" :disabled="anyBusy || !!runningJob(state)" @click="onStartCycle">{{ tr('開始新一輪生命週期') }}</el-button>
+          <el-button v-if="state.cycle.canStartNext" type="primary" data-testid="start-cycle" :class="{ 'is-highlighted': highlightedStep === 'cycle' }" :data-highlighted="highlightedStep === 'cycle' ? 'true' : undefined" :disabled="anyBusy || !!runningJob(state)" @click="onStartCycle">{{ tr('開始新一輪生命週期') }}</el-button>
           <div v-else-if="!state.capabilities.inventoryOnly&&hasCurrentDeployment">
             <p>{{ tr('系統已部署；開始下一輪前，需先完成第 8 步「退役與回收入池」，不能直接清空本輪紀錄。') }}</p>
             <el-button data-testid="prepare-next-cycle" :disabled="anyBusy||!state.stages.find(s=>s.id==='recycle')?.enabled" @click="onAct('recycle')">{{ tr('準備下一輪：先退役回收') }}</el-button>
@@ -2008,31 +2004,74 @@ function fmtDiskSize(bytes: number): string {
           {{ tr('此機器尚未接入操作服務。') }}
         </p>
         <div
-          v-if="operationTargets.length >= 2 && (batchCaps.batchIp || batchCaps.batchCycle)"
-          class="flow-multi-secondary"
-          data-testid="flow-multi-secondary"
+          v-if="(batchAutoDeployEnabled && state.assets.length >= 1) || (operationTargets.length >= 2 && (batchCaps.batchApprove || batchCaps.batchIp || batchCaps.batchCycle))"
+          class="flow-batch-bar"
+          data-testid="flow-batch-bar"
         >
           <el-button
-            v-if="batchCaps.batchIp"
-            size="small"
-            plain
-            data-testid="flow-batch-ip"
+            v-if="batchAutoDeployEnabled && state.assets.length >= 1"
+            type="primary"
+            class="flow-run-all-btn"
+            data-testid="flow-run-all"
             :disabled="anyBusy || !state.capabilities.hardwareEnabled"
-            @click="openBatchDialog('batchIp', operationTargets)"
+            :title="tr('從盤點、擦除、選用設定 IP、網路準備到部署一次確認全自動完成')"
+            @click="openBatchDialog('batchAutoDeploy', operationTargets)"
           >
-            {{ tr('{label}（{count} 台）', { label: tr('設定部署 IP'), count: operationTargets.length }) }}
+            {{ tr('一次跑完：盤點 → 部署（{count} 台）', { count: operationTargets.length }) }}
           </el-button>
           <el-button
-            v-if="batchCaps.batchCycle"
+            v-if="operationTargets.length >= 2 && batchCaps.batchApprove"
             size="small"
             plain
-            data-testid="flow-batch-cycle"
+            :class="{ 'is-highlighted': highlightedStep === 'approve' }"
+            :data-highlighted="highlightedStep === 'approve' ? 'true' : undefined"
+            data-testid="flow-batch-approve"
             :disabled="anyBusy || !state.capabilities.hardwareEnabled"
-            @click="openBatchDialog('batchCycle', operationTargets)"
+            @click="openBatchDialog('batchApprove', operationTargets)"
           >
-            {{ tr('{label}（{count} 台）', { label: tr('開始新一輪'), count: operationTargets.length }) }}
+            {{ tr('{label}（{count} 台）', { label: tr('3b 磁碟核定'), count: operationTargets.length }) }}
           </el-button>
+          <div
+            v-if="operationTargets.length >= 2 && (batchCaps.batchIp || batchCaps.batchCycle)"
+            class="flow-multi-secondary"
+            data-testid="flow-multi-secondary"
+          >
+            <el-button
+              v-if="batchCaps.batchIp"
+              size="small"
+              plain
+              :class="{ 'is-highlighted': highlightedStep === 'ip' }"
+              :data-highlighted="highlightedStep === 'ip' ? 'true' : undefined"
+              data-testid="flow-batch-ip"
+              :disabled="anyBusy || !state.capabilities.hardwareEnabled"
+              @click="openBatchDialog('batchIp', operationTargets)"
+            >
+              {{ tr('{label}（{count} 台）', { label: tr('設定部署 IP'), count: operationTargets.length }) }}
+            </el-button>
+            <el-button
+              v-if="batchCaps.batchCycle"
+              size="small"
+              plain
+              :class="{ 'is-highlighted': highlightedStep === 'cycle' }"
+              :data-highlighted="highlightedStep === 'cycle' ? 'true' : undefined"
+              data-testid="flow-batch-cycle"
+              :disabled="anyBusy || !state.capabilities.hardwareEnabled"
+              @click="openBatchDialog('batchCycle', operationTargets)"
+            >
+              {{ tr('{label}（{count} 台）', { label: tr('開始新一輪'), count: operationTargets.length }) }}
+            </el-button>
+          </div>
         </div>
+        <p v-if="singleTargetMismatch" class="op-note flow-note" data-testid="flow-target-mismatch">
+          {{ tr('勾選的那台不是目前檢視的機器；請先切換檢視到該機器，或勾選兩台以上改走批次。') }}
+        </p>
+        <p
+          v-if="batchAnyEnabled && !state.capabilities.hardwareEnabled && (batchAutoDeployEnabled || operationTargets.length >= 2)"
+          class="op-note flow-note"
+          data-testid="batch-open-disabled-reason"
+        >
+          {{ tr('操作服務尚未啟用（唯讀模式），批次操作已停用。') }}
+        </p>
         <FlowPanel
           :stages="flowStages"
           :active-job="operationalView ? latestJob : null"
@@ -2045,9 +2084,45 @@ function fmtDiskSize(bytes: number): string {
           :batch-capabilities="stageBatchCaps"
           :approve-batch-enabled="batchCaps.batchApprove"
           :batch-busy="anyBusy || !state.capabilities.hardwareEnabled"
+          :highlighted-stage="highlightedFlowStage"
           @act="onAct"
           @approve="onApproveStorage"
         />
+        <div
+          v-if="batchAnyEnabled && ((showAutoDeployProgress && activeAutoChain) || visibleBatches.length)"
+          ref="batchProgressEl"
+          class="flow-progress-section"
+          data-testid="flow-progress-section"
+        >
+          <BatchAutoDeployProgress
+            v-if="showAutoDeployProgress && activeAutoChain"
+            :chain="activeAutoChain"
+            :assets="state.assets"
+            :batches="batches"
+            :batch-dispatch-enabled="batchDispatchEnabled"
+            :hardware-enabled="state.capabilities.hardwareEnabled"
+            :busy="switchBusy || anyBusy"
+            :accept-enabled="batchCaps.batchAccept"
+            @cancel="onCancelAutoChain"
+            @batch-updated="onBatchUpdated"
+            @select-node="onBatchSelectNode"
+            @dismiss="onDismissAutoChain"
+            @next-accept="ids => onBatchNextStep('batchAccept', ids)"
+          />
+          <BatchProgressBoard
+            v-if="visibleBatches.length"
+            :batches="visibleBatches"
+            :batch-dispatch-enabled="batchDispatchEnabled"
+            :hardware-enabled="state.capabilities.hardwareEnabled"
+            :busy="switchBusy"
+            :focus-batch-id="focusedBatchId"
+            :focus-request="focusedBatchSeq"
+            :available-dialogs="availableBatchDialogs"
+            @updated="onBatchUpdated"
+            @select-node="onBatchSelectNode"
+            @next-step="p => onBatchNextStep(p.dialog as BatchDialogId, p.nodeUuids)"
+          />
+        </div>
         <details v-if="operationalView && state.jobs.length" class="panel-card job-history-card" data-testid="job-history">
           <summary class="job-history-summary">{{ tr('工作紀錄（{count}）',{count:state.jobs.length}) }}</summary>
           <div class="job-history-list">
@@ -2085,91 +2160,6 @@ function fmtDiskSize(bytes: number): string {
         <div v-if="machine && !state.noNodes && operationalView && burninJob" class="burnin-job-log" data-testid="burnin-job-log">
           <JobLogPanel :job="burninJob" :os-accepted="osAccepted" compact />
         </div>
-      </section>
-
-      <!-- Batch operations: entries and the board live only in this tab -->
-      <section v-if="batchAnyEnabled" v-show="activeTab === 'batch'" role="tabpanel">
-        <section class="panel-card">
-          <div class="panel-head">
-            <h3>{{ tr('批次操作') }}</h3>
-            <el-radio-group
-              v-if="batchAutoDeployEnabled"
-              v-model="batchMode"
-              size="small"
-              class="batch-mode-toggle"
-              data-testid="batch-mode-toggle"
-              :aria-label="tr('批次操作模式')"
-            >
-              <el-radio-button value="auto" data-testid="batch-mode-auto">{{ tr('全自動') }}</el-radio-button>
-              <el-radio-button value="manual" data-testid="batch-mode-manual">{{ tr('手動') }}</el-radio-button>
-            </el-radio-group>
-          </div>
-          <div class="head-actions batch-actions-row" data-testid="batch-actions">
-            <template v-if="batchMode === 'auto'">
-              <el-button
-                v-if="batchAutoDeployEnabled && state.assets.length >= 1"
-                type="primary"
-                class="batch-auto-deploy-btn"
-                data-testid="batch-auto-deploy-open"
-                :disabled="anyBusy || !state.capabilities.hardwareEnabled"
-                :aria-label="tr('全自動部署')"
-                :title="tr('從盤點、擦除、選用設定 IP、網路準備到部署一次確認全自動完成')"
-                @click="openBatchDialog('batchAutoDeploy')"
-              >
-                <span>{{ tr('全自動部署') }}</span>
-              </el-button>
-              <span
-                v-if="batchAutoDeployEnabled && state.assets.length >= 1 && visibleBatchActionButtons.some(b => b.enabled)"
-                class="batch-auto-divider"
-                aria-hidden="true"
-              />
-            </template>
-            <template v-for="btn in visibleBatchActionButtons" :key="btn.id">
-              <el-button
-                v-if="btn.enabled && state.assets.length >= 1"
-                type="primary"
-                plain
-                :data-testid="btn.testId"
-                :disabled="anyBusy || !state.capabilities.hardwareEnabled"
-                :title="btn.title"
-                :aria-label="btn.ariaLabel"
-                @click="btn.onClick"
-              >
-                <span v-if="btn.step !== undefined" class="batch-step-badge" aria-hidden="true">{{ btn.step }}</span>
-                <span>{{ btn.label }}</span>
-              </el-button>
-            </template>
-          </div>
-          <p v-if="batchAnyEnabled && !state.capabilities.hardwareEnabled" class="op-note" data-testid="batch-open-disabled-reason">{{ tr('操作服務尚未啟用（唯讀模式），批次操作已停用。') }}</p>
-        </section>
-        <BatchAutoDeployProgress
-          v-if="showAutoDeployProgress && activeAutoChain"
-          :chain="activeAutoChain"
-          :assets="state.assets"
-          :batches="batches"
-          :batch-dispatch-enabled="batchDispatchEnabled"
-          :hardware-enabled="state.capabilities.hardwareEnabled"
-          :busy="switchBusy || anyBusy"
-          @cancel="onCancelAutoChain"
-          @batch-updated="onBatchUpdated"
-          @select-node="onBatchSelectNode"
-          :accept-enabled="batchCaps.batchAccept"
-          @dismiss="onDismissAutoChain"
-          @next-accept="ids => openBatchDialog('batchAccept', ids)"
-        />
-        <BatchProgressBoard
-          v-if="batchAnyEnabled && visibleBatches.length"
-          :batches="visibleBatches"
-          :batch-dispatch-enabled="batchDispatchEnabled"
-          :hardware-enabled="state.capabilities.hardwareEnabled"
-          :busy="switchBusy"
-          :focus-batch-id="focusedBatchId"
-          :focus-request="focusedBatchSeq"
-          :available-dialogs="availableBatchDialogs"
-          @updated="onBatchUpdated"
-          @select-node="onBatchSelectNode"
-          @next-step="p => openBatchDialog(p.dialog as BatchDialogId, p.nodeUuids)"
-        />
       </section>
 
       <!-- KVM -->
@@ -2552,18 +2542,38 @@ function fmtDiskSize(bytes: number): string {
 .flow-note {
   margin: 0 0 12px;
 }
+.flow-batch-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-bottom: 12px;
+}
+.flow-batch-bar .el-button {
+  margin-left: 0;
+  max-width: 100%;
+  white-space: normal;
+  height: auto;
+}
+.flow-run-all-btn {
+  font-weight: 600;
+}
 .flow-multi-secondary {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  margin-bottom: 12px;
 }
-.flow-multi-secondary .el-button {
-  margin-left: 0;
-  max-width: 100%;
-  white-space: normal;
-  height: auto;
+.flow-progress-section {
+  margin-top: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.is-highlighted {
+  border-color: var(--el-color-primary, #465fff) !important;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--el-color-primary, #465fff) 28%, transparent);
+  transition: box-shadow 0.2s ease, border-color 0.2s ease;
 }
 .deploy-block {
   margin-bottom: 4px;
@@ -2586,42 +2596,6 @@ function fmtDiskSize(bytes: number): string {
 }
 .head-actions .el-button {
   margin-left: 0;
-}
-.batch-step-badge {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 18px;
-  height: 18px;
-  border-radius: 9999px;
-  background-color: var(--el-color-primary, #465fff);
-  color: #ffffff;
-  font-size: 11px;
-  font-weight: 700;
-  line-height: 1;
-  margin-right: 6px;
-  flex-shrink: 0;
-}
-.el-button.is-disabled .batch-step-badge {
-  background-color: var(--el-text-color-placeholder, #9ca3af);
-  color: #ffffff;
-  opacity: 0.7;
-}
-.batch-auto-divider {
-  width: 1px;
-  height: 24px;
-  background-color: var(--line);
-  margin: 0 4px;
-  align-self: center;
-}
-.batch-auto-deploy-btn {
-  font-weight: 600;
-}
-.batch-actions-row {
-  justify-content: flex-start;
-}
-.batch-mode-toggle {
-  flex-shrink: 0;
 }
 .machine-select {
   width: 100%;

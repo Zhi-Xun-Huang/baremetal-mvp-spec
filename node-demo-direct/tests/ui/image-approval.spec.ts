@@ -4,7 +4,7 @@ import type { GlanceImageItem } from '../../ui/client'
 
 test.use({ serviceWorkers: 'block' })
 
-const origin = 'http://127.0.0.1:5374'
+const activeOrigin = () => test.info().project.use.baseURL ?? 'http://127.0.0.1:5374'
 const noHan = /\p{Script=Han}/u
 const shaA = 'a1b2c3d4e5f6' + '0'.repeat(116)
 const shaB = 'f6e5d4c3b2a1' + '1'.repeat(116)
@@ -187,7 +187,7 @@ async function setupApp(
   await page.context().route('**/*', async (route: Route) => {
     const req = route.request()
     const url = new URL(req.url())
-    if (url.origin !== origin || url.pathname.startsWith('/api/')) return route.abort()
+    if (url.origin !== activeOrigin() || url.pathname.startsWith('/api/')) return route.abort()
     if (!url.pathname.startsWith('/demo-api/')) return route.continue()
     const path = url.pathname.slice('/demo-api/'.length)
 

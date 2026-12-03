@@ -9,6 +9,7 @@ import ConsentGates from './shared/ConsentGates.vue'
 import RaidMemberPicker from './shared/RaidMemberPicker.vue'
 import StorageModeSelect from './shared/StorageModeSelect.vue'
 import { isPrivateV4, parseIpv4 } from '../ip-utils'
+import { batchWorkset } from '../batch/workset'
 import { findSubnetForIp, formatSubnetPoolsText, normalizePoolList } from '../deploy-subnet-utils'
 import type {
   BatchAutoDeployConfirmRequest,
@@ -487,6 +488,13 @@ function clearSensitiveAndReset() {
 watch(() => props.open, isOpen => {
   if (isOpen) {
     clearSensitiveAndReset()
+    // D3 run-all: pre-tick the operator's targets (work set ∩ known assets).
+    // Only the selection is carried; preflight, frozen plan and confirmation
+    // gates all start over as before.
+    const known = new Set(props.assets.map(a => a.machine.id))
+    const preset: Record<string, boolean> = {}
+    for (const id of batchWorkset.value) if (known.has(id)) preset[id] = true
+    selectedNodeMap.value = preset
     templateText.value = props.defaultTemplate || ''
     if (props.batchIpEnabled) {
       void loadAvailableSubnets()

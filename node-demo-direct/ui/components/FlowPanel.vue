@@ -25,6 +25,8 @@ const props = withDefaults(
     batchCapabilities?: Partial<Record<ActionId, boolean>>
     approveBatchEnabled?: boolean
     batchBusy?: boolean
+    // D3: briefly highlighted lifecycle stage after clicking a board "next step" button.
+    highlightedStage?: ActionId | null
   }>(),
   {
     approval: null,
@@ -32,6 +34,7 @@ const props = withDefaults(
     batchCapabilities: () => ({}),
     approveBatchEnabled: false,
     batchBusy: false,
+    highlightedStage: null,
   },
 )
 
@@ -230,7 +233,9 @@ const nextStageDisabled = computed(() => {
           'is-active': stage.status === 'running' || (stage.enabled && stage.status === 'ready'),
           'is-done': stage.status === 'completed',
           'is-muted': stageMuted(stage),
+          'is-highlighted': highlightedStage === stage.id,
         }"
+        :data-highlighted="highlightedStage === stage.id ? 'true' : undefined"
         :data-testid="`phase-${stage.id}`"
       >
         <div class="stage-head">
@@ -344,5 +349,10 @@ const nextStageDisabled = computed(() => {
   max-width: 100%;
   white-space: normal;
   height: auto;
+}
+.stage-card.is-highlighted {
+  border-color: var(--el-color-primary, #465fff);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--el-color-primary, #465fff) 28%, transparent);
+  transition: box-shadow 0.2s ease, border-color 0.2s ease;
 }
 </style>

@@ -562,8 +562,7 @@ test.describe('T164 Multi-Subnet UI Workflows', () => {
     const { requests } = await setupMultiSubnetApi(page)
     await page.goto('/')
 
-    await page.getByTestId('tab-batch').click()
-    await page.getByTestId('batch-auto-deploy-open').click()
+    await page.getByTestId('flow-run-all').click()
     await expect(page.getByTestId('batch-auto-deploy-dialog')).toBeVisible()
 
     // Select image
@@ -573,8 +572,8 @@ test.describe('T164 Multi-Subnet UI Workflows', () => {
     // Toggle "同時設定部署 IP"
     await page.getByTestId('batch-auto-deploy-with-ip').click()
 
-    // Select both nodes and direct storage mode
-    await page.getByTestId(`batch-auto-deploy-check-${NODE_A_ID}`).click()
+    // NODE_A is pre-ticked from the active target (coordinator Fix #2); tick NODE_B as well
+    await expect(page.getByTestId(`batch-auto-deploy-check-${NODE_A_ID}`).getByRole('checkbox')).toBeChecked()
     await page.getByTestId(`batch-auto-deploy-check-${NODE_B_ID}`).click()
 
     await page.getByTestId(`batch-auto-deploy-mode-${NODE_A_ID}`).click()

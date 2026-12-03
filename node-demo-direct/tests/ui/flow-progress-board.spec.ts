@@ -16,7 +16,6 @@ test.use({ serviceWorkers: 'block' })
 function activeOrigin(): string {
   return test.info().project.use.baseURL ?? 'http://127.0.0.1:5374'
 }
-const MODE_KEY = 'aidc_batch_operation_mode'
 const AUTO_CHAIN_KEY = 'aidc_active_auto_deploy_chain'
 const autoChainId = '00000000-0000-4000-8000-000000000101'
 const planId = '00000000-0000-4000-8000-000000000103'
@@ -310,119 +309,12 @@ async function setupApp(
   })
 
   await page.goto('/')
-  await page.getByTestId('tab-batch').click()
+  await expect(page.getByTestId('tab-flow')).toBeVisible()
 }
 
-const byActions = (page: Page) => page.getByTestId('batch-actions').getByRole('button')
-
-test('without batchAutoDeploy capability, toggle is hidden and fixed to manual mode', async ({ page }) => {
-  await page.addInitScript(k => localStorage.setItem(k, 'auto'), MODE_KEY)
-  await setupApp(page, { batchAutoDeploy: false })
-
-  await expect(page.getByTestId('batch-mode-toggle')).toHaveCount(0)
-  await expect(page.getByTestId('batch-auto-deploy-open')).toHaveCount(0)
-  await expect(byActions(page)).toHaveText([
-    '2批次回收至可管理',
-    '3批次盤點',
-    '4批次擦除',
-    '批次設定部署 IP',
-    '5批次網路準備',
-    '6批次部署',
-    '7批次驗收',
-    '8批次退役回收',
-    '批次開始新一輪',
-  ])
-})
-
-test('default full-auto mode shows auto deploy, accept, recycle and start-cycle; manual mode shows all manual buttons without auto deploy', async ({ page }) => {
-  await setupApp(page, { batchAutoDeploy: true })
-
-  await expect(page.getByTestId('batch-mode-toggle')).toBeVisible()
-  await expect(byActions(page)).toHaveText([
-    '全自動部署',
-    '7批次驗收',
-    '8批次退役回收',
-    '批次開始新一輪',
-  ])
-
-  await page.getByTestId('batch-mode-manual').click()
-  await expect(page.getByTestId('batch-auto-deploy-open')).toHaveCount(0)
-  await expect(byActions(page)).toHaveText([
-    '2批次回收至可管理',
-    '3批次盤點',
-    '4批次擦除',
-    '批次設定部署 IP',
-    '5批次網路準備',
-    '6批次部署',
-    '7批次驗收',
-    '8批次退役回收',
-    '批次開始新一輪',
-  ])
-
-  await page.getByTestId('batch-mode-auto').click()
-  await expect(byActions(page)).toHaveText([
-    '全自動部署',
-    '7批次驗收',
-    '8批次退役回收',
-    '批次開始新一輪',
-  ])
-})
-
-test('localStorage persists mode across reloads and falls back to auto on corrupted or failing storage', async ({ page }) => {
-  await setupApp(page, { batchAutoDeploy: true })
-
-  await page.getByTestId('batch-mode-manual').click()
-  expect(await page.evaluate(k => localStorage.getItem(k), MODE_KEY)).toBe('manual')
-
-  await page.reload()
-  await page.getByTestId('tab-batch').click()
-  await expect(byActions(page)).toHaveText([
-    '2批次回收至可管理',
-    '3批次盤點',
-    '4批次擦除',
-    '批次設定部署 IP',
-    '5批次網路準備',
-    '6批次部署',
-    '7批次驗收',
-    '8批次退役回收',
-    '批次開始新一輪',
-  ])
-
-  // Corrupted value falls back to default auto
-  await page.evaluate(k => localStorage.setItem(k, '{corrupted'), MODE_KEY)
-  await page.reload()
-  await page.getByTestId('tab-batch').click()
-  await expect(byActions(page)).toHaveText([
-    '全自動部署',
-    '7批次驗收',
-    '8批次退役回收',
-    '批次開始新一輪',
-  ])
-
-  // Throwing localStorage getter/setter uses default without crashing
-  await page.addInitScript(() => {
-    Object.defineProperty(Storage.prototype, 'getItem', {
-      configurable: true,
-      value: () => { throw new Error('storage blocked') },
-    })
-    Object.defineProperty(Storage.prototype, 'setItem', {
-      configurable: true,
-      value: () => { throw new Error('storage blocked') },
-    })
-  })
-  await page.reload()
-  await page.getByTestId('tab-batch').click()
-  await expect(byActions(page)).toHaveText([
-    '全自動部署',
-    '7批次驗收',
-    '8批次退役回收',
-    '批次開始新一輪',
-  ])
-  await page.getByTestId('batch-mode-manual').click()
-  await expect(page.getByTestId('batch-auto-deploy-open')).toHaveCount(0)
-})
-
-test('auto mode hides chain and finished batches from bottom board while keeping unrelated unfinished batches visible in both modes', async ({ page }) => {
+// D3 removed the auto/manual mode toggle; all batches and any active auto-deploy chain
+// now render together below the lifecycle flow without mode filtering.
+test('merged flow shows active auto-deploy chain and all batches without mode toggle', async ({ page }) => {
   const chainInspect = makeBatch('chain-in', 'batch_inspect', 'completed')
   const chainErase = makeBatch('chain-er', 'batch_erase', 'dispatching')
   const unrelatedRunning = makeBatch('run-insp', 'batch_inspect', 'dispatching')
@@ -438,46 +330,17 @@ test('auto mode hides chain and finished batches from bottom board while keeping
     ]),
   })
 
-  // Auto mode (default):
-  // - completed autoChain visible
-  // - bottom board shows unrelated unfinished batches (dispatching, needs_reconciliation)
-  // - bottom board hides autoChain sub-batches and completed non-chain batches
+  await expect(page.getByTestId('batch-mode-toggle')).toHaveCount(0)
   await expect(page.getByTestId('batch-auto-deploy-chain')).toBeVisible()
   const selector = page.getByTestId('batch-board').locator('.batch-select')
   await selector.click()
   const visiblePopper = page.locator('.el-select-dropdown:visible')
   await expect(visiblePopper.getByRole('option', { name: /#run-insp/ })).toBeVisible()
   await expect(visiblePopper.getByRole('option', { name: /#rec-eras/ })).toBeVisible()
-  await expect(visiblePopper.getByRole('option', { name: /#chain-in/ })).toHaveCount(0)
-  await expect(visiblePopper.getByRole('option', { name: /#chain-er/ })).toHaveCount(0)
-  await expect(visiblePopper.getByRole('option', { name: /#done-dep/ })).toHaveCount(0)
-  await page.keyboard.press('Escape')
-
-  // Switch to Manual mode:
-  // - completed autoChain hidden
-  // - bottom board shows all batches (finished + unfinished)
-  await page.getByTestId('batch-mode-manual').click()
-  await expect(page.getByTestId('batch-auto-deploy-chain')).toHaveCount(0)
-  await selector.click()
-  await expect(visiblePopper.getByRole('option', { name: /#run-insp/ })).toBeVisible()
-  await expect(visiblePopper.getByRole('option', { name: /#rec-eras/ })).toBeVisible()
   await expect(visiblePopper.getByRole('option', { name: /#chain-in/ })).toBeVisible()
   await expect(visiblePopper.getByRole('option', { name: /#chain-er/ })).toBeVisible()
   await expect(visiblePopper.getByRole('option', { name: /#done-dep/ })).toBeVisible()
   await page.keyboard.press('Escape')
-})
-
-test('running auto-deploy chain remains visible in manual mode without cancelling it', async ({ page }) => {
-  await setupApp(page, {
-    batchAutoDeploy: true,
-    autoChain: makeAutoChain('running'),
-  })
-
-  await expect(page.getByTestId('batch-auto-deploy-chain')).toBeVisible()
-
-  // Manual mode: running autoChain stays visible
-  await page.getByTestId('batch-mode-manual').click()
-  await expect(page.getByTestId('batch-auto-deploy-chain')).toBeVisible()
 })
 
 test('expanding a stage inside auto-deploy card shows native board with actions and collapses cleanly; 390px dark English passes', async ({ page }) => {
@@ -500,8 +363,7 @@ test('expanding a stage inside auto-deploy card shows native board with actions 
 
   const chainCard = page.getByTestId('batch-auto-deploy-chain')
   await expect(chainCard).toBeVisible()
-  // Sub-batch belonging to autoChain must NOT be rendered in standalone bottom board
-  await expect(page.locator('.batch-tab-pane > [data-testid="batch-board"]')).toHaveCount(0)
+  await expect(page.getByTestId('flow-progress-section')).toBeVisible()
 
   const toggleBtn = page.getByTestId('batch-auto-deploy-step-toggle-ip')
   await expect(toggleBtn).toContainText('展開看板（#chain-ip）')
@@ -570,17 +432,15 @@ test('confirmation shows startCycleRequired badge when true and omits when absen
   await page.getByTestId('theme-toggle').click()
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
 
-  // Verify toggle and toolbar in English dark 390px
-  const toggle = page.getByTestId('batch-mode-toggle')
-  await expect(toggle).toContainText('Full Auto')
-  await expect(toggle).toContainText('Manual')
-  await expect(page.getByTestId('batch-actions')).not.toContainText(noHan)
+  // Verify Run All button in English dark 390px
+  await expect(page.getByTestId('flow-run-all')).toContainText('Run all: inspect → deploy')
+  await expect(page.getByTestId('flow-batch-bar')).not.toContainText(noHan)
   await expect.poll(() =>
     page.evaluate(() => document.documentElement.scrollWidth - innerWidth),
   ).toBeLessThanOrEqual(1)
 
   // Open auto-deploy dialog and reach review screen
-  await page.getByTestId('batch-auto-deploy-open').click()
+  await page.getByTestId('flow-run-all').click()
   await selectOption(page, 'batch-auto-deploy-image-select', /Synthetic Rocky/)
   await page.getByTestId('batch-auto-deploy-select-all').click()
   for (const i of [0, 1]) {
@@ -606,7 +466,7 @@ test('confirmation shows startCycleRequired badge when true and omits when absen
   // Switch back to Chinese to verify Chinese label too
   await page.getByTestId('batch-auto-deploy-dialog').getByRole('button', { name: 'Cancel' }).click()
   await page.getByTestId('language-toggle').click()
-  await page.getByTestId('batch-auto-deploy-open').click()
+  await page.getByTestId('flow-run-all').click()
   await selectOption(page, 'batch-auto-deploy-image-select', /Synthetic Rocky/)
   await page.getByTestId('batch-auto-deploy-select-all').click()
   for (const i of [0, 1]) {

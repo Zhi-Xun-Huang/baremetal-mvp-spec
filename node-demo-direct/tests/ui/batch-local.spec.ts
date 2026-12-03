@@ -3,7 +3,7 @@ import type { DemoState, BatchAcceptPreflightNode, BatchCyclePreflightNode } fro
 
 test.use({ serviceWorkers: 'block' })
 
-const origin = 'http://127.0.0.1:5374'
+const activeOrigin = () => test.info().project.use.baseURL ?? 'http://127.0.0.1:5374'
 
 const nodeId = (index: number) => 'node-' + String.fromCharCode(65 + index)
 const now = () => new Date().toISOString()
@@ -28,7 +28,7 @@ function state(count: number): DemoState {
       batchErase: true, batchReady: true, batchAccept: true, batchRecycle: true, batchCycle: true,
       batchReadyWithIp: true,
     },
-    stages: [], jobs: [], evidence: [], quarantine: false, updatedAt: now(),
+    stages: [{ id: 'accept', title: '交付驗收', buttonLabel: '交付驗收', description: '交付驗收', reason: '', destructive: false, enabled: true, status: 'ready' }], jobs: [], evidence: [], quarantine: false, updatedAt: now(),
     catalog: { images: [], checkedAt: now(), error: null, notice: '' },
   }
 }
@@ -41,7 +41,7 @@ async function open(page: Page, initial: DemoState, handlers: Record<string, Han
   await page.context().route('**/*', async route => {
     const request = route.request()
     const url = new URL(request.url())
-    if (url.origin !== origin || url.pathname.startsWith('/api/')) return route.abort()
+    if (url.origin !== activeOrigin() || url.pathname.startsWith('/api/')) return route.abort()
     if (!url.pathname.startsWith('/demo-api/')) return route.continue()
     const path = url.pathname.slice('/demo-api/'.length)
     const call = { path, method: request.method(), body: request.postDataJSON() }
@@ -53,7 +53,7 @@ async function open(page: Page, initial: DemoState, handlers: Record<string, Han
     return route.fulfill({ status: 404, json: { error: 'Unexpected synthetic route' } })
   })
   await page.goto('/')
-  await page.getByTestId('tab-batch').click()
+  await expect(page.getByTestId('tab-flow')).toBeVisible()
   return { calls, at: (path: string) => calls.filter(call => call.path === path) }
 }
 
@@ -97,12 +97,28 @@ function acceptRow(index: number, overrides: Partial<BatchAcceptPreflightNode> =
   return { nodeUuid: nodeId(index), eligible: true, reasons: [], cycleNumber: index + 2, storageMode: 'direct', provisionState: 'active', ...overrides }
 }
 
+async function openFlowBatchDialog(page: Page, kind: 'accept' | 'cycle') {
+  await page.getByTestId('machine-targets-all').click()
+  if (kind === 'accept') {
+    await page.getByTestId('phase-accept').getByRole('button').click()
+  } else {
+    await page.getByTestId('flow-batch-cycle').click()
+  }
+  const selectAll = page.getByTestId('batch-' + kind + '-select-all')
+  await expect(selectAll.getByRole('checkbox')).toBeEnabled()
+  if (await selectAll.getByRole('checkbox').isChecked()) {
+    await selectAll.click()
+  }
+}
+
 async function accept(page: Page, handlers: Record<string, Handler> = {}, results = [acceptRow(0)]) {
-  const api = await open(page, state(results.length), {
-    [acceptPath + '/preflight']: response({ results }), ...handlers,
+  const paddedResults = results.length >= 2
+    ? results
+    : [...results, acceptRow(1, { eligible: false, reasons: [{ code: 'ACCEPT_STAGE_UNAVAILABLE', message: 'Synthetic second node' }] })]
+  const api = await open(page, state(paddedResults.length), {
+    [acceptPath + '/preflight']: response({ results: paddedResults }), ...handlers,
   })
-  await byAccept(page, 'open').click()
-  await expect(byAccept(page, 'select-all').getByRole('checkbox')).toBeEnabled()
+  await openFlowBatchDialog(page, 'accept')
   return api
 }
 
@@ -242,7 +258,7 @@ test('D7: show cycle preflight reason, submit frozen cycle numbers, and show per
     ] }),
   })
   const by = (id: string) => byCycle(page, id)
-  await by('open').click()
+  await openFlowBatchDialog(page, 'cycle')
   await expect(by('reasons-' + nodeId(2))).toContainText('CYCLE_NOT_READY')
   await expect(by('reasons-' + nodeId(2))).toContainText('Synthetic recycle receipt missing for node C')
   await expect(by('check-' + nodeId(2)).getByRole('checkbox')).toBeDisabled()
@@ -268,12 +284,13 @@ test('D7: show cycle preflight reason, submit frozen cycle numbers, and show per
 
 for (const kind of ['accept', 'cycle'] as const) {
   test('F12: ' + kind + ' mobile English layout in dark theme without overflow', async ({ page }) => {
-    const results = kind === 'accept' ? [acceptRow(0, { storageMode: 'raid1' })] : cycleRows
+    const results = kind === 'accept'
+      ? [acceptRow(0, { storageMode: 'raid1' }), acceptRow(1, { eligible: false, reasons: [{ code: 'ACCEPT_STAGE_UNAVAILABLE', message: 'Synthetic second node' }] })]
+      : cycleRows
     await open(page, state(results.length), { ['batch/' + kind + '/preflight']: response({ results }) })
     await mobileEnglishDark(page)
     const by = (id: string) => page.getByTestId('batch-' + kind + '-' + id)
-    await by('open').click()
-    await expect(by('select-all').getByRole('checkbox')).toBeEnabled()
+    await openFlowBatchDialog(page, kind)
     await by('select-all').click()
     await expect(by(kind === 'accept' ? 'raid' : 'confirm')).toBeVisible()
     if (kind === 'cycle') await expect(by('dialog')).not.toContainText(noHan)
@@ -286,11 +303,10 @@ for (const kind of ['accept', 'cycle'] as const) {
 }
 
 test('F12: English acceptance dialog contains no Chinese text', async ({ page }) => {
-  const results = [acceptRow(0, { storageMode: 'raid1' })]
+  const results = [acceptRow(0, { storageMode: 'raid1' }), acceptRow(1, { eligible: false, reasons: [{ code: 'ACCEPT_STAGE_UNAVAILABLE', message: 'Synthetic second node' }] })]
   await open(page, state(results.length), { [acceptPath + '/preflight']: response({ results }) })
   await page.getByTestId('language-toggle').click()
-  await byAccept(page, 'open').click()
-  await expect(byAccept(page, 'select-all').getByRole('checkbox')).toBeEnabled()
+  await openFlowBatchDialog(page, 'accept')
   await byAccept(page, 'select-all').click()
   await expect(byAccept(page, 'dialog')).not.toContainText(noHan)
 })
@@ -356,7 +372,7 @@ test('T192 cycle preflight failure keeps ineligible machines out of the submit l
   })
   const by = (id: string) => byCycle(page, id)
   const counter = by('selected-count')
-  await by('open').click()
+  await openFlowBatchDialog(page, 'cycle')
   await by('select-all').click()
   await expect(counter).toContainText('已選 2 / 3 台')
 

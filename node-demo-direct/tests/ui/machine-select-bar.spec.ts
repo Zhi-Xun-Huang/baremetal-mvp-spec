@@ -8,7 +8,6 @@ function activeOrigin(): string {
 }
 
 const WORKSET_KEY = 'aidc_batch_workset'
-const MODE_KEY = 'aidc_batch_operation_mode'
 const noHan = /\p{Script=Han}/u
 const nodeId = (i: number) => '00000000-0000-4000-8000-' + String(i + 1).padStart(12, '0')
 const stamp = () => new Date().toISOString()
@@ -91,7 +90,7 @@ function makeState(
       batchCycle: true,
       batchAutoDeploy: false,
     },
-    stages: [],
+    stages: [{ id: 'inspect', title: '硬體盤點', buttonLabel: '硬體盤點', description: '硬體盤點', reason: '', destructive: false, enabled: true, status: 'ready' }],
     jobs: [],
     evidence: [],
     quarantine: false,
@@ -117,7 +116,6 @@ async function setupBarApp(
   let currentId = specs[0]!.id
   const selectCalls: string[] = []
 
-  await page.addInitScript(({ k, v }) => localStorage.setItem(k, v), { k: MODE_KEY, v: 'manual' })
   await page.context().routeWebSocket('**/*', s => s.close())
   await page.context().route('**/*', async (route: Route) => {
     const req = route.request()
@@ -261,8 +259,7 @@ test('ticking machines in the bar pre-ticks eligible targets when opening a batc
   await page.getByTestId(`machine-target-${nodeId(1)}`).click()
   await page.getByTestId(`machine-target-${nodeId(2)}`).click()
 
-  await page.getByTestId('tab-batch').click()
-  await page.getByTestId('batch-inspect-open').click()
+  await page.getByTestId('phase-inspect').getByRole('button').click()
   await expect(page.getByTestId('batch-inspect-dialog')).toBeVisible()
 
   await expect(page.getByTestId(`batch-inspect-node-${nodeId(0)}`).getByRole('checkbox')).toBeChecked()

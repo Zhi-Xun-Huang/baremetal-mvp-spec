@@ -30,7 +30,17 @@ function state(count: number): DemoState {
       batchErase: true, batchReady: true, batchAccept: true, batchRecycle: true, batchCycle: true,
       batchReadyWithIp: true,
     },
-    stages: [], jobs: [], evidence: [], quarantine: false, updatedAt: now(),
+    stages: ([
+      ['prepare', '準備機器'],
+      ['inspect', '硬體盤點'],
+      ['erase', '完整磁碟擦除'],
+      ['ready', '部署準備'],
+      ['deploy', '部署作業系統'],
+      ['accept', '交付驗收'],
+      ['recycle', '退役回收'],
+    ] as const).map(([id, title]) => ({
+      id, title, buttonLabel: title, description: title, reason: '', destructive: id === 'erase' || id === 'deploy' || id === 'recycle', enabled: true, status: 'ready' as const,
+    })), jobs: [], evidence: [], quarantine: false, updatedAt: now(),
     catalog: { images: [], checkedAt: now(), error: null, notice: '' },
   }
 }
@@ -56,7 +66,10 @@ async function open(page: Page, initial: DemoState, handlers: Record<string, Han
     return route.fulfill({ status: 404, json: { error: 'Unexpected synthetic route' } })
   })
   await page.goto('/')
-  await page.getByTestId('tab-batch').click()
+  await expect(page.getByTestId('tab-flow')).toBeVisible()
+  if (initial.assets.length >= 2) {
+    await page.getByTestId('machine-targets-all').click()
+  }
   return { calls, at: (path: string) => calls.filter(call => call.path === path) }
 }
 
@@ -88,48 +101,32 @@ async function noOverflow(page: Page, dialogTestId?: string) {
   expect(bounds.right).toBeLessThanOrEqual(1)
 }
 
-const buttons = [
-  ['batchPrepare', 'batch-prepare-open', 2, 'batch/prepare'],
-  ['batchInspect', 'batch-inspect-open', 3, 'batch/inspect'],
-  ['batchErase', 'batch-erase-open', 4, 'batch/erase'],
-  ['batchIp', 'batch-ip-open', null, 'batch/ip'],
-  ['batchReady', 'batch-ready-open', 5, 'batch/ready'],
-  ['batchDeploy', 'batch-open', 6, 'batch-deploy'],
-  ['batchAccept', 'batch-accept-open', 7, 'batch/accept'],
-  ['batchRecycle', 'batch-recycle-open', 8, 'batch/recycle'],
-  ['batchCycle', 'batch-cycle-open', null, 'batch/cycle'],
+const gatedSteps = [
+  ['batchPrepare', 'phase-prepare', 'stage', 'batch/prepare'],
+  ['batchInspect', 'phase-inspect', 'stage', 'batch/inspect'],
+  ['batchErase', 'phase-erase', 'stage', 'batch/erase'],
+  ['batchIp', 'flow-batch-ip', 'secondary', 'batch/ip'],
+  ['batchReady', 'phase-ready', 'stage', 'batch/ready'],
+  ['batchDeploy', 'phase-deploy', 'stage', 'batch-deploy'],
+  ['batchAccept', 'phase-accept', 'stage', 'batch/accept'],
+  ['batchRecycle', 'phase-recycle', 'stage', 'batch/recycle'],
+  ['batchCycle', 'flow-batch-cycle', 'secondary', 'batch/cycle'],
 ] as const
 
-test('A1: action order, accessible step numbers, and mobile toolbar', async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 844 })
-  await open(page, state(2))
-  const toolbar = page.getByTestId('batch-actions')
-  expect(await toolbar.getByRole('button').evaluateAll(els => els.map(el => el.getAttribute('data-testid'))))
-    .toEqual(buttons.map(([, id]) => id))
-  for (const [, id, step] of buttons) {
-    const button = toolbar.getByTestId(id)
-    await expect(button).toBeEnabled()
-    const badge = button.locator('.batch-step-badge')
-    if (step === null) {
-      await expect(badge).toHaveCount(0)
-      await expect(button).not.toHaveAttribute('aria-label', /第 \d 步/)
-    } else {
-      await expect(badge).toHaveText(String(step))
-      await expect(badge).toHaveAttribute('aria-hidden', 'true')
-      await expect(button).toHaveAttribute('aria-label', new RegExp('第 ' + step + ' 步'))
-    }
-  }
-  await noOverflow(page)
-})
-
-for (const [flag, id, , route] of buttons) {
-  test('A1: ' + flag + ' off hides only its action and makes no call', async ({ page }) => {
-    const initial = state(1)
+for (const [flag, targetId, kind, route] of gatedSteps) {
+  test('A1: ' + flag + ' off gates only its flow action and makes no call', async ({ page }) => {
+    const initial = state(2)
     initial.capabilities[flag] = false
     const api = await open(page, initial)
-    const toolbar = page.getByTestId('batch-actions')
-    await expect(toolbar.getByTestId(id)).toHaveCount(0)
-    await expect(toolbar.getByRole('button')).toHaveCount(buttons.length - 1)
+    for (const [otherFlag, otherTargetId, otherKind] of gatedSteps) {
+      if (otherFlag === flag) {
+        if (otherKind === 'stage') await expect(page.getByTestId(otherTargetId).getByRole('button')).toBeDisabled()
+        else await expect(page.getByTestId(otherTargetId)).toHaveCount(0)
+      } else {
+        if (otherKind === 'stage') await expect(page.getByTestId(otherTargetId).getByRole('button')).toBeEnabled()
+        else await expect(page.getByTestId(otherTargetId)).toBeEnabled()
+      }
+    }
     expect(api.calls.filter(call => call.path.startsWith(route) && call.path !== 'batch-deploy/batches')).toEqual([])
   })
 }
@@ -157,7 +154,7 @@ test('B2: preflight storage, acceptance, and precise failure messages', async ({
     })),
   ]
   const api = await open(page, state(nodes.length), { 'batch/recycle/preflight': response({ eligible: false, nodes }) })
-  await page.getByTestId('batch-recycle-open').click()
+  await page.getByTestId('phase-recycle').getByRole('button').click()
   const row = (i: number) => page.getByTestId('batch-recycle-node-' + nodeId(i))
   for (const label of ['active', 'power on', '單碟', '3 顆核定磁碟', '已驗收']) await expect(row(0)).toContainText(label)
   for (const label of ['power off', 'OS RAID1（會先移除 RAID）', '5 顆核定磁碟']) await expect(row(1)).toContainText(label)
@@ -202,7 +199,10 @@ test('B3: freeze default, replace the plan after changing fallback, and send exa
     'batch-deploy/execute': route => route.fulfill({ status: 202, json: { batchId: 'synthetic-recycle' } }),
   })
   const by = (id: string) => page.getByTestId('batch-recycle-' + id)
-  await by('open').click()
+  await page.getByTestId('phase-recycle').getByRole('button').click()
+  const selectAll = by('select-all')
+  await expect(selectAll.getByRole('checkbox')).toBeEnabled()
+  if (await selectAll.getByRole('checkbox').isChecked()) await selectAll.click()
   const fallback = by('force-off')
   await expect(fallback.getByRole('checkbox')).not.toBeChecked()
   await by('select-all').click()
@@ -272,9 +272,13 @@ async function openEnglishRecycle(page: Page) {
     'batch/recycle/plans': response({ eligible: true, nodes, plan: recyclePlan({ members: [{ nodeUuid: nodeId(0) }], concurrency: 1 }, 1, nodes) }),
   })
   await mobileEnglishDark(page)
-  await page.getByTestId('batch-recycle-open').click()
+  await page.getByTestId('phase-recycle').getByRole('button').click()
   const dialog = page.getByTestId('batch-recycle-dialog')
   await expect(dialog).toContainText('Finish acceptance for node B first.')
+  const selectAll = page.getByTestId('batch-recycle-select-all')
+  if (await selectAll.getByRole('checkbox').isChecked()) {
+    await selectAll.click()
+  }
   return dialog
 }
 

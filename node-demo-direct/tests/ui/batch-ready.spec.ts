@@ -9,7 +9,17 @@ test.afterEach(async ({ page }) => { if (!page.isClosed()) await page.goto('abou
 const allStatuses: BatchMemberStatus[] = ['pending','admitting','running','blocked','succeeded','failed','unknown','cancelled']
 function state(count = 3): DemoState {
   const machine: DemoState['machine'] = { id: 'node-A', name: 'node-A', vendor: 'Synthetic', model: 'Fixture', serial: 'SYN-A', managementIp: '10.0.0.1', deploymentIp: '10.0.0.11', mac: '02:00:00:00:00:01', bmcUrl: '', cpu: 'Synthetic CPU', cpuThreads: 8, memoryGiB: 32, gpus: [], disks: [], provisionState: 'manageable', powerState: 'power off', lastError: null, raidInterface: 'agent', disablePowerOff: false, enrolled: true, metadata: { customer: '', site: '', rack: '', owner: '', notes: '' } }
-  return { fleetEnabled: true, machine, connection: { connected: true, checkedAt: new Date().toISOString(), error: null, historical: false }, capabilities: { hardwareEnabled: true, batchDeploy: true, batchReady: true, batchInspect: true, batchDispatch: true, storageMode: 'direct', raidEnabled: true, raidReason: '' }, stages: [], jobs: [], evidence: [], quarantine: false, updatedAt: new Date().toISOString(), assets: Array.from({ length: count }, (_, i) => ({ machine: { ...machine, id: 'node-' + String.fromCharCode(65 + i), name: 'node-' + String.fromCharCode(65 + i), deploymentIp: '10.0.0.' + (11 + i), mac: '02:00:00:00:00:0' + (i + 1) }, readOnly: false, note: '' })), catalog: { images: [], checkedAt: new Date().toISOString(), error: null, notice: '' } }
+  return { fleetEnabled: true, machine, connection: { connected: true, checkedAt: new Date().toISOString(), error: null, historical: false }, capabilities: { hardwareEnabled: true, batchDeploy: true, batchReady: true, batchInspect: true, batchDispatch: true, storageMode: 'direct', raidEnabled: true, raidReason: '' }, stages: ([
+      ['prepare', '準備機器'],
+      ['inspect', '硬體盤點'],
+      ['erase', '完整磁碟擦除'],
+      ['ready', '部署準備'],
+      ['deploy', '部署作業系統'],
+      ['accept', '交付驗收'],
+      ['recycle', '退役回收'],
+    ] as const).map(([id, title]) => ({
+      id, title, buttonLabel: title, description: title, reason: '', destructive: id === 'erase' || id === 'deploy' || id === 'recycle', enabled: true, status: 'ready' as const,
+    })), jobs: [], evidence: [], quarantine: false, updatedAt: new Date().toISOString(), assets: Array.from({ length: count }, (_, i) => ({ machine: { ...machine, id: 'node-' + String.fromCharCode(65 + i), name: 'node-' + String.fromCharCode(65 + i), deploymentIp: '10.0.0.' + (11 + i), mac: '02:00:00:00:00:0' + (i + 1) }, readOnly: false, note: '' })), catalog: { images: [], checkedAt: new Date().toISOString(), error: null, notice: '' } }
 }
 function nodes(count = 3): BatchReadyPreflightNode[] {
   return Array.from({ length: count }, (_, i) => ({ nodeUuid: 'node-' + String.fromCharCode(65 + i), eligible: true, reasons: [], warnings: [], provisionState: i === 2 ? 'available' : 'manageable' }))
@@ -23,8 +33,7 @@ function batch(status: BatchRunStatus = 'completed', statuses: BatchMemberStatus
 type Call = { path: string; method: string; body: any }
 type Handler = (route: Route) => Promise<void>
 async function api(page: Page, initial = state(), batches: BatchDeployBatch[] = []) {
-  // Batch and burn-in content live in their own tabs.
-  await page.addInitScript(() => { try { if (!sessionStorage.getItem('aidc-demo-tab')) sessionStorage.setItem('aidc-demo-tab', 'batch') } catch { /* ignore */ } })
+  // Merged lifecycle flow hosts batch steps and progress board.
   const c = { state: initial, batches, nodes: nodes(initial.assets.length), requests: [] as Call[], plans: [] as BatchReadyPlan[], eligible: true, mutatePlan: (_plan: BatchReadyPlan) => {}, handlers: new Map<string, Handler>(), pageErrors: [] as string[], consoleErrors: [] as string[] }
   page.on('pageerror', error => c.pageErrors.push(error.message))
   page.on('console', message => { if (message.type() === 'error') c.consoleErrors.push(message.text()) })
@@ -53,6 +62,7 @@ async function api(page: Page, initial = state(), batches: BatchDeployBatch[] = 
     return route.fulfill({ json: c.state })
   })
   await page.goto('/'); await expect(page.getByTestId('language-toggle')).toBeVisible()
+  if (initial.assets.length >= 2) await page.getByTestId('machine-targets-all').click()
   return c
 }
 type Control = Awaited<ReturnType<typeof api>>
@@ -66,8 +76,15 @@ async function checkNode(page: Page, suffix: string) {
   await row(page, suffix).locator('label.el-checkbox').click()
   await expect(checkbox(page, suffix)).toBeChecked()
 }
+async function openReady(page: Page, clear = true) {
+  await page.getByTestId('phase-ready').getByRole('button').click()
+  if (!clear) return
+  const all = page.getByTestId('batch-ready-select-all')
+  await expect(all.getByRole('checkbox')).toBeEnabled()
+  if (await all.getByRole('checkbox').isChecked()) await all.click()
+}
 async function select(page: Page, selected = ['A']) {
-  await page.getByTestId('batch-ready-open').click()
+  await openReady(page, true)
   for (const suffix of selected) await checkNode(page, suffix)
 }
 async function freeze(page: Page, selected = ['A']) {
@@ -85,25 +102,29 @@ async function noOverflow(page: Page) {
   for (const dialog of await page.locator('.el-dialog:visible').all()) expect(await dialog.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
 }
 
-for (const flag of [false, undefined]) test(`01 ready gate ${flag} hides entry and sends zero ready API`, async ({ page }) => {
+for (const flag of [false, undefined]) test(`01 ready gate ${flag} disables multi-target entry and sends zero ready API`, async ({ page }) => {
   await page.clock.install(); const s = state(); s.capabilities.batchReady = flag
   const c = await api(page, s); await page.clock.runFor(10000)
-  await expect(page.getByTestId('batch-ready-open')).toHaveCount(0)
+  await expect(page.getByTestId('phase-ready').getByRole('button')).toBeDisabled()
   expect(c.requests.filter(r => r.path.startsWith('batch/ready/'))).toEqual([])
 })
-test('01 no machines hides entry even when ready is enabled', async ({ page }) => {
+test('01 no machines hides batch bar and multi-target labels and sends zero ready API', async ({ page }) => {
   const c = await api(page, state(0))
-  await expect(page.getByTestId('batch-ready-open')).toHaveCount(0)
+  await expect(page.getByTestId('flow-batch-bar')).toHaveCount(0)
+  await expect(page.getByTestId('flow-run-all')).toHaveCount(0)
+  for (const id of ['phase-prepare', 'phase-inspect', 'phase-erase', 'phase-ready', 'phase-deploy', 'phase-accept', 'phase-recycle']) {
+    await expect(page.getByTestId(id).getByRole('button')).not.toContainText(/（\d+ 台）/)
+  }
   expect(c.requests.filter(r => r.path.startsWith('batch/ready/'))).toEqual([])
 })
-test('01 ready-only capability shows entry independently of deploy capability', async ({ page }) => {
+test('01 ready-only capability enables ready independently of deploy capability', async ({ page }) => {
   const s = state(); s.capabilities.batchDeploy = false
-  await api(page, s); await expect(page.getByTestId('batch-ready-open')).toBeEnabled()
-  await expect(page.getByTestId('batch-open')).toHaveCount(0)
+  await api(page, s); await expect(page.getByTestId('phase-ready').getByRole('button')).toBeEnabled()
+  await expect(page.getByTestId('phase-deploy').getByRole('button')).toBeDisabled()
 })
 test('02 hardware disabled prevents opening', async ({ page }) => {
   const s = state(); s.capabilities.hardwareEnabled = false
-  const c = await api(page, s); await expect(page.getByTestId('batch-ready-open')).toBeDisabled()
+  const c = await api(page, s); await expect(page.getByTestId('phase-ready').getByRole('button')).toBeDisabled()
   expect(c.requests.filter(r => r.path.startsWith('batch/ready/'))).toEqual([])
 })
 for (const owner of ['selected','other']) test(`02 running job on ${owner} machine leaves entry matching batch deploy; per-node preflight decides`, async ({ page }) => {
@@ -111,8 +132,8 @@ for (const owner of ['selected','other']) test(`02 running job on ${owner} machi
   if (owner === 'selected') s.jobs = [{ id: 'job-A', action: 'ready', title: 'Synthetic', status: 'running', createdAt: new Date().toISOString(), finishedAt: null, events: [], result: '' }]
   else s.fleetBlockers = [{ nodeUuid: 'node-B', nodeName: 'node-B', jobId: 'job-B', action: 'ready', status: 'running' }]
   const c = await api(page, s)
-  await expect(page.getByTestId('batch-ready-open')).toBeEnabled()
-  await expect(page.getByTestId('batch-open')).toBeEnabled()
+  await expect(page.getByTestId('phase-ready').getByRole('button')).toBeEnabled()
+  await expect(page.getByTestId('phase-deploy').getByRole('button')).toBeEnabled()
   expect(c.requests.filter(r => r.path.startsWith('batch/ready/'))).toEqual([])
 })
 
@@ -120,7 +141,7 @@ test('03 opening sends exactly one whole-fleet preflight; loading blocks plannin
   const c = await api(page); let release!: () => void
   const gate = new Promise<void>(resolve => { release = resolve })
   c.handlers.set('batch/ready/preflight', async route => { await gate; await route.fulfill({ json: { eligible: true, nodes: c.nodes } }) })
-  await page.getByTestId('batch-ready-open').click()
+  await openReady(page, false)
   await expect.poll(() => requests(c, 'batch/ready/preflight').length).toBe(1)
   expect(requests(c, 'batch/ready/preflight')[0]).toEqual({ path: 'batch/ready/preflight', method: 'POST', body: { nodeUuids: ['node-A','node-B','node-C'] } })
   await expect(page.getByTestId('batch-ready-plan-create')).toBeDisabled()
@@ -132,7 +153,7 @@ test('05 ineligible reasons and unknown codes show; warnings remain selectable',
   const c = await api(page)
   c.nodes[0]!.eligible = false; c.nodes[0]!.reasons = [{ code: 'READY_STAGE_UNAVAILABLE', message: '本次流程已完成此步驟。' }, { code: 'SYN_FUTURE_CODE', message: 'SYN_FUTURE_CODE' }]
   c.nodes[1]!.warnings = [{ code: 'BURNIN_WARN', message: 'warning' }]
-  await page.getByTestId('batch-ready-open').click()
+  await openReady(page, true)
   await expect(checkbox(page, 'A')).toBeDisabled()
   await expect(page.getByTestId('batch-ready-reasons-node-A')).toContainText('本次流程已完成此步驟。（READY_STAGE_UNAVAILABLE）')
   await expect(page.getByTestId('batch-ready-reasons-node-A')).toContainText('SYN_FUTURE_CODE')
@@ -159,7 +180,7 @@ for (const failure of ['500','network']) test(`07 preflight ${failure} shows san
   expect(requests(c, 'batch/ready/plans')).toHaveLength(0)
 })
 test('08 no selection cannot create plan', async ({ page }) => {
-  const c = await api(page); await page.getByTestId('batch-ready-open').click()
+  const c = await api(page); await openReady(page, true)
   await expect(checkbox(page, 'A')).toBeEnabled(); await expect(page.getByTestId('batch-ready-plan-create')).toBeDisabled()
   expect(requests(c, 'batch/ready/plans')).toHaveLength(0)
 })
@@ -356,32 +377,24 @@ for (const phase of ['selection','confirmation','board']) test('27 mobile 390px 
   }
 })
 
-test('batch tab does not show the operated-machine card', async ({ page }) => {
-  await api(page)
-  await expect(page.getByTestId('batch-ready-open')).toBeVisible()
-  await expect(page.getByTestId('machine-card')).toBeHidden()
-})
-
-test('T58 all batch gates off removes tab and emits no ready requests',async({page})=>{
+test('T58 all batch gates off disables multi-target ready and emits no ready requests',async({page})=>{
   const s=state();s.capabilities.batchReady=false;s.capabilities.batchInspect=false;s.capabilities.batchDeploy=false
   const c=await api(page,s)
-  await expect(page.getByRole('tab',{name:'批次操作',exact:true})).toHaveCount(0)
+  await expect(page.getByTestId('tab-batch')).toHaveCount(0)
+  await expect(page.getByTestId('phase-ready').getByRole('button')).toBeDisabled()
   expect(c.requests.filter(r=>r.path.startsWith('batch/ready/'))).toEqual([])
 })
-test('T58 ready-only gate shows batch tab and only ready entry',async({page})=>{
+test('T58 ready-only gate enables only ready in multi-target flow',async({page})=>{
   const s=state();s.capabilities.batchInspect=false;s.capabilities.batchDeploy=false;s.capabilities.batchIp=false
   await api(page,s)
-  await expect(page.getByRole('tab',{name:'批次操作',exact:true})).toBeVisible()
-  await expect(page.getByTestId('batch-actions').getByRole('button')).toHaveText(['5批次網路準備'])
-})
-test('T58 lifecycle action button order',async({page})=>{
-  await api(page)
-  await expect(page.getByTestId('batch-actions').getByRole('button')).toHaveText(['3批次盤點','5批次網路準備','6批次部署'])
+  await expect(page.getByTestId('phase-ready').getByRole('button')).toBeEnabled()
+  await expect(page.getByTestId('phase-inspect').getByRole('button')).toBeDisabled()
+  await expect(page.getByTestId('phase-deploy').getByRole('button')).toBeDisabled()
 })
 test('T58 expiring inventory warning is prominent and selectable in both phases',async({page})=>{
   const c=await api(page),warning={code:'INVENTORY_EXPIRING',message:'盤點將於 9 分鐘內過期，過期後這台會在入場時被擋下'}
   c.nodes[0]!.warnings=[warning];c.mutatePlan=p=>{p.members[0]!.warnings=[warning]}
-  await page.getByTestId('batch-ready-open').click()
+  await openReady(page, true)
   const w=page.getByTestId('batch-ready-warnings-node-A')
   await expect(w).toBeVisible();await expect(w).toHaveClass(/is-warning/);await expect(w).toContainText('9 分鐘')
   await checkNode(page,'A');await page.getByTestId('batch-ready-plan-create').click()
@@ -396,7 +409,7 @@ test('T58 inspect board retains title, status and test ids',async({page})=>{
 })
 test('04 ready selection uses preflight state without inventory modes',async({page})=>{
   const c=await api(page);c.nodes[0]!.provisionState='SYN-PREFLIGHT-STATE'
-  await page.getByTestId('batch-ready-open').click()
+  await openReady(page, false)
   await expect(row(page,'A')).toContainText('node-A');await expect(row(page,'A')).toContainText('SYN-PREFLIGHT-STATE')
   await expect(row(page,'A')).not.toContainText(/首次盤點|重新盤點|恢復 available/)
 })
@@ -414,7 +427,7 @@ test('T58 English expiring warning translates dynamic minutes in selection and r
 test('select all checks every eligible machine only, toggles off, and shows a partial state', async ({ page }) => {
   const c = await api(page)
   c.nodes[1]!.eligible = false; c.nodes[1]!.reasons = [{ code: 'JOB_IN_PROGRESS', message: 'busy' }]
-  await page.getByTestId('batch-ready-open').click()
+  await openReady(page, true)
   const all = page.getByTestId('batch-ready-select-all')
   await expect(all).toContainText('2')
   await all.click()

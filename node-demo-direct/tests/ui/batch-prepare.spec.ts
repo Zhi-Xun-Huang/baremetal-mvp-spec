@@ -9,7 +9,17 @@ test.afterEach(async ({ page }) => { if (!page.isClosed()) await page.goto('abou
 const allStatuses: BatchMemberStatus[] = ['pending','admitting','running','blocked','succeeded','failed','unknown','cancelled']
 function state(count = 3): DemoState {
   const machine: DemoState['machine'] = { id: 'node-A', name: 'node-A', vendor: 'Synthetic', model: 'Fixture', serial: 'SYN-A', managementIp: '10.0.0.1', deploymentIp: '10.0.0.11', mac: '02:00:00:00:00:01', bmcUrl: '', cpu: 'Synthetic CPU', cpuThreads: 8, memoryGiB: 32, gpus: [], disks: [], provisionState: 'manageable', powerState: 'power off', lastError: null, raidInterface: 'agent', disablePowerOff: false, enrolled: true, metadata: { customer: '', site: '', rack: '', owner: '', notes: '' } }
-  return { fleetEnabled: true, machine, connection: { connected: true, checkedAt: new Date().toISOString(), error: null, historical: false }, capabilities: { hardwareEnabled: true, batchDeploy: true, batchReady: true, batchPrepare: true, batchInspect: true, batchDispatch: true, storageMode: 'direct', raidEnabled: true, raidReason: '' }, stages: [], jobs: [], evidence: [], quarantine: false, updatedAt: new Date().toISOString(), assets: Array.from({ length: count }, (_, i) => ({ machine: { ...machine, id: 'node-' + String.fromCharCode(65 + i), name: 'node-' + String.fromCharCode(65 + i), deploymentIp: '10.0.0.' + (11 + i), mac: '02:00:00:00:00:0' + (i + 1) }, readOnly: false, note: '' })), catalog: { images: [], checkedAt: new Date().toISOString(), error: null, notice: '' } }
+  return { fleetEnabled: true, machine, connection: { connected: true, checkedAt: new Date().toISOString(), error: null, historical: false }, capabilities: { hardwareEnabled: true, batchDeploy: true, batchReady: true, batchPrepare: true, batchInspect: true, batchDispatch: true, storageMode: 'direct', raidEnabled: true, raidReason: '' }, stages: ([
+      ['prepare', '準備機器'],
+      ['inspect', '硬體盤點'],
+      ['erase', '完整磁碟擦除'],
+      ['ready', '部署準備'],
+      ['deploy', '部署作業系統'],
+      ['accept', '交付驗收'],
+      ['recycle', '退役回收'],
+    ] as const).map(([id, title]) => ({
+      id, title, buttonLabel: title, description: title, reason: '', destructive: id === 'erase' || id === 'deploy' || id === 'recycle', enabled: true, status: 'ready' as const,
+    })), jobs: [], evidence: [], quarantine: false, updatedAt: new Date().toISOString(), assets: Array.from({ length: count }, (_, i) => ({ machine: { ...machine, id: 'node-' + String.fromCharCode(65 + i), name: 'node-' + String.fromCharCode(65 + i), deploymentIp: '10.0.0.' + (11 + i), mac: '02:00:00:00:00:0' + (i + 1) }, readOnly: false, note: '' })), catalog: { images: [], checkedAt: new Date().toISOString(), error: null, notice: '' } }
 }
 function nodes(count = 3): BatchPreparePreflightNode[] {
   return Array.from({ length: count }, (_, i) => ({ nodeUuid: 'node-' + String.fromCharCode(65 + i), eligible: true, reasons: [], warnings: [], provisionState: i === 2 ? 'enroll' : 'manageable', powerState: i === 2 ? 'power off' : 'power on', newMachine: i === 2 }))
@@ -23,8 +33,7 @@ function batch(status: BatchRunStatus = 'completed', statuses: BatchMemberStatus
 type Call = { path: string; method: string; body: any }
 type Handler = (route: Route) => Promise<void>
 async function api(page: Page, initial = state(), batches: BatchDeployBatch[] = []) {
-  // Batch and burn-in content live in their own tabs.
-  await page.addInitScript(() => { try { if (!sessionStorage.getItem('aidc-demo-tab')) sessionStorage.setItem('aidc-demo-tab', 'batch') } catch { /* ignore */ } })
+  // Merged lifecycle flow hosts batch steps and progress board.
   const c = { state: initial, batches, nodes: nodes(initial.assets.length), requests: [] as Call[], plans: [] as BatchPreparePlan[], eligible: true, mutatePlan: (_plan: BatchPreparePlan) => {}, handlers: new Map<string, Handler>(), pageErrors: [] as string[], consoleErrors: [] as string[] }
   page.on('pageerror', error => c.pageErrors.push(error.message))
   page.on('console', message => { if (message.type() === 'error') c.consoleErrors.push(message.text()) })
@@ -64,6 +73,7 @@ async function api(page: Page, initial = state(), batches: BatchDeployBatch[] = 
     return route.fulfill({ json: c.state })
   })
   await page.goto('/'); await expect(page.getByTestId('language-toggle')).toBeVisible()
+  if (initial.assets.length >= 2) await page.getByTestId('machine-targets-all').click()
   return c
 }
 type Control = Awaited<ReturnType<typeof api>>
@@ -77,8 +87,15 @@ async function checkNode(page: Page, suffix: string) {
   await row(page, suffix).locator('label.el-checkbox').click()
   await expect(checkbox(page, suffix)).toBeChecked()
 }
+async function openPrepare(page: Page, clear = true) {
+  await page.getByTestId('phase-prepare').getByRole('button').click()
+  if (!clear) return
+  const all = page.getByTestId('batch-prepare-select-all')
+  await expect(all.getByRole('checkbox')).toBeEnabled()
+  if (await all.getByRole('checkbox').isChecked()) await all.click()
+}
 async function select(page: Page, selected = ['A']) {
-  await page.getByTestId('batch-prepare-open').click()
+  await openPrepare(page, true)
   for (const suffix of selected) await checkNode(page, suffix)
 }
 async function freeze(page: Page, selected = ['A']) {
@@ -95,31 +112,36 @@ async function noOverflow(page: Page) {
   for (const dialog of await page.locator('.el-dialog:visible').all()) expect(await dialog.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
 }
 
-for (const flag of [false, undefined]) test(`01 prepare gate ${flag} hides entry and sends zero prepare API`, async ({ page }) => {
+for (const flag of [false, undefined]) test(`01 prepare gate ${flag} disables multi-target entry and sends zero prepare API`, async ({ page }) => {
   await page.clock.install(); const s = state(); s.capabilities.batchPrepare = flag
   const c = await api(page, s); await page.clock.runFor(10000)
-  await expect(page.getByTestId('batch-prepare-open')).toHaveCount(0)
+  await expect(page.getByTestId('phase-prepare').getByRole('button')).toBeDisabled()
   expect(c.requests.filter(r => r.path.startsWith('batch/prepare/'))).toEqual([])
 })
-test('01 no machines hides entry even when prepare is enabled', async ({ page }) => {
+test('01 no machines hides batch bar and multi-target labels and sends zero prepare API', async ({ page }) => {
   const c = await api(page, state(0))
-  await expect(page.getByTestId('batch-prepare-open')).toHaveCount(0)
+  await expect(page.getByTestId('flow-batch-bar')).toHaveCount(0)
+  await expect(page.getByTestId('flow-run-all')).toHaveCount(0)
+  for (const id of ['phase-prepare', 'phase-inspect', 'phase-erase', 'phase-ready', 'phase-deploy', 'phase-accept', 'phase-recycle']) {
+    await expect(page.getByTestId(id).getByRole('button')).not.toContainText(/（\d+ 台）/)
+  }
   expect(c.requests.filter(r => r.path.startsWith('batch/prepare/'))).toEqual([])
 })
-for (const enabled of [false, true]) test('01 prepare alone controls the batch tab: ' + enabled, async ({ page }) => {
+for (const enabled of [false, true]) test('01 prepare alone enables step 2 in multi-target flow: ' + enabled, async ({ page }) => {
   const s = state()
   Object.assign(s.capabilities, { batchDeploy: false, batchInspect: false, batchReady: false, batchPrepare: enabled })
   const c = await api(page, s)
-  await expect(page.getByRole('tab', { name: '批次操作', exact: true })).toHaveCount(enabled ? 1 : 0)
-  if (enabled) {
-    await expect(page.getByTestId('batch-actions').getByRole('button')).toHaveText(['2批次回收至可管理'])
-    await expect(page.getByTestId('batch-prepare-open')).toBeEnabled()
-  }
+  await expect(page.getByTestId('tab-batch')).toHaveCount(0)
+  if (enabled) await expect(page.getByTestId('phase-prepare').getByRole('button')).toBeEnabled()
+  else await expect(page.getByTestId('phase-prepare').getByRole('button')).toBeDisabled()
+  await expect(page.getByTestId('phase-inspect').getByRole('button')).toBeDisabled()
+  await expect(page.getByTestId('phase-ready').getByRole('button')).toBeDisabled()
+  await expect(page.getByTestId('phase-deploy').getByRole('button')).toBeDisabled()
   expect(c.requests.filter(r => r.path.startsWith('batch/prepare/'))).toEqual([])
 })
 test('02 hardware disabled prevents opening', async ({ page }) => {
   const s = state(); s.capabilities.hardwareEnabled = false
-  const c = await api(page, s); await expect(page.getByTestId('batch-prepare-open')).toBeDisabled()
+  const c = await api(page, s); await expect(page.getByTestId('phase-prepare').getByRole('button')).toBeDisabled()
   expect(c.requests.filter(r => r.path.startsWith('batch/prepare/'))).toEqual([])
 })
 for (const owner of ['selected','other']) test(`02 running job on ${owner} machine leaves entry matching batch deploy; per-node preflight decides`, async ({ page }) => {
@@ -127,8 +149,8 @@ for (const owner of ['selected','other']) test(`02 running job on ${owner} machi
   if (owner === 'selected') s.jobs = [{ id: 'job-A', action: 'prepare', title: 'Synthetic', status: 'running', createdAt: new Date().toISOString(), finishedAt: null, events: [], result: '' }]
   else s.fleetBlockers = [{ nodeUuid: 'node-B', nodeName: 'node-B', jobId: 'job-B', action: 'prepare', status: 'running' }]
   const c = await api(page, s)
-  await expect(page.getByTestId('batch-prepare-open')).toBeEnabled()
-  await expect(page.getByTestId('batch-open')).toBeEnabled()
+  await expect(page.getByTestId('phase-prepare').getByRole('button')).toBeEnabled()
+  await expect(page.getByTestId('phase-deploy').getByRole('button')).toBeEnabled()
   expect(c.requests.filter(r => r.path.startsWith('batch/prepare/'))).toEqual([])
 })
 
@@ -136,7 +158,7 @@ test('03 opening sends exactly one whole-fleet preflight; loading blocks plannin
   const c = await api(page); let release!: () => void
   const gate = new Promise<void>(resolve => { release = resolve })
   c.handlers.set('batch/prepare/preflight', async route => { await gate; await route.fulfill({ json: { eligible: true, nodes: c.nodes } }) })
-  await page.getByTestId('batch-prepare-open').click()
+  await openPrepare(page, false)
   await expect.poll(() => requests(c, 'batch/prepare/preflight').length).toBe(1)
   expect(requests(c, 'batch/prepare/preflight')[0]).toEqual({ path: 'batch/prepare/preflight', method: 'POST', body: { nodeUuids: ['node-A','node-B','node-C'] } })
   await expect(page.getByTestId('batch-prepare-plan-create')).toBeDisabled()
@@ -148,7 +170,7 @@ test('05 ineligible reasons and unknown codes show; warnings remain selectable',
   const c = await api(page)
   c.nodes[0]!.eligible = false; c.nodes[0]!.reasons = [{ code: 'PREPARE_STAGE_UNAVAILABLE', message: '本次流程已完成此步驟。' }, { code: 'SYN_FUTURE_CODE', message: 'SYN_FUTURE_CODE' }]
   c.nodes[1]!.warnings = [{ code: 'BURNIN_WARN', message: 'warning' }]
-  await page.getByTestId('batch-prepare-open').click()
+  await openPrepare(page, true)
   await expect(checkbox(page, 'A')).toBeDisabled()
   await expect(page.getByTestId('batch-prepare-reasons-node-A')).toContainText('本次流程已完成此步驟。（PREPARE_STAGE_UNAVAILABLE）')
   await expect(page.getByTestId('batch-prepare-reasons-node-A')).toContainText('SYN_FUTURE_CODE')
@@ -175,7 +197,7 @@ for (const failure of ['500','network']) test(`07 preflight ${failure} shows san
   expect(requests(c, 'batch/prepare/plans')).toHaveLength(0)
 })
 test('08 no selection cannot create plan', async ({ page }) => {
-  const c = await api(page); await page.getByTestId('batch-prepare-open').click()
+  const c = await api(page); await openPrepare(page, true)
   await expect(checkbox(page, 'A')).toBeEnabled(); await expect(page.getByTestId('batch-prepare-plan-create')).toBeDisabled()
   expect(requests(c, 'batch/prepare/plans')).toHaveLength(0)
 })
@@ -280,10 +302,10 @@ test('19 success closes dialog and loads prepare board', async ({ page }) => {
   expect(c.pageErrors).toEqual([])
 })
 
-for (const [action, button, label, title, status, switchText] of [
-  ['batch_deploy', 'batch-open', '6批次部署', '批次部署看板', '部署完成，待交付驗收', '切換至此機驗收'],
-  ['batch_inspect', 'batch-inspect-open', '3批次盤點', '批次盤點看板', '盤點完成', '切換至此機'],
-  ['batch_ready', 'batch-ready-open', '5批次網路準備', '批次網路準備看板', '準備完成', '切換至此機'],
+for (const [action, phaseId, title, status, switchText] of [
+  ['batch_deploy', 'phase-deploy', '批次部署看板', '部署完成，待交付驗收', '切換至此機驗收'],
+  ['batch_inspect', 'phase-inspect', '批次盤點看板', '盤點完成', '切換至此機'],
+  ['batch_ready', 'phase-ready', '批次網路準備看板', '準備完成', '切換至此機'],
 ] as const) test('20 retains existing entry and board semantics for ' + action, async ({ page }) => {
   const b = batch()
   b.action = action
@@ -294,7 +316,7 @@ for (const [action, button, label, title, status, switchText] of [
   member.message = null
   if (action === 'batch_inspect') member.mode = 'first'
   await api(page, state(), [b])
-  await expect(page.getByTestId(button)).toHaveText(label)
+  await expect(page.getByTestId(phaseId).getByRole('button')).toBeEnabled()
   await expect(page.getByTestId('batch-board')).toContainText(title)
   await expect(page.getByTestId('batch-board')).not.toContainText(/批次回收看板|強制關機備援/)
   await expect(page.getByTestId('batch-member-node-A')).toContainText(status)
@@ -420,37 +442,11 @@ for (const phase of ['selection','confirmation','board']) test('27 mobile 390px 
   }
 })
 
-test('batch tab does not show the operated-machine card', async ({ page }) => {
-  await api(page)
-  await expect(page.getByTestId('batch-prepare-open')).toBeVisible()
-  await expect(page.getByTestId('machine-card')).toBeHidden()
-})
-
-for (const flags of [{}, { batchInspect: false, batchDeploy: false }]) {
-  test('entry buttons follow lifecycle order with flags ' + JSON.stringify(flags), async ({ page }) => {
-    const s = state()
-    Object.assign(s.capabilities, flags)
-    await api(page, s)
-    const entries = [
-      [s.capabilities.batchPrepare, 'batch-prepare-open', '2批次回收至可管理'],
-      [s.capabilities.batchInspect, 'batch-inspect-open', '3批次盤點'],
-      [s.capabilities.batchIp, 'batch-ip-open', '批次設定部署 IP'],
-      [s.capabilities.batchReady, 'batch-ready-open', '5批次網路準備'],
-      [s.capabilities.batchDeploy, 'batch-open', '6批次部署'],
-    ].filter(([enabled]) => enabled)
-    const buttons = page.getByTestId('batch-actions').getByRole('button')
-    await expect(buttons).toHaveText(entries.map(([, , text]) => String(text)))
-    for (const [index, [, testId]] of entries.entries()) {
-      await expect(buttons.nth(index)).toHaveAttribute('data-testid', String(testId))
-    }
-  })
-}
-
 test('select all checks only eligible machines, toggles off, and shows partial selection', async ({ page }) => {
   const c = await api(page)
   c.nodes[1]!.eligible = false
   c.nodes[1]!.reasons = [{ code: 'JOB_IN_PROGRESS', message: 'busy' }]
-  await page.getByTestId('batch-prepare-open').click()
+  await openPrepare(page, true)
   const all = page.getByTestId('batch-prepare-select-all')
   await expect(all).toContainText('2')
   await expect(checkbox(page, 'B')).toBeDisabled()
@@ -478,7 +474,7 @@ const activeWarnings = [
 test('active and power-on warnings use red and orange in both phases without blocking selection', async ({ page }) => {
   const c = await api(page)
   Object.assign(c.nodes[0]!, { warnings: activeWarnings, provisionState: 'active', powerState: 'power on' })
-  await page.getByTestId('batch-prepare-open').click()
+  await openPrepare(page, true)
   await expect(row(page, 'A').getByText('active', { exact: true })).toBeVisible()
   await expect(row(page, 'A').getByText('power on', { exact: true })).toBeVisible()
   await expect(row(page, 'C').getByText('新機', { exact: true })).toBeVisible()
@@ -547,13 +543,13 @@ test('T93-01 displays backend stage message, falls back to generic label when em
   c.nodes[1]!.eligible = false
   c.nodes[1]!.reasons = [{ code: 'PREPARE_STAGE_UNAVAILABLE', message: '' }]
 
-  await page.getByTestId('batch-prepare-open').click()
+  await openPrepare(page, false)
   await expect(page.getByTestId('batch-prepare-reasons-node-A')).toContainText('請先完成上一個步驟。（PREPARE_STAGE_UNAVAILABLE）')
   await expect(page.getByTestId('batch-prepare-reasons-node-B')).toContainText('目前狀態不可執行回收（PREPARE_STAGE_UNAVAILABLE）')
 
   await page.getByTestId('batch-prepare-cancel').click()
   await page.getByTestId('language-toggle').click()
-  await page.getByTestId('batch-prepare-open').click()
+  await openPrepare(page, false)
   await expect(page.getByTestId('batch-prepare-reasons-node-A')).toContainText('Please complete the previous step first.（PREPARE_STAGE_UNAVAILABLE）')
 })
 
@@ -567,7 +563,7 @@ test('T93-02 warning section title shows "提醒事項：" when ineligible and "
   c.nodes[1]!.reasons = []
   c.nodes[1]!.warnings = [{ code: 'POWER_ON_SHUTDOWN', message: '這台開機中，回收會先要求正常關機' }]
 
-  await page.getByTestId('batch-prepare-open').click()
+  await openPrepare(page, false)
   const warnA = page.getByTestId('batch-prepare-warnings-node-A')
   await expect(warnA).toContainText('提醒事項：')
   await expect(warnA).not.toContainText('提醒事項（仍可勾選）：')
@@ -577,7 +573,7 @@ test('T93-02 warning section title shows "提醒事項：" when ineligible and "
 
   await page.getByTestId('batch-prepare-cancel').click()
   await page.getByTestId('language-toggle').click()
-  await page.getByTestId('batch-prepare-open').click()
+  await openPrepare(page, false)
   await expect(page.getByTestId('batch-prepare-warnings-node-A')).toContainText('Warnings:')
   await expect(page.getByTestId('batch-prepare-warnings-node-A')).not.toContainText('Warnings (still selectable):')
   await expect(page.getByTestId('batch-prepare-warnings-node-B')).toContainText('Warnings (still selectable):')
@@ -593,11 +589,7 @@ test('T93-04 active node with PREPARE_STAGE_UNAVAILABLE shows hint to use step 8
   c.nodes[1]!.provisionState = 'manageable'
   c.nodes[1]!.reasons = [{ code: 'PREPARE_STAGE_UNAVAILABLE', message: '本次流程已完成此步驟。' }]
 
-  const btn = page.getByTestId('batch-prepare-open')
-  await expect(btn).toHaveText('2批次回收至可管理')
-  await expect(btn).toHaveAttribute('title', '第 2 步：把機器退回 manageable；已部署的機器請用批次退役回收')
-
-  await btn.click()
+  await openPrepare(page, false)
   await expect(page.getByTestId('batch-prepare-dialog')).toContainText('批次回收至可管理 · 選擇機器')
 
   await expect(page.getByTestId('batch-prepare-reasons-node-A')).toContainText('已部署的機器要回收，請使用第 8 步「退役與回收入池」。')
@@ -605,7 +597,7 @@ test('T93-04 active node with PREPARE_STAGE_UNAVAILABLE shows hint to use step 8
 
   await page.getByTestId('batch-prepare-cancel').click()
   await page.getByTestId('language-toggle').click()
-  await page.getByTestId('batch-prepare-open').click()
+  await openPrepare(page, false)
   await expect(page.getByTestId('batch-prepare-reasons-node-A')).toContainText('To recycle a deployed machine, please use Step 8 "Retire & Recycle to Pool".')
 })
 

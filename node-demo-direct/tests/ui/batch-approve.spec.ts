@@ -3,7 +3,7 @@ import type { DemoState, BatchApprovePlan, BatchApprovePlanRequest, BatchApprove
 
 test.use({ serviceWorkers: 'block' })
 
-const origin = 'http://127.0.0.1:5374'
+const activeOrigin = () => test.info().project.use.baseURL ?? 'http://127.0.0.1:5374'
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 const nodeId = (index: number) => 'node-' + String.fromCharCode(65 + index)
 const now = () => new Date().toISOString()
@@ -28,7 +28,17 @@ function state(count: number): DemoState {
       batchErase: true, batchReady: true, batchAccept: true, batchRecycle: true, batchCycle: true,
       batchApprove: true, batchReadyWithIp: true,
     },
-    stages: [], jobs: [], evidence: [], quarantine: false, updatedAt: now(),
+    stages: ([
+      ['prepare', '準備機器'],
+      ['inspect', '硬體盤點'],
+      ['erase', '完整磁碟擦除'],
+      ['ready', '部署準備'],
+      ['deploy', '部署作業系統'],
+      ['accept', '交付驗收'],
+      ['recycle', '退役回收'],
+    ] as const).map(([id, title]) => ({
+      id, title, buttonLabel: title, description: title, reason: '', destructive: id === 'erase' || id === 'deploy' || id === 'recycle', enabled: true, status: 'ready' as const,
+    })), jobs: [], evidence: [], quarantine: false, updatedAt: now(),
     catalog: { images: [], checkedAt: now(), error: null, notice: '' },
   }
 }
@@ -41,7 +51,7 @@ async function open(page: Page, initial: DemoState, handlers: Record<string, Han
   await page.context().route('**/*', async route => {
     const request = route.request()
     const url = new URL(request.url())
-    if (url.origin !== origin || url.pathname.startsWith('/api/')) return route.abort()
+    if (url.origin !== activeOrigin() || url.pathname.startsWith('/api/')) return route.abort()
     if (!url.pathname.startsWith('/demo-api/')) return route.continue()
     const path = url.pathname.slice('/demo-api/'.length)
     const call = { path, method: request.method(), body: request.postDataJSON() }
@@ -53,7 +63,10 @@ async function open(page: Page, initial: DemoState, handlers: Record<string, Han
     return route.fulfill({ status: 404, json: { error: 'Unexpected synthetic route' } })
   })
   await page.goto('/')
-  await page.getByTestId('tab-batch').click()
+  await expect(page.getByTestId('tab-flow')).toBeVisible()
+  if (initial.assets.length >= 2) {
+    await page.getByTestId('machine-targets-all').click()
+  }
   return { calls, at: (path: string) => calls.filter(call => call.path === path) }
 }
 
@@ -122,45 +135,34 @@ function approvePlan(body: BatchApprovePlanRequest, nodes: BatchApprovePreflight
   return { ...fields, digest: 'd'.repeat(64) }
 }
 
-const buttons = [
-  ['batch-prepare-open', '批次回收至可管理', '2'],
-  ['batch-inspect-open', '批次盤點', '3'],
-  ['batch-approve-open', '3b 批次磁碟核定', null],
-  ['batch-erase-open', '批次擦除', '4'],
-  ['batch-ip-open', '批次設定部署 IP', null],
-  ['batch-ready-open', '批次網路準備', '5'],
-  ['batch-open', '批次部署', '6'],
-  ['batch-accept-open', '批次驗收', '7'],
-  ['batch-recycle-open', '批次退役回收', '8'],
-  ['batch-cycle-open', '批次開始新一輪', null],
-] as const
+async function openApprove(page: Page) {
+  await page.getByTestId('flow-batch-approve').click()
+  const selectAll = by(page, 'select-all')
+  await expect(selectAll.getByRole('checkbox')).toBeEnabled()
+  if (await selectAll.getByRole('checkbox').isChecked()) {
+    await selectAll.click()
+  }
+}
 
-test('A1: approve entry sits between inspect and erase, 3b in label, no numeric badge', async ({ page }) => {
+test('A1: multi-target 3b approve entry appears in flow bar and fits 390px without overflow', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await open(page, state(2))
-  const toolbar = page.getByTestId('batch-actions')
-  expect(await toolbar.getByRole('button').evaluateAll(els => els.map(el => el.getAttribute('data-testid'))))
-    .toEqual(buttons.map(([id]) => id))
-  const approve = toolbar.getByTestId('batch-approve-open')
+  const approve = page.getByTestId('flow-batch-approve')
   await expect(approve).toBeEnabled()
-  await expect(approve).toContainText('3b 批次磁碟核定')
-  // Badge only supports numeric steps: approve is unnumbered, so no badge element.
-  await expect(approve.locator('.batch-step-badge')).toHaveCount(0)
-  await expect(approve).not.toHaveAttribute('aria-label', /第 \d 步/)
-  // Neighbours stay in lifecycle order: inspect (3) before approve, erase (4) after.
-  const ids = await toolbar.getByRole('button').evaluateAll(els => els.map(el => el.getAttribute('data-testid')))
-  expect(ids.indexOf('batch-inspect-open')).toBeLessThan(ids.indexOf('batch-approve-open'))
-  expect(ids.indexOf('batch-approve-open')).toBeLessThan(ids.indexOf('batch-erase-open'))
+  await expect(approve).toContainText('3b 磁碟核定（2 台）')
   await noOverflow(page)
 })
 
-test('A1: capability off hides only the approve entry and makes no approve call', async ({ page }) => {
-  const initial = state(1)
+test('A1: capability off hides only the 3b approve entry and makes no approve call', async ({ page }) => {
+  const initial = state(2)
   initial.capabilities.batchApprove = false
   const api = await open(page, initial)
-  const toolbar = page.getByTestId('batch-actions')
-  await expect(toolbar.getByTestId('batch-approve-open')).toHaveCount(0)
-  await expect(toolbar.getByRole('button')).toHaveCount(buttons.length - 1)
+  await expect(page.getByTestId('flow-batch-approve')).toHaveCount(0)
+  for (const id of ['phase-prepare', 'phase-inspect', 'phase-erase', 'phase-ready', 'phase-deploy', 'phase-accept', 'phase-recycle']) {
+    await expect(page.getByTestId(id).getByRole('button')).toBeEnabled()
+  }
+  await expect(page.getByTestId('flow-batch-ip')).toBeEnabled()
+  await expect(page.getByTestId('flow-batch-cycle')).toBeEnabled()
   expect(api.calls.filter(call => call.path.startsWith('batch/approve'))).toEqual([])
 })
 
@@ -174,7 +176,7 @@ test('B2: select-all only picks eligible machines and shows their reasons for th
     ] }),
   ]
   const api = await open(page, state(nodes.length), { [preflightPath]: response({ eligible: false, nodes }) })
-  await by(page, 'open').click()
+  await openApprove(page)
   await expect(by(page, 'node-' + nodeId(1))).toContainText('APPROVAL_PILOT_FIXED')
   await expect(by(page, 'node-' + nodeId(1))).toContainText('固定試點機器')
   await expect(by(page, 'node-' + nodeId(1))).toContainText('APPROVAL_ALREADY_APPROVED')
@@ -201,7 +203,7 @@ test('B3: review lists every disk with serial and full WWN, gates submit on the 
       ],
     } }),
   })
-  await by(page, 'open').click()
+  await openApprove(page)
   await by(page, 'select-all').click()
   await by(page, 'plan-create').click()
   await expect(by(page, 'review')).toBeVisible()
@@ -240,7 +242,7 @@ test('B3: review lists every disk with serial and full WWN, gates submit on the 
 })
 
 test('B3: double-click sends the execute only once', async ({ page }) => {
-  const nodes = [approveRow(0)]
+  const nodes = [approveRow(0), approveRow(1, { eligible: false, reasons: [{ code: 'APPROVAL_ALREADY_APPROVED', message: '已核定' }] })]
   let release!: () => void
   const responseGate = new Promise<void>(resolve => { release = resolve })
   const api = await open(page, state(nodes.length), {
@@ -251,7 +253,7 @@ test('B3: double-click sends the execute only once', async ({ page }) => {
       await route.fulfill({ json: { results: [{ nodeUuid: nodeId(0), status: 'approved' }] } })
     },
   })
-  await by(page, 'open').click()
+  await openApprove(page)
   await by(page, 'select-all').click()
   await by(page, 'plan-create').click()
   await expect(by(page, 'review')).toBeVisible()
@@ -269,13 +271,13 @@ test('B3: double-click sends the execute only once', async ({ page }) => {
 })
 
 test('B3: closing the results dialog refreshes app state', async ({ page }) => {
-  const nodes = [approveRow(0)]
+  const nodes = [approveRow(0), approveRow(1, { eligible: false, reasons: [{ code: 'APPROVAL_ALREADY_APPROVED', message: '已核定' }] })]
   const api = await open(page, state(nodes.length), {
     [preflightPath]: response({ eligible: true, nodes }),
     [plansPath]: (route, call) => route.fulfill({ json: { eligible: true, nodes, plan: approvePlan(call.body as BatchApprovePlanRequest, nodes) } }),
     'batch/approve': response({ results: [{ nodeUuid: nodeId(0), status: 'approved' }] }),
   })
-  await by(page, 'open').click()
+  await openApprove(page)
   await by(page, 'select-all').click()
   await by(page, 'plan-create').click()
   await expect(by(page, 'review')).toBeVisible()
@@ -303,10 +305,9 @@ test('F12: partial-success results, English mode without Chinese, dark 390px wit
     }),
   })
   await mobileEnglishDark(page)
-  await by(page, 'open').click()
-  // English toolbar label.
-  const toolbar = page.getByTestId('batch-actions')
-  await expect(toolbar.getByTestId('batch-approve-open')).toContainText('3b Batch Disk Approval')
+  await openApprove(page)
+  // English flow bar label.
+  await expect(page.getByTestId('flow-batch-approve')).toContainText('3b Disk approval')
   // Reason rows: backend approval texts are message-first and translated in
   // English mode; the code stays visible for traceability.
   await expect(by(page, 'node-' + nodeId(1))).toContainText('JOB_UNKNOWN')
@@ -328,7 +329,7 @@ test('F12: English review page contains no Chinese text and fits 390px', async (
     'batch/approve': response({ results: nodes.map(({ nodeUuid }) => ({ nodeUuid, status: 'approved' as const })) }),
   })
   await mobileEnglishDark(page)
-  await by(page, 'open').click()
+  await openApprove(page)
   await by(page, 'select-all').click()
   await by(page, 'plan-create').click()
   await expect(by(page, 'review')).toBeVisible()

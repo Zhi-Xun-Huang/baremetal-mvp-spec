@@ -13,20 +13,21 @@ const record=(name:string,text:string):BatchConfigDriveTemplate=>({id:randomUUID
 const summary=({text,...row}:BatchConfigDriveTemplate)=>row
 
 function state():DemoState {
-  const machine:DemoState['machine']={id:randomUUID(),name:'Synthetic node',vendor:'SYN',model:'SYN',serial:'SYN',
+  const machine:DemoState['machine']={id:randomUUID(),name:'Synthetic node 1',vendor:'SYN',model:'SYN',serial:'SYN-1',
     managementIp:'192.0.2.10',deploymentIp:'10.89.7.20',mac:'02:00:00:00:00:01',bmcUrl:'',cpu:'SYN',cpuThreads:8,
     memoryGiB:32,gpus:[],disks:[],provisionState:'manageable',powerState:'power off',lastError:null,raidInterface:'agent',
     disablePowerOff:false,enrolled:true,metadata:{customer:'',site:'',rack:'',owner:'',notes:''}}
+  const machine2:DemoState['machine']={...machine,id:randomUUID(),name:'Synthetic node 2',serial:'SYN-2',managementIp:'192.0.2.11',deploymentIp:'10.89.7.21',mac:'02:00:00:00:00:02'}
   return {machine,fleetEnabled:true,connection:{connected:true,checkedAt:stamp,error:null,historical:false},
     capabilities:{hardwareEnabled:true,batchDeploy:true,batchDispatch:true,batchAutoDeploy:true,storageMode:'direct',raidEnabled:true,raidReason:''},
-    stages:[],jobs:[],evidence:[],quarantine:false,updatedAt:stamp,assets:[{machine,readOnly:false,note:''}],
+    stages:[{id:'deploy',title:'部署作業系統',buttonLabel:'部署作業系統',description:'部署作業系統',reason:'',destructive:true,enabled:true,status:'ready'}],jobs:[],evidence:[],quarantine:false,updatedAt:stamp,
+    assets:[{machine,readOnly:false,note:''},{machine:machine2,readOnly:false,note:''}],
     catalog:{images:[],checkedAt:stamp,error:'Synthetic catalog',notice:''}}
 }
 
 async function open(page:Page, baseURL:string, mode:'auto'|'manual', rows:BatchConfigDriveTemplate[]=[], lastUsedId:string|null=null, englishDark=false) {
   const initial=state(), requests:string[]=[]
   const origin=new URL(baseURL).origin
-  await page.addInitScript(mode=>localStorage.setItem('aidc_batch_operation_mode',mode),mode)
   await page.context().routeWebSocket('**/*',socket=>socket.close())
   await page.context().route('**/*',async route=>{
     const req=route.request(), url=new URL(req.url())
@@ -71,8 +72,12 @@ async function open(page:Page, baseURL:string, mode:'auto'|'manual', rows:BatchC
     await page.getByTestId('language-toggle').click()
     await page.getByTestId('theme-toggle').click()
   }
-  await page.getByTestId('tab-batch').click()
-  await page.getByTestId(mode==='auto'?'batch-auto-deploy-open':'batch-open').click()
+  if (mode === 'auto') {
+    await page.getByTestId('flow-run-all').click()
+  } else {
+    await page.getByTestId('machine-targets-all').click()
+    await page.getByTestId('phase-deploy').getByRole('button').click()
+  }
   return {requests, input:page.getByTestId(mode==='auto'?'batch-auto-deploy-template':'batch-template').and(page.locator('textarea')),
     select:page.getByTestId('batch-template-select')}
 }

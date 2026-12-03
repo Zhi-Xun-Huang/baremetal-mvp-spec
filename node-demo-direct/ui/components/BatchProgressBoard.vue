@@ -616,7 +616,7 @@ async function onSubmitClose() {
 
 <template>
   <section v-if="currentBatch" class="panel-card batch-board" data-testid="batch-board">
-    <div class="panel-head">
+    <div :key="locale" class="panel-head">
       <div class="batch-board-title">
         <h3>{{ isRecycle ? tr('批次退役回收看板') : isIp ? tr('批次設定部署 IP 看板') : isErase ? tr('批次擦除看板') : isPrepare ? tr('批次回收看板') : isInspect ? tr('批次盤點看板') : isReady ? tr('批次網路準備看板') : tr('批次部署看板') }}</h3>
         <el-tag :type="runStatusMeta(currentBatch).type" effect="dark">

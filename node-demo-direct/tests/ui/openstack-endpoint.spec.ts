@@ -3,7 +3,7 @@ import type { ActionId, DemoState, Stage } from '../../contracts/demo-api'
 
 test.use({ serviceWorkers: 'block' })
 
-const origin = 'http://127.0.0.1:5374'
+const activeOrigin = () => test.info().project.use.baseURL ?? 'http://127.0.0.1:5374'
 const readPath = 'openstack-endpoint'
 const previewPath = 'openstack-endpoint/preview'
 const han = /\p{Script=Han}/u
@@ -98,7 +98,7 @@ async function setup(page: Page, view = endpointView()) {
   await page.context().route('**/*', async route => {
     const req = route.request()
     const url = new URL(req.url())
-    if (url.origin !== origin || url.pathname.startsWith('/api/')) return route.abort()
+    if (url.origin !== activeOrigin() || url.pathname.startsWith('/api/')) return route.abort()
     if (!url.pathname.startsWith('/demo-api/')) return route.continue()
     const path = url.pathname.slice('/demo-api/'.length)
     const method = req.method()
