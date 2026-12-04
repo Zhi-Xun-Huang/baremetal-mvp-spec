@@ -5,7 +5,7 @@ import { acceptanceDigest } from './recycle-acceptance.mjs'
 import { batchDigest } from './batch-core.mjs'
 import { CUSTOMER_HOLD_REASON, CUSTOMER_HOLD_INCONSISTENT, customerHoldFenced, isCustomerHoldAction } from './domain.mjs'
 import { offlineRemovalTitle, offlineRemovalWarnings, offlineRemovalReasons, offlineRemovalError,
-  isOfflineRemovalUuid, validateOfflineRemovalExecution } from './domain.mjs'
+  isOfflineRemovalUuid, validateOfflineRemovalExecution, validateOfflineRemovalReconciliation } from './domain.mjs'
 import { historicalMachine, historicalAssets, pilot } from './pilot-config.mjs'
 import {validateConfigDrive,saveConfigDriveVersion,readConfigDriveVersion,defaultConfigDrive,deleteConfigDriveVersion} from './configdrive.mjs'
 import {checkRaidDeploymentTopology} from './storage-deployment-gate.mjs'
@@ -518,8 +518,7 @@ export class Controller {
     this.offlineRemovalObservation=null
   }
   async reconcileOfflineRemoval(value) {
-    if (Object.keys(value).some(k=>k!=='jobId') || !isOfflineRemovalUuid(value.jobId))
-      throw offlineRemovalError('OFFLINE_REQUEST_INVALID',400)
+    validateOfflineRemovalReconciliation(value)
     const {job,plan}=this.offlineRemovalRecoveryJob(value.jobId)
     const result=await this.readOfflineRemoval(job,plan)
     this.offlineRemovalRecoveryJob(job.id)

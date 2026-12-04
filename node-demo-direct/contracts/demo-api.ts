@@ -417,6 +417,7 @@ export interface OfflineRemovalPlan {
 export interface OfflineRemovalDifference { code: string; id: string }
 export type OfflineRemovalRecoveryReasonCode =
   | 'OFFLINE_REMOVAL_UNRESOLVED' | 'OFFLINE_FAILED_NO_WRITE' | 'OFFLINE_CLOSED_PARTIAL'
+  | 'OFFLINE_RECONCILE_UNAVAILABLE'
   | 'OFFLINE_RESOLUTION_CONFIRMATION_INVALID' | 'OFFLINE_RESOLUTION_REQUIRES_READBACK';
 export interface OfflineRemovalPartialEffects {
   maintenanceSetByJob: boolean;
@@ -432,6 +433,7 @@ export interface OfflineRemovalReceipt {
   offlineEligible?: boolean | null;
   partialEffects?: OfflineRemovalPartialEffects;
 }
+// The completed response is also used by read-only reconciliation of archived nodes.
 export type OfflineRemovalReconcile =
   | { jobId: string; status: 'completed'; receipt: OfflineRemovalReceipt }
   | { jobId: string; status: 'unknown'; differences: OfflineRemovalDifference[]; retryAllowed?: boolean;

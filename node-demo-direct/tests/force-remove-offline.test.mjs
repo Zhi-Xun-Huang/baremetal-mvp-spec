@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync } from 'node:fs'
+import { mkdtempSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
@@ -30,7 +30,8 @@ function rig(t, { enabled=true, inventoryOnly=false }={}) {
     physicalPortId:randomUUID(),vifId:fixedIpPort.id,fixedIpPort,orphanPortIds:[] }
   const calls=[]
   const fake={unknown:false,deleted:false,present:true,noWriteRejection:false,finalReadConsoleChanged:false,console:false,
-    recoveredAfterWrite:false,recoveredBeforeRetryWrite:false,online:false,renamed:false,partialEffects:null}
+    recoveredAfterWrite:false,recoveredBeforeRetryWrite:false,online:false,renamed:false,partialEffects:null,
+    leftoverPorts:[],deletedPorts:[],completedReceipt:null}
   const factory=()=>({ invoke:async(action,payload,emit)=>{
     calls.push({action,payload})
     if (action==='old-node-preview') return {ok:true,writesStarted:false,oldNode:{...payload.oldNode,reason:'OLD_NODE_ABSENT'}}
@@ -45,7 +46,8 @@ function rig(t, { enabled=true, inventoryOnly=false }={}) {
     }
     const receipt={forced:true,releaseIp:payload.releaseIp,deleted:fake.deleted,
       reservedPort:payload.releaseIp?null:{id:fixedIpPort.id,ip:fixedIpPort.ip},
-      leftoverPorts:[],deletedPorts:payload.releaseIp?[fixedIpPort.id]:[],nodePresent:fake.present && !fake.deleted,
+      leftoverPorts:fake.leftoverPorts,deletedPorts:payload.releaseIp?[fixedIpPort.id,...fake.deletedPorts]:fake.deletedPorts,
+      nodePresent:fake.present && !fake.deleted,
       offlineEligible:fake.present && !fake.deleted ? !fake.online : null,partialEffects:fake.partialEffects,
       differences:fake.deleted?[]:[{code:'NODE_DELETE_NOT_CONFIRMED',id}]}
     if (action==='force-remove-reconcile') return {ok:true,writesStarted:false,result:receipt}
@@ -68,7 +70,8 @@ function rig(t, { enabled=true, inventoryOnly=false }={}) {
         reason:fake.online?'OFFLINE_EVIDENCE_MISSING':'OLD_NODE_CONSOLE_OR_PROTECTION_ACTIVE'}
     }
     if (fake.unknown) throw new Error('synthetic lost response')
-    return {ok:true,jobStatus:'completed',writesStarted:true,result:{...receipt,deleted:true,nodePresent:false,differences:[]}}
+    fake.completedReceipt={...receipt,deleted:true,nodePresent:false,differences:[]}
+    return {ok:true,jobStatus:'completed',writesStarted:true,result:fake.completedReceipt}
   }})
   const legacy=new Controller({store,bridge:factory(),hardwareEnabled:true})
   const fleet=new Fleet({legacy,folder,hardwareEnabled:true,bridgeFactory:factory,forceRemoveOffline:enabled})
@@ -176,6 +179,77 @@ test('successful removal archives the machine, WWN and receipt without deleting 
   assert.equal(archived.get('offlineRemovalReceipt:'+jobId).releaseIp,true)
   assert.ok(archived.jobs()[0].events.some(e=>e.message==='SYNTHETIC RECORD ONLY'))
   assert.deepEqual(r.calls.map(call=>call.action),['force-remove-preview','force-remove-preview','force_remove'])
+})
+
+test('HTTP reconcile returns the stored completed receipt after archiving without bridge or database writes',async t=>{
+  const r=rig(t)
+  r.fake.leftoverPorts=[randomUUID()]
+  r.fake.deletedPorts=[randomUUID()]
+  const plan=await planFor(r)
+  const {jobId}=await r.fleet.offlineRemoval(r.id,'execute',answer(plan))
+  assert.equal(r.fleet.controllers.has(r.id),false)
+  const path=join(r.folder,'nodes',r.id,'demo.sqlite')
+  const original=readFileSync(path)
+  const rootChanges=()=>r.store.db.prepare('SELECT total_changes() AS count').get().count
+  const originalChanges=rootChanges(), calls=r.calls.length
+
+  const csrf='synthetic-csrf'
+  const api=createApi(r.fleet,{auth:{getSessionFromRequest:req=>
+    req.headers.cookie==='synthetic-session' ? {username:'synthetic-operator',csrf} : null}})
+  await new Promise(resolve=>api.listen(0,'127.0.0.1',resolve))
+  t.after(()=>new Promise(resolve=>api.close(resolve)))
+  const url='http://127.0.0.1:'+api.address().port+'/demo-api/offline-removal/reconcile'
+  const post=(headers={})=>fetch(url,{method:'POST',headers:{
+    'content-type':'application/json','x-demo-node':r.id,'x-demo-csrf':csrf,cookie:'synthetic-session',...headers},
+    body:JSON.stringify({jobId})})
+  assert.equal((await post({cookie:''})).status,401)
+  assert.equal((await post({'x-demo-csrf':'wrong'})).status,403)
+  assert.equal((await post({'x-demo-node':r.second})).status,409)
+
+  for(const enabled of [true,false]) {
+    r.fleet.forceRemoveOffline=enabled
+    const result=await post()
+    assert.equal(result.status,200)
+    assert.deepEqual(await result.json(),{jobId,status:'completed',receipt:r.fake.completedReceipt})
+  }
+  assert.equal(r.calls.length,calls)
+  assert.deepEqual(readFileSync(path),original)
+  assert.equal(rootChanges(),originalChanges)
+})
+
+test('archived reconciliation requires a local completed force-remove job with a verified receipt',async t=>{
+  const r=rig(t), s=r.controller.store
+  const cases=[
+    {action:'prepare',status:'completed',receipt:{forced:true,deleted:true}},
+    {action:'force_remove',status:'failed',receipt:{forced:true,deleted:true}},
+    {action:'force_remove',status:'completed'},
+    {action:'force_remove',status:'completed',receipt:{forced:true,deleted:false}},
+    {action:'force_remove',status:'completed',receipt:{forced:1,deleted:true}},
+  ]
+  const invalidJobIds=cases.map(({action,status,receipt})=>{
+    const planId=randomUUID()
+    s.plan({id:planId,action})
+    const {id}=s.begin({id:randomUUID(),action,title:action,planId,idem:randomUUID()})
+    s.status(id,status)
+    if(receipt) s.set('offlineRemovalReceipt:'+id,receipt)
+    return id
+  })
+  const plan=await planFor(r)
+  const {jobId}=await r.fleet.offlineRemoval(r.id,'execute',answer(plan))
+  const calls=r.calls.length
+  const unavailable={code:'OFFLINE_RECONCILE_UNAVAILABLE',status:409}
+  for (const id of [...invalidJobIds,randomUUID()])
+    await assert.rejects(r.fleet.offlineRemoval(r.id,'reconcile',{jobId:id}),unavailable)
+  await assert.rejects(r.fleet.offlineRemoval(randomUUID(),'reconcile',{jobId}),unavailable)
+  await assert.rejects(r.fleet.offlineRemoval(r.second,'reconcile',{jobId}),{code:'OFFLINE_RECONCILE_INVALID'})
+  for (const input of [{jobId,nodeUuid:r.id},{jobId:'invalid'},{}])
+    await assert.rejects(r.fleet.offlineRemoval(r.id,'reconcile',input),{code:'OFFLINE_REQUEST_INVALID',status:400})
+  r.fleet.hardwareEnabled=false
+  await assert.rejects(r.fleet.offlineRemoval(r.id,'reconcile',{jobId}),{code:'OFFLINE_REMOVAL_DISABLED'})
+  r.fleet.hardwareEnabled=true
+  r.fleet.shutdown()
+  await assert.rejects(r.fleet.offlineRemoval(r.id,'reconcile',{jobId}),{code:'OFFLINE_STATE_UNAVAILABLE'})
+  assert.equal(r.calls.length,calls)
 })
 
 test('unknown result stays fenced until dedicated readback confirms deletion',async t=>{

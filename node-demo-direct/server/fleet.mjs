@@ -9,7 +9,8 @@ import { Store } from './store.mjs'
 import { Controller } from './controller.mjs'
 import { SshBridge, LocalWorkerBridge, createBridge } from './bridge.mjs'
 import { pilot, retiredHistoricalAssets } from './pilot-config.mjs'
-import { approvalDisks, offlineRemovalError, offlineRemovalReasons, validateOfflineRemovalExecution } from './domain.mjs'
+import { approvalDisks, offlineRemovalError, offlineRemovalReasons, validateOfflineRemovalExecution,
+  validateOfflineRemovalReconciliation } from './domain.mjs'
 import { actionsFor } from './batch-actions.mjs'
 import { batchLocalExecute, batchLocalPreflight } from './batch-local.mjs'
 import { batchApproveExecute, batchApprovePlan, batchApprovePreflight } from './batch-approve.mjs'
@@ -111,6 +112,7 @@ export class Fleet {
     this.batchBurninPolicy = batchBurninPolicy
     this.batchEnabled = batchEnabled
     this.forceRemoveOffline = forceRemoveOffline === true
+    this.stopping=false
     this.pilotNode=pilotIsNode()
     this.controllers=new Map(this.pilotNode?[[pilot.nodeUuid,legacy]]:[]);this.claimed=false;this.executingNodes=new Set()
     legacy.customerHoldBatchReserved=()=>this.batchNodeReserved(legacy.profile.nodeUuid)
@@ -168,11 +170,14 @@ export class Fleet {
     const receipt=job && controller.store.get('offlineRemovalReceipt:'+job.id)
     return receipt?.forced===true && receipt.deleted===true
   }
+  openArchivedNodeDatabase(id, unavailableCode) {
+    const archived=uuid(id) && this.store.get('registeredNodes',[]).some(entry=>entry.profile.nodeUuid===id && entry.deletedAt)
+    if (!archived) throw offlineRemovalError(unavailableCode)
+    return new DatabaseSync(resolve(this.folder,'nodes',id,'demo.sqlite'),{readOnly:true})
+  }
   archivedOfflineRemoval(id, input) {
     validateOfflineRemovalExecution(input)
-    const row=uuid(id) && this.store.get('registeredNodes',[]).find(entry=>entry.profile.nodeUuid===id && entry.deletedAt)
-    if (!row) throw offlineRemovalError('OFFLINE_CONFIRMATION_INVALID')
-    const db=new DatabaseSync(resolve(this.folder,'nodes',id,'demo.sqlite'),{readOnly:true})
+    const db=this.openArchivedNodeDatabase(id,'OFFLINE_CONFIRMATION_INVALID')
     try {
       const match=db.prepare(`SELECT jobs.id, plans.value FROM jobs JOIN plans ON jobs.plan_id=plans.id
         WHERE jobs.idem=? AND plans.id=? AND plans.consumed=1 AND jobs.action='force_remove' AND jobs.status='completed'`)
@@ -183,8 +188,29 @@ export class Fleet {
       return {jobId:match.id}
     } finally { db.close() }
   }
+  archivedOfflineRemovalReceipt(id, input) {
+    validateOfflineRemovalReconciliation(input)
+    if (!this.hardwareEnabled) throw offlineRemovalError('OFFLINE_REMOVAL_DISABLED')
+    if (this.stopping) throw offlineRemovalError('OFFLINE_STATE_UNAVAILABLE')
+    const unavailableCode='OFFLINE_RECONCILE_UNAVAILABLE'
+    let db
+    try {
+      db=this.openArchivedNodeDatabase(id,unavailableCode)
+      const row=db.prepare(`SELECT kv.value FROM jobs
+        JOIN kv ON kv.key='offlineRemovalReceipt:' || jobs.id
+        WHERE jobs.id=? AND jobs.action='force_remove' AND jobs.status='completed'`).get(input.jobId)
+      const receipt=row && JSON.parse(row.value)
+      if (receipt?.forced===true && receipt.deleted===true) {
+        return {jobId:input.jobId,status:'completed',receipt}
+      }
+    } catch {
+      throw offlineRemovalError(unavailableCode)
+    } finally { db?.close() }
+    throw offlineRemovalError(unavailableCode)
+  }
   async offlineRemoval(id, operation, input) {
     if (operation==='execute' && !this.controllers.has(id)) return this.archivedOfflineRemoval(id,input)
+    if (operation==='reconcile' && !this.controllers.has(id)) return this.archivedOfflineRemovalReceipt(id,input)
     const c=this.node(id)
     if (this.executingNodes.has(id)) throw offlineRemovalError('JOB_IN_PROGRESS')
     if (operation==='eligibility') {
@@ -788,6 +814,6 @@ export class Fleet {
       return {deleted:false,nodeUuid:p.nodeUuid,reason:r.oldNode?.reason??'舊節點仍存在或無法查詢；沒有重新刪除'}
     }finally{this.claimed=false}
   }
-  shutdown(){this.autoDeployChain?.stop();this.dispatcher?.stop();this.recovery?.stop();this.batchStore?.close();for(const c of this.controllers.values())c.shutdown()}
+  shutdown(){this.stopping=true;this.autoDeployChain?.stop();this.dispatcher?.stop();this.recovery?.stop();this.batchStore?.close();for(const c of this.controllers.values())c.shutdown()}
   closeChildren(){for(const [id,c] of this.controllers)if(id!==pilot.nodeUuid)c.store.close()}
 }

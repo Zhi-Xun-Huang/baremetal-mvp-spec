@@ -52,6 +52,7 @@ export const offlineRemovalReasons = Object.freeze({
   OFFLINE_REQUEST_INVALID: '離線退出請求欄位不符。',
   OFFLINE_CONFIRMATION_INVALID: '請確認有效計畫、維護窗及完整確認文字。',
   OFFLINE_RECONCILE_INVALID: '只可核對本機結果未知的離線退出工作。',
+  OFFLINE_RECONCILE_UNAVAILABLE: '找不到符合條件的封存離線退出收據。',
   OFFLINE_REMOVAL_UNRESOLVED: '此機器仍有未核對完成的離線退出工作，請先處理原工作。',
   OFFLINE_RETRY_REQUIRES_READBACK: '請先唯讀核對原工作，確認 Ironic 節點仍存在。',
   OFFLINE_WRITE_REJECTED: 'OpenStack 已明確拒絕寫入，可重新準備計畫。',
@@ -72,6 +73,11 @@ export const isOfflineRemovalUuid = value => typeof value === 'string' && /^[0-9
 export function validateOfflineRemovalExecution(value) {
   if (Object.keys(value).some(k=>!['planId','confirmation','exclusiveWindow','idempotencyKey'].includes(k)) ||
       !isOfflineRemovalUuid(value.idempotencyKey) || !isOfflineRemovalUuid(value.planId))
+    throw offlineRemovalError('OFFLINE_REQUEST_INVALID',400)
+}
+export function validateOfflineRemovalReconciliation(value) {
+  if (!value || typeof value!=='object' || Array.isArray(value) ||
+      Object.keys(value).some(key=>key!=='jobId') || !isOfflineRemovalUuid(value.jobId))
     throw offlineRemovalError('OFFLINE_REQUEST_INVALID',400)
 }
 export function storageTarget(value,disks,mode) {
