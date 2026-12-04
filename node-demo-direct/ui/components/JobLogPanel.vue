@@ -40,7 +40,7 @@ const resultDescription = computed(() =>
       <el-tag :type="deploymentBootPending ? 'warning' : JOB_TAG[job.status].type" size="small">{{ deploymentBootPending ? tr('待開機驗收') : tr(JOB_TAG[job.status].label) }}</el-tag>
     </div>
     <div class="job-meta">
-      <span v-if="compact">{{ job.title }}</span>
+      <span v-if="compact">{{ tr(job.title) }}</span>
       <span>{{ tr('工作 ID：') }}<strong class="mono">{{ job.id }}</strong></span>
       <span>{{ tr('建立：{time}', { time: fmtTime(job.createdAt) }) }}</span>
       <span>{{ tr('結束：{time}', { time: job.finishedAt ? fmtTime(job.finishedAt) : tr('進行中') }) }}</span>

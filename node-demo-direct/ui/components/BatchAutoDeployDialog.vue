@@ -38,11 +38,13 @@ const props = withDefaults(
     defaultTemplate: string
     hardwareEnabled: boolean
     batchIpEnabled?: boolean
+    batchApproveEnabled?: boolean
     busy: boolean
     loadingImages: boolean
   }>(),
   {
     batchIpEnabled: false,
+    batchApproveEnabled: false,
   },
 )
 
@@ -51,6 +53,7 @@ const emit = defineEmits<{
   (e: 'submitted', chainId: string): void
   (e: 'select-node', nodeUuid: string): void
   (e: 'refresh-images'): void
+  (e: 'open-approve', nodeUuids: string[]): void
 }>()
 
 const BATCH_REASON_LABELS = labels
@@ -453,6 +456,17 @@ const canRunPreflight = computed(() => {
   if (hasIpValidationErrors.value) return false
   return true
 })
+
+const unapprovedPreflightUuids = computed(() =>
+  preflightCheckedUuids.value.filter(uuid =>
+    preflightNodes.value.get(uuid)?.reasons?.some(r => r.code === 'AUTO_DISKS_NOT_APPROVED'),
+  ),
+)
+
+function onGotoApprove(fallbackUuid: string) {
+  const targets = unapprovedPreflightUuids.value.length ? [...unapprovedPreflightUuids.value] : [fallbackUuid]
+  emit('open-approve', targets)
+}
 
 /* ---------- Countdown & Confirmation ---------- */
 function stopCountdown() {
@@ -1298,8 +1312,20 @@ onBeforeUnmount(() => {
           >
             <div class="batch-issue-title">{{ tr('不可進入原因：') }}</div>
             <ul>
-              <li v-for="reason in preflightNodes.get(uuid)!.reasons" :key="reason.code">
-                {{ formatIssue(reason) }}
+              <li v-for="reason in preflightNodes.get(uuid)!.reasons" :key="reason.code" class="batch-issue-row">
+                <span>{{ formatIssue(reason) }}</span>
+                <el-button
+                  v-if="reason.code === 'AUTO_DISKS_NOT_APPROVED' && batchApproveEnabled"
+                  size="small"
+                  type="primary"
+                  plain
+                  class="goto-approve-btn"
+                  :data-testid="`batch-auto-deploy-goto-approve-${uuid}`"
+                  :disabled="anyBusy || !hardwareEnabled"
+                  @click="onGotoApprove(uuid)"
+                >
+                  {{ tr('3b 磁碟核定') }}
+                </el-button>
               </li>
             </ul>
           </div>
@@ -1836,5 +1862,17 @@ onBeforeUnmount(() => {
   font-size: 12px;
   color: var(--muted);
   overflow-wrap: anywhere;
+}
+.batch-issue-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+.goto-approve-btn {
+  margin-left: 0;
+  max-width: 100%;
+  white-space: normal;
+  height: auto;
 }
 </style>

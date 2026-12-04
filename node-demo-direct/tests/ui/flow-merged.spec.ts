@@ -279,7 +279,8 @@ test('batch tab is removed and stored batch tab falls back to flow', async ({ pa
   await expect(page.getByTestId('tab-batch')).toHaveCount(0)
   await expect(page.getByTestId('batch-mode-toggle')).toHaveCount(0)
   await expect(page.getByTestId('tab-flow')).toHaveAttribute('aria-selected', 'true')
-  await expect(page.getByTestId('phase-inspect')).toBeVisible()
+  await expect(page.getByTestId('flow-run-all')).toBeVisible()
+  await expect(page.getByTestId('phase-enroll')).toBeVisible()
   // Empty batches + no active auto chain: progress section stays hidden.
   await expect(page.getByTestId('flow-progress-section')).toHaveCount(0)
 })
@@ -318,16 +319,16 @@ test('flow-run-all respects batchAutoDeploy capability and opens auto-deploy dia
   await mountMergedApp(page, { capabilities: { batchAutoDeploy: true } })
   const runAll = page.getByTestId('flow-run-all')
   await expect(runAll).toBeVisible()
-  await expect(runAll).toContainText('一次跑完：盤點 → 部署（1 台）')
+  await expect(runAll).toContainText('自動部署：盤點 → 部署（1 台）')
 
   await runAll.click()
   await expect(page.getByTestId('batch-auto-deploy-dialog')).toBeVisible()
   await page.getByTestId('batch-auto-deploy-dialog').getByRole('button', { name: '取消', exact: true }).click()
   await expect(page.getByTestId('batch-auto-deploy-dialog')).not.toBeVisible()
 
-  // Selecting all 3 machines updates the Run All target count and still opens the dialog.
+  // Selecting all 3 machines updates the Auto-deploy target count and still opens the dialog.
   await selectAllTargets(page)
-  await expect(runAll).toContainText('一次跑完：盤點 → 部署（3 台）')
+  await expect(runAll).toContainText('自動部署：盤點 → 部署（3 台）')
   await runAll.click()
   await expect(page.getByTestId('batch-auto-deploy-dialog')).toBeVisible()
 })
@@ -434,8 +435,7 @@ test('English dark mode at 390px has zero Chinese text and zero horizontal overf
   await page.getByTestId('theme-toggle').click()
   await selectAllTargets(page)
 
-  await expect(page.getByTestId('flow-run-all')).toContainText('Run all: inspect → deploy (3 machines)')
-  await expect(page.getByTestId('flow-batch-approve')).toContainText('3b Disk approval (3 machines)')
+  await expect(page.getByTestId('flow-run-all')).toContainText('Auto-deploy: inspect → deploy (3 machines)')
   await expect(page.getByTestId('flow-progress-section')).toBeVisible()
 
   const text = await page.evaluate(() => {
@@ -447,6 +447,12 @@ test('English dark mode at 390px has zero Chinese text and zero horizontal overf
 
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
   expect(overflow).toBeLessThanOrEqual(0)
+
+  // Step-by-step mode also renders 3b Disk approval cleanly in English dark 390px.
+  await page.getByTestId('flow-mode-manual').click()
+  await expect(page.getByTestId('flow-batch-approve')).toContainText('3b Disk approval (3 machines)')
+  const manualOverflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
+  expect(manualOverflow).toBeLessThanOrEqual(0)
 })
 
 test('flow-run-all pre-ticks exact operation targets in BatchAutoDeployDialog for 1 and 3 targets', async ({ page }) => {

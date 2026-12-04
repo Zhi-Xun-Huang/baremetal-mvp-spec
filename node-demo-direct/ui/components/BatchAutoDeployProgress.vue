@@ -180,6 +180,48 @@ function stepFor(stage: BatchAutoDeployStage) {
   return props.chain.steps.find(s => s.stage === stage)
 }
 
+type TimelineVisualState = 'completed' | 'active' | 'skipped' | 'warning' | 'error' | 'cancelled' | 'pending'
+
+function stepVisualState(stage: BatchAutoDeployStage): TimelineVisualState {
+  const status = stepFor(stage)?.status
+  if (!status) return 'pending'
+  switch (status) {
+    case 'completed':
+      return 'completed'
+    case 'started':
+    case 'dispatching':
+    case 'confirmed':
+    case 'draining':
+      return 'active'
+    case 'skipped':
+      return 'skipped'
+    case 'partial':
+    case 'paused_restart':
+      return 'warning'
+    case 'needs_reconciliation':
+    case 'closed_unresolved':
+      return 'error'
+    case 'cancelled':
+      return 'cancelled'
+    default:
+      return 'pending'
+  }
+}
+
+type ConnectorState = 'done' | 'active' | 'skipped' | 'error' | 'upcoming'
+
+function connectorState(fromIdx: number, toIdx: number): ConnectorState {
+  if (fromIdx < 0 || toIdx >= ALL_STAGES.length) return 'upcoming'
+  const from = stepVisualState(ALL_STAGES[fromIdx]!)
+  const to = stepVisualState(ALL_STAGES[toIdx]!)
+  if (to === 'pending') return 'upcoming'
+  if (from === 'skipped' || to === 'skipped') return 'skipped'
+  if (from === 'error' || from === 'warning' || from === 'cancelled') return 'error'
+  if (from === 'completed' && to === 'active') return 'active'
+  if (from === 'completed') return 'done'
+  return 'upcoming'
+}
+
 const expandedBatchId = ref('')
 
 watch(() => props.chain.chainId, () => {
@@ -320,45 +362,127 @@ async function onConfirmCancel() {
       </el-button>
     </el-alert>
 
-    <div class="auto-steps-grid" data-testid="batch-auto-deploy-steps">
-      <div
-        v-for="stage in ALL_STAGES"
+    <ol
+      class="auto-steps-timeline"
+      data-testid="batch-auto-deploy-steps"
+      :aria-label="tr('全自動批次部署進度')"
+    >
+      <li
+        v-for="(stage, idx) in ALL_STAGES"
         :key="stage"
-        class="auto-step-card"
-        :class="{
-          'is-active': stepFor(stage)?.status === 'started' || stepFor(stage)?.status === 'dispatching' || stepFor(stage)?.status === 'confirmed',
-          'is-skipped': stepFor(stage)?.status === 'skipped',
-          'is-expanded': Boolean(stepFor(stage)?.batchId && expandedBatchId === stepFor(stage)?.batchId),
-        }"
+        class="timeline-step"
+        :class="[
+          `is-${stepVisualState(stage)}`,
+          {
+            'is-expanded': Boolean(stepFor(stage)?.batchId && expandedBatchId === stepFor(stage)?.batchId),
+          },
+        ]"
+        :data-step-state="stepVisualState(stage)"
         :data-testid="`batch-auto-deploy-step-${stage}`"
       >
-        <div class="stage-label">{{ stepHeading(stage) }}</div>
-        <div class="stage-detail">
-          <el-tag
-            size="small"
-            :type="stepTagType(stepFor(stage)?.status)"
-            :effect="stepFor(stage) ? 'light' : 'plain'"
-          >
-            {{ stepStatusLabel(stepFor(stage)?.status) }}
-          </el-tag>
-          <el-button
-            v-if="stepFor(stage)?.batchId && resolveStepBatch(stepFor(stage))"
-            link
-            type="primary"
-            class="batch-link-btn"
-            :data-testid="`batch-auto-deploy-step-toggle-${stage}`"
-            :aria-expanded="expandedBatchId === stepFor(stage)!.batchId"
-            @click="toggleStepBoard(stepFor(stage)!.batchId!)"
-          >
-            {{
-              expandedBatchId === stepFor(stage)!.batchId
-                ? tr('收起看板（#{id}）', { id: stepFor(stage)!.batchId!.slice(0, 8) })
-                : tr('展開看板（#{id}）', { id: stepFor(stage)!.batchId!.slice(0, 8) })
-            }}
-          </el-button>
+        <div class="timeline-track" aria-hidden="true">
+          <span
+            class="timeline-line is-prev"
+            :class="[
+              idx === 0 ? 'is-edge' : `is-conn-${connectorState(idx - 1, idx)}`,
+            ]"
+          />
+          <span class="timeline-dot" :class="`is-${stepVisualState(stage)}`">
+            <svg
+              v-if="stepVisualState(stage) === 'completed'"
+              class="timeline-icon"
+              viewBox="0 0 16 16"
+              fill="none"
+            >
+              <path
+                d="M3.5 8.5L6.5 11.5L12.5 4.5"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+            </svg>
+            <span
+              v-else-if="stepVisualState(stage) === 'active'"
+              class="timeline-dot-core"
+            />
+            <svg
+              v-else-if="stepVisualState(stage) === 'skipped'"
+              class="timeline-icon"
+              viewBox="0 0 16 16"
+              fill="none"
+            >
+              <path
+                d="M4.5 8H11.5"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+              />
+            </svg>
+            <svg
+              v-else-if="stepVisualState(stage) === 'error' || stepVisualState(stage) === 'warning'"
+              class="timeline-icon"
+              viewBox="0 0 16 16"
+              fill="none"
+            >
+              <path
+                d="M8 4.2V8.8"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+              />
+              <circle cx="8" cy="11.6" r="1.1" fill="currentColor" />
+            </svg>
+            <svg
+              v-else-if="stepVisualState(stage) === 'cancelled'"
+              class="timeline-icon"
+              viewBox="0 0 16 16"
+              fill="none"
+            >
+              <path
+                d="M5 5L11 11M11 5L5 11"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+              />
+            </svg>
+          </span>
+          <span
+            class="timeline-line is-next"
+            :class="[
+              idx === ALL_STAGES.length - 1 ? 'is-edge' : `is-conn-${connectorState(idx, idx + 1)}`,
+            ]"
+          />
         </div>
-      </div>
-    </div>
+        <div class="timeline-content">
+          <div class="stage-label">{{ stepHeading(stage) }}</div>
+          <div class="stage-detail">
+            <el-tag
+              size="small"
+              :type="stepTagType(stepFor(stage)?.status)"
+              :effect="stepFor(stage) ? 'light' : 'plain'"
+            >
+              {{ stepStatusLabel(stepFor(stage)?.status) }}
+            </el-tag>
+            <el-button
+              v-if="stepFor(stage)?.batchId && resolveStepBatch(stepFor(stage))"
+              link
+              type="primary"
+              class="batch-link-btn"
+              :data-testid="`batch-auto-deploy-step-toggle-${stage}`"
+              :aria-expanded="expandedBatchId === stepFor(stage)!.batchId"
+              @click="toggleStepBoard(stepFor(stage)!.batchId!)"
+            >
+              {{
+                expandedBatchId === stepFor(stage)!.batchId
+                  ? tr('收起看板（#{id}）', { id: stepFor(stage)!.batchId!.slice(0, 8) })
+                  : tr('展開看板（#{id}）', { id: stepFor(stage)!.batchId!.slice(0, 8) })
+              }}
+            </el-button>
+          </div>
+        </div>
+      </li>
+    </ol>
 
     <div v-if="expandedBatch" class="embedded-step-board" data-testid="batch-auto-deploy-embedded-board">
       <BatchProgressBoard
@@ -474,28 +598,163 @@ async function onConfirmCancel() {
 .chain-alert {
   margin-bottom: 12px;
 }
-.auto-steps-grid {
+.auto-steps-timeline {
+  list-style: none;
+  margin: 0 0 16px;
+  padding: 12px 4px 6px;
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-  gap: 8px;
-  margin-bottom: 14px;
-}
-.auto-step-card {
-  min-width: 0;
-  padding: 10px;
-  border-radius: 8px;
-  border: 1px solid var(--line);
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 0;
+  align-items: stretch;
+  border-radius: 10px;
   background: var(--surface-subtle);
+  border: 1px solid var(--line);
+}
+.timeline-step {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.timeline-track {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: 30px;
+  margin-bottom: 6px;
+}
+.timeline-line {
+  flex: 1 1 0;
+  height: 0;
+  border-top: 2px dashed var(--g300, #d0d5dd);
+  transition: border-color 0.2s ease;
+}
+.timeline-line.is-edge {
+  border-top-color: transparent;
+  visibility: hidden;
+}
+.timeline-line.is-conn-done {
+  border-top-style: solid;
+  border-top-width: 3px;
+  border-top-color: var(--ok-fg, #039855);
+}
+.timeline-line.is-conn-active {
+  border-top-style: solid;
+  border-top-width: 3px;
+  border-top-color: var(--brand-500, #465fff);
+}
+.timeline-line.is-conn-skipped {
+  border-top-style: dashed;
+  border-top-width: 2px;
+  border-top-color: var(--g400, #98a2b3);
+}
+.timeline-line.is-conn-error {
+  border-top-style: solid;
+  border-top-width: 3px;
+  border-top-color: var(--err-fg, #d92d20);
+}
+.timeline-line.is-conn-upcoming {
+  border-top-style: dashed;
+  border-top-width: 2px;
+  border-top-color: var(--line, #e4e7ec);
+}
+.timeline-dot {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  flex: 0 0 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--card);
+  border: 2px solid var(--g300, #d0d5dd);
+  color: var(--muted);
+  position: relative;
+  z-index: 1;
+}
+.timeline-dot.is-completed {
+  background: var(--ok-fg, #039855);
+  border-color: var(--ok-fg, #039855);
+  color: #ffffff;
+}
+.timeline-dot.is-active {
+  background: var(--brand-500, #465fff);
+  border-color: var(--brand-500, #465fff);
+  color: #ffffff;
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--brand-500, #465fff) 24%, transparent);
+  animation: timeline-pulse 1.8s ease-in-out infinite;
+}
+.timeline-dot-core {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #ffffff;
+}
+.timeline-dot.is-skipped {
+  background: var(--card);
+  border: 2px dashed var(--g400, #98a2b3);
+  color: var(--muted);
+}
+.timeline-dot.is-warning {
+  background: var(--warn-fg, #dc6803);
+  border-color: var(--warn-fg, #dc6803);
+  color: #ffffff;
+}
+.timeline-dot.is-error {
+  background: var(--err-fg, #d92d20);
+  border-color: var(--err-fg, #d92d20);
+  color: #ffffff;
+}
+:global(html[data-theme='dark'] .batch-chain-card .timeline-dot:is(.is-completed, .is-warning, .is-error)) {
+  color: var(--card);
+}
+.timeline-dot.is-cancelled {
+  background: var(--gray-bg, #f2f4f7);
+  border-color: var(--g400, #98a2b3);
+  color: var(--muted);
+}
+.timeline-dot.is-pending {
+  background: var(--card);
+  border: 2px solid var(--g300, #d0d5dd);
+}
+.timeline-icon {
+  width: 14px;
+  height: 14px;
+  display: block;
+}
+@keyframes timeline-pulse {
+  0%, 100% {
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand-500, #465fff) 26%, transparent);
+  }
+  50% {
+    box-shadow: 0 0 0 7px color-mix(in srgb, var(--brand-500, #465fff) 10%, transparent);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .timeline-dot.is-active {
+    animation: none;
+  }
+}
+.timeline-content {
+  width: 100%;
+  min-width: 0;
+  padding: 4px 5px 6px;
+  border-radius: 8px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  border: 1px solid transparent;
   overflow-wrap: anywhere;
 }
-.auto-step-card.is-active {
-  border-color: var(--teal-500);
+.timeline-step.is-active .timeline-content {
   background: var(--surface-tint);
+  border-color: color-mix(in srgb, var(--brand-500, #465fff) 36%, transparent);
 }
-.auto-step-card.is-skipped {
+.timeline-step.is-skipped .timeline-content {
   opacity: 0.78;
 }
-.auto-step-card.is-expanded {
+.timeline-step.is-expanded .timeline-content {
   border-color: var(--el-color-primary, #465fff);
   box-shadow: 0 0 0 1px var(--el-color-primary, #465fff);
 }
@@ -508,23 +767,124 @@ async function onConfirmCancel() {
 .stage-label {
   font-size: 12.5px;
   font-weight: 600;
-  color: var(--navy-900);
-  margin-bottom: 6px;
+  color: var(--text, var(--navy-900));
+  margin-bottom: 5px;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
 }
 .stage-detail {
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
+  align-items: center;
   gap: 4px;
+  max-width: 100%;
+}
+.stage-detail :deep(.el-tag) {
+  max-width: 100%;
+  height: auto;
+  white-space: normal;
+  line-height: 1.3;
+  padding: 2px 6px;
 }
 .batch-link-btn {
   padding: 0;
   height: auto;
   font-family: monospace;
-  font-size: 11.5px;
+  font-size: 11px;
   white-space: normal;
-  text-align: left;
+  text-align: center;
   word-break: break-all;
+}
+@media (max-width: 1180px) and (min-width: 900px) {
+  .auto-steps-timeline {
+    padding: 10px 2px 4px;
+  }
+  .timeline-content {
+    padding: 3px 3px 5px;
+  }
+  .stage-label {
+    font-size: 11.5px;
+  }
+  .stage-detail :deep(.el-tag) {
+    font-size: 11px;
+    padding: 1px 4px;
+  }
+}
+@media (max-width: 899px) {
+  .auto-steps-timeline {
+    display: flex;
+    flex-direction: column;
+    padding: 8px 10px 4px;
+  }
+  .timeline-step {
+    display: grid;
+    grid-template-columns: 28px minmax(0, 1fr);
+    column-gap: 10px;
+    align-items: stretch;
+  }
+  .timeline-track {
+    flex-direction: column;
+    width: 28px;
+    height: auto;
+    margin-bottom: 0;
+  }
+  .timeline-line {
+    width: 0;
+    border-top: none;
+    border-left: 2px dashed var(--g300, #d0d5dd);
+  }
+  .timeline-line.is-prev {
+    flex: 0 0 6px;
+  }
+  .timeline-line.is-next {
+    flex: 1 1 auto;
+    min-height: 14px;
+  }
+  .timeline-line.is-edge {
+    border-left-color: transparent;
+  }
+  .timeline-line.is-conn-done {
+    border-left-style: solid;
+    border-left-width: 3px;
+    border-left-color: var(--ok-fg, #039855);
+  }
+  .timeline-line.is-conn-active {
+    border-left-style: solid;
+    border-left-width: 3px;
+    border-left-color: var(--brand-500, #465fff);
+  }
+  .timeline-line.is-conn-skipped {
+    border-left-style: dashed;
+    border-left-width: 2px;
+    border-left-color: var(--g400, #98a2b3);
+  }
+  .timeline-line.is-conn-error {
+    border-left-style: solid;
+    border-left-width: 3px;
+    border-left-color: var(--err-fg, #d92d20);
+  }
+  .timeline-line.is-conn-upcoming {
+    border-left-style: dashed;
+    border-left-width: 2px;
+    border-left-color: var(--line, #e4e7ec);
+  }
+  .timeline-dot {
+    width: 24px;
+    height: 24px;
+    flex: 0 0 24px;
+  }
+  .timeline-content {
+    align-items: flex-start;
+    text-align: left;
+    padding: 4px 8px 12px;
+    margin-bottom: 2px;
+  }
+  .stage-detail {
+    align-items: flex-start;
+  }
+  .batch-link-btn {
+    text-align: left;
+  }
 }
 .chain-members-wrap {
   border: 1px solid var(--line);

@@ -33,7 +33,7 @@ import {
   type JobAlertPayload,
   type JobAlertSummary,
 } from './job-alerts'
-import type { ActionId, ActionPlan, Acceptance, AssetMetadata, BatchAutoDeployStatus, BatchDeployBatch, DemoState, GpuDetail, Job, Stage, StorageMode,StorageTarget,PowerTarget } from '../contracts/demo-api'
+import type { ActionId, ActionPlan, Acceptance, AssetMetadata, BatchAutoDeployStatus, BatchDeployBatch, DemoState, GpuDetail, Job, OfflineRemovalPartialEffects, OfflineRemovalReceipt, OfflineRemovalReconcile, OfflineRemovalResolveResult, Stage, StorageMode,StorageTarget,PowerTarget } from '../contracts/demo-api'
 import FlowPanel from './components/FlowPanel.vue'
 import KvmPanel from './components/KvmPanel.vue'
 import JobLogPanel from './components/JobLogPanel.vue'
@@ -61,6 +61,10 @@ import BatchProgressBoard from './components/BatchProgressBoard.vue'
 import BatchAutoDeployDialog from './components/BatchAutoDeployDialog.vue'
 import BatchAutoDeployProgress from './components/BatchAutoDeployProgress.vue'
 import MachineSelectBar from './components/MachineSelectBar.vue'
+import OfflineRemovalDialog from './components/OfflineRemovalDialog.vue'
+import OfflineRemovalResolveDialog from './components/OfflineRemovalResolveDialog.vue'
+import OfflineRemovalJobCard from './components/OfflineRemovalJobCard.vue'
+import { offlineRemovalApi, OfflineRemovalApiError, isKnownOfflineRemovalCode } from './api/offline-removal'
 import { batchWorkset, writeBatchWorkset } from './batch/workset'
 import {machineRemovalApi,onboardingApi,storageApprovalApi} from './onboarding-client'
 
@@ -74,7 +78,7 @@ const state = ref<DemoState | null>(null)
 const otherFleetBlockers=computed(()=>{const s=state.value;return s?.fleetBlockers?.filter(b=>b.nodeUuid!==s.machine.id)??[]})
 const fleetRunning=computed(()=>state.value?.fleetBlockers?.some(b=>['queued','running'].includes(b.status))??false)
 const burninRunning=computed(()=>Boolean(state.value?.burnin?.running))
-const fleetActionLabels:Record<string,string>={power:'電源操作',burnin:'GPU 跑測',burnin_finish:'結束 GPU 跑測',prepare:'準備機器',inspect:'硬體盤點',erase:'磁碟擦除與儲存配置',ready:'網路與部署準備',deploy:'部署作業系統',recycle:'退役回收',decommission:'退出並刪除機器',enroll:'入庫建檔'}
+const fleetActionLabels:Record<string,string>={power:'電源操作',burnin:'GPU 跑測',burnin_finish:'結束 GPU 跑測',prepare:'準備機器',inspect:'硬體盤點',erase:'磁碟擦除與儲存配置',ready:'網路與部署準備',deploy:'部署作業系統',recycle:'退役回收',decommission:'退出並刪除機器',enroll:'入庫建檔',force_remove:'離線強制退出'}
 const fleetActionLabel=(action:string)=>fleetActionLabels[action]?tr(fleetActionLabels[action]!):action
 const hasCurrentDeployment=computed(()=>{const s=state.value;return !!s?.jobs.some(j=>j.action==='deploy'&&j.status==='completed'&&(j.cycleNumber??s.cycle?.number)===s.cycle?.number)})
 const registrationRetryAction=computed(()=>state.value?.jobs.find(j=>['prepare','inspect'].includes(j.action)&&['failed','unknown'].includes(j.status)&&!j.retriedBy)?.action as ActionId|undefined)
@@ -642,6 +646,7 @@ const batchAnyEnabled = computed(() => BATCH_STEPS.some(step => step.countsForTa
 const batchDispatchEnabled = computed(() => state.value?.capabilities.batchDispatch === true)
 const availableBatchDialogs = computed(() => BATCH_STEPS.filter(step => batchCaps.value[step.id]).map(step => step.id))
 const activeBatchDialog = ref<BatchDialogId | null>(null)
+const autoApproveSelection = ref<string[]>()
 const batches = ref<BatchDeployBatch[]>([])
 const defaultBatchTemplate = ref('')
 let batchPollTimer: number | null = null
@@ -679,11 +684,273 @@ const batchMode = computed<BatchOperationMode>({
   },
 })
 const MANUAL_ONLY_NEXT_DIALOGS = new Set<BatchDialogId>([
+  'batchPrepare',
+  'batchInspect',
   'batchErase',
   'batchIp',
   'batchReady',
   'batchDeploy',
 ])
+
+function diskPrereqs(nodeUuids: readonly string[]) {
+  const s = state.value
+  const result = { inspection: false, approval: false }
+  if (!s || s.noNodes) return result
+  for (const id of nodeUuids) {
+    const viewed = operationalView.value && id === s.machine.id
+    const machine = viewed ? s.machine : s.assets.find(a => a.machine.id === id)?.machine
+    if (!machine?.enrolled) continue
+    const disks = machine.disks ?? []
+    const approval = viewed ? s.storageApproval : undefined
+    const inventoryOnly = (viewed && s.capabilities.inventoryOnly === true)
+      || approval?.required === true
+      || disks.some(disk => disk.role?.includes('尚未核定'))
+    const needsInspection = inventoryOnly || !disks.length
+    // The public state omits the frozen disk count and report SHA. Auto-deploy
+    // preflight verifies those fields for every member before producing a plan.
+    const validIdentities = (['wwn', 'serial'] as const).every(key => {
+      const values = disks.map(disk => disk[key])
+      return values.every(value => typeof value === 'string' && value.trim())
+        && new Set(values).size === disks.length
+    })
+    result.inspection ||= needsInspection
+    result.approval ||= needsInspection || !validIdentities
+      || (approval !== undefined && (!approval.approved || approval.disks.length !== disks.length))
+  }
+  return result
+}
+const selectedDiskPrereqs = computed(() => diskPrereqs(operationTargets.value))
+const needsApprovalPrereq = computed(() => selectedDiskPrereqs.value.approval)
+
+function shouldSwitchToManualForNext(dialog: BatchDialogId, nodeUuids: string[]): boolean {
+  if (dialog === 'batchPrepare' || dialog === 'batchInspect') {
+    const prereqs = diskPrereqs(nodeUuids)
+    return !(nodeUuids.length >= 2 ? prereqs.inspection : prereqs.approval)
+  }
+  if (dialog === 'batchApprove') {
+    if (nodeUuids.length >= 2) return !needsApprovalPrereq.value
+    return state.value?.storageApproval?.required !== true
+  }
+  return MANUAL_ONLY_NEXT_DIALOGS.has(dialog)
+}
+
+/* ---------- T206: Offline Force Removal ---------- */
+const offlineRemoveOpen = ref(false)
+const offlineRemoveRetryOf = ref<string | null>(null)
+const offlineReconcilingJobId = ref<string | null>(null)
+const offlineReconcileByJob = ref<Record<string, OfflineRemovalReconcile>>({})
+const offlineReconcileErrorByJob = ref<Record<string, string>>({})
+const offlineResolveTarget = ref<{
+  jobId: string
+  partialEffects: OfflineRemovalPartialEffects
+  resolutionConfirmation: string
+  resolutionExpiresAt: string
+} | null>(null)
+const archivedOfflineReceipt = ref<{
+  nodeName: string
+  jobId: string
+  receipt: OfflineRemovalReceipt | null
+} | null>(null)
+
+function isMissingNodeError(err: unknown): boolean {
+  return err instanceof Error && err.message.includes('找不到指定節點')
+}
+
+async function handleArchivedOfflineRemoval(opts: {
+  jobId: string
+  nodeUuid: string
+  nodeName: string
+  receipt: OfflineRemovalReceipt | null
+}) {
+  ++reconcileEpoch
+  stopPolling()
+  stopAutoRefresh()
+  awaitingState.value = false
+  offlineRemoveOpen.value = false
+  offlineRemoveRetryOf.value = null
+  offlineResolveTarget.value = null
+  offlineReconcileByJob.value = {}
+  offlineReconcileErrorByJob.value = {}
+  if (opts.jobId) {
+    const baseAlert = jobAlertTracker.completeDecommissionDeleted(opts.jobId, opts.nodeUuid, opts.nodeName)
+    if (baseAlert) showJobAlert({ ...baseAlert, stepKey: '離線強制退出' })
+  }
+  // T206c: read back the archived node's receipt BEFORE switching nodes via bootstrap.
+  let resolvedReceipt: OfflineRemovalReceipt | null = opts.receipt
+  if (!resolvedReceipt && opts.jobId && opts.nodeUuid) {
+    try {
+      const rec = await offlineRemovalApi.reconcile(opts.jobId, opts.nodeUuid)
+      if (rec.status === 'completed' && rec.receipt) {
+        resolvedReceipt = rec.receipt
+      }
+    } catch {
+      resolvedReceipt = null
+    }
+  }
+  archivedOfflineReceipt.value = {
+    nodeName: opts.nodeName || opts.nodeUuid,
+    jobId: opts.jobId,
+    receipt: resolvedReceipt,
+  }
+  try {
+    const next = await demoApi.bootstrap()
+    state.value = next
+    selectedAssetId.value = next.machine.id
+    actionError.value = ''
+    bootError.value = ''
+    ElMessage.success(tr('機器已離線強制退出並刪除，歷史工作保留。'))
+    schedulePoll()
+    scheduleAutoRefresh()
+  } catch {
+    // Clear stale deleted-node state so neither pollState nor autoRefresh can poll it again.
+    stopPolling()
+    stopAutoRefresh()
+    state.value = null
+    actionError.value = ''
+    bootError.value = tr('請重新整理頁面')
+  }
+}
+
+const offlineRemovalDisplayJobs = computed<Job[]>(() => {
+  const s = state.value
+  if (!s || !operationalView.value) return []
+  const result: Job[] = []
+  const seen = new Set<string>()
+  const push = (job: Job) => {
+    if (seen.has(job.id)) return
+    seen.add(job.id)
+    result.push(job)
+  }
+  for (const job of s.jobs) {
+    if (job.action === 'force_remove' && job.status === 'unknown' && !job.retriedBy) {
+      push(job)
+    }
+  }
+  const latestForceRemove = s.jobs.find(j => j.action === 'force_remove')
+  if (latestForceRemove && !seen.has(latestForceRemove.id)) {
+    const rec = offlineReconcileByJob.value[latestForceRemove.id]
+    const hasCompletedReceipt =
+      (latestForceRemove.status === 'completed' && Boolean(latestForceRemove.offlineRemovalReceipt))
+      || rec?.status === 'completed'
+    const hasMeaningfulFailure =
+      latestForceRemove.status === 'failed'
+      && (latestForceRemove.resolution === 'operator_closed_partial' || isKnownOfflineRemovalCode(latestForceRemove.result))
+    if (hasCompletedReceipt || hasMeaningfulFailure) {
+      push(latestForceRemove)
+    }
+  }
+  return result
+})
+
+function onOpenOfflineRemove(retryJobId?: string) {
+  if (!retryJobId && warnTargetMismatch()) return
+  offlineRemoveRetryOf.value = retryJobId ?? null
+  offlineRemoveOpen.value = true
+}
+
+function onCloseOfflineRemove() {
+  offlineRemoveOpen.value = false
+  offlineRemoveRetryOf.value = null
+}
+
+async function onOfflineRemoveSubmitted(jobId: string) {
+  const prevNodeUuid = state.value?.machine.id ?? ''
+  const prevNodeName = state.value?.machine.name ?? ''
+  offlineRemoveOpen.value = false
+  offlineRemoveRetryOf.value = null
+  try {
+    applyState(await demoApi.state())
+    schedulePoll()
+  } catch (err) {
+    if (isMissingNodeError(err)) {
+      await handleArchivedOfflineRemoval({ jobId, nodeUuid: prevNodeUuid, nodeName: prevNodeName, receipt: null })
+      return
+    }
+    await onRefresh()
+  }
+}
+
+async function onReconcileOfflineRemoval(jobId: string) {
+  if (!state.value?.capabilities.hardwareEnabled || offlineReconcilingJobId.value) return
+  const prevNodeUuid = state.value.machine.id
+  const prevNodeName = state.value.machine.name
+  offlineReconcilingJobId.value = jobId
+  const nextErrors = { ...offlineReconcileErrorByJob.value }
+  delete nextErrors[jobId]
+  offlineReconcileErrorByJob.value = nextErrors
+  try {
+    const res = await offlineRemovalApi.reconcile(jobId)
+    offlineReconcileByJob.value = { ...offlineReconcileByJob.value, [jobId]: res }
+    if (res.status === 'completed') {
+      await handleArchivedOfflineRemoval({
+        jobId,
+        nodeUuid: prevNodeUuid,
+        nodeName: prevNodeName,
+        receipt: res.receipt,
+      })
+    } else if (offlineResolveTarget.value?.jobId === jobId) {
+      if (
+        res.status === 'unknown'
+        && res.resolutionAllowed
+        && res.partialEffects
+        && res.resolutionConfirmation
+        && res.resolutionExpiresAt
+      ) {
+        offlineResolveTarget.value = {
+          jobId,
+          partialEffects: res.partialEffects,
+          resolutionConfirmation: res.resolutionConfirmation,
+          resolutionExpiresAt: res.resolutionExpiresAt,
+        }
+      } else {
+        // Reconcile result is no longer resolvable: close dialog so the updated job card is visible.
+        offlineResolveTarget.value = null
+      }
+    }
+  } catch (err) {
+    const code = err instanceof OfflineRemovalApiError ? err.code : 'OFFLINE_STATE_UNAVAILABLE'
+    offlineReconcileErrorByJob.value = { ...offlineReconcileErrorByJob.value, [jobId]: code }
+    if (offlineResolveTarget.value?.jobId === jobId) {
+      offlineResolveTarget.value = null
+    }
+  } finally {
+    if (offlineReconcilingJobId.value === jobId) {
+      offlineReconcilingJobId.value = null
+    }
+  }
+}
+
+function onOpenOfflineResolve(jobId: string) {
+  const rec = offlineReconcileByJob.value[jobId]
+  if (
+    rec?.status === 'unknown'
+    && rec.resolutionAllowed
+    && rec.partialEffects
+    && rec.resolutionConfirmation
+    && rec.resolutionExpiresAt
+  ) {
+    offlineResolveTarget.value = {
+      jobId,
+      partialEffects: rec.partialEffects,
+      resolutionConfirmation: rec.resolutionConfirmation,
+      resolutionExpiresAt: rec.resolutionExpiresAt,
+    }
+  }
+}
+
+async function onOfflineResolved(_result: OfflineRemovalResolveResult) {
+  try {
+    applyState(await demoApi.state())
+  } catch { /* ignore */ }
+}
+
+watch(activeAssetId, () => {
+  offlineRemoveOpen.value = false
+  offlineRemoveRetryOf.value = null
+  offlineResolveTarget.value = null
+  offlineReconcileByJob.value = {}
+  offlineReconcileErrorByJob.value = {}
+})
 
 const UNFINISHED_BATCH_STATUSES: BatchDeployBatch['status'][] = [
   'confirmed',
@@ -744,7 +1011,7 @@ async function onBatchNextStep(dialog: BatchDialogId, nodeUuids: string[]) {
     if (activeAssetId.value !== only) return // switch failed: do not tick a machine the buttons would not act on
   }
   writeBatchWorkset(nodeUuids)
-  if (batchMode.value === 'auto' && MANUAL_ONLY_NEXT_DIALOGS.has(dialog)) {
+  if (batchMode.value === 'auto' && shouldSwitchToManualForNext(dialog, nodeUuids)) {
     batchMode.value = 'manual'
   }
   const target = DIALOG_TO_HIGHLIGHT[dialog] ?? null
@@ -864,6 +1131,7 @@ watch(batchAnyEnabled, enabled => {
 // the machines that just succeeded; its own preflight still decides eligibility.
 async function openBatchDialog(id: BatchDialogId, nodeUuids?: string[]) {
   if (!batchCaps.value[id] || !state.value?.capabilities.hardwareEnabled || anyBusy.value) return
+  autoApproveSelection.value = undefined
   if (nodeUuids) writeBatchWorkset(nodeUuids)
   if (BATCH_STEPS.find(step => step.id === id)?.loadsCatalog) {
     if (!state.value.catalog.images.length && !state.value.catalog.error && !loadingImages.value) {
@@ -878,9 +1146,11 @@ async function openBatchDialog(id: BatchDialogId, nodeUuids?: string[]) {
 
 // Approve, accept and cycle are local writes without a batch run: closing
 // refreshes state so capability and stage chips reflect the change at once.
-async function closeBatchDialog() {
+async function closeBatchDialog(expectedId?: BatchDialogId) {
+  if (expectedId && activeBatchDialog.value !== expectedId) return
   const closing = activeBatchDialog.value
   activeBatchDialog.value = null
+  autoApproveSelection.value = undefined
   if (!closing || !BATCH_STEPS.find(step => step.id === closing)?.local) return
   try {
     applyState(await demoApi.state())
@@ -893,6 +1163,12 @@ async function onBatchSelectNode(nodeUuid: string) {
   activeBatchDialog.value = null
   await onSelectMachine(nodeUuid)
   activeTab.value = 'flow'
+}
+
+function onAutoDeployOpenApprove(nodeUuids: string[]) {
+  if (!batchCaps.value.batchApprove || !state.value?.capabilities.hardwareEnabled || anyBusy.value) return
+  autoApproveSelection.value = nodeUuids
+  activeBatchDialog.value = 'batchApprove'
 }
 
 async function onBatchSubmitted(_batchId: string) {
@@ -974,6 +1250,7 @@ async function pollState() {
   const current = state.value
   if (!current || (!runningJob(current) && !fleetRunning.value && !burninRunning.value && !awaitingState.value)) { stopPolling(); return }
   const epoch = reconcileEpoch
+  let archivedHandled = false
   try {
     const next = await demoApi.state()
     if(epoch!==reconcileEpoch)return
@@ -981,19 +1258,32 @@ async function pollState() {
     if (applyState(next) && epoch === reconcileEpoch) awaitingState.value = false
   } catch (err) {
     if(epoch!==reconcileEpoch)return
-    // Stage 9 deleted this machine and the fleet archived its card: go back to the fleet view.
-    const runningDecommission = current.jobs.find(j=>j.action==='decommission'&&['running','queued'].includes(j.status))
-    if(runningDecommission && err instanceof Error && err.message.includes('找不到指定節點')){
+    // Stage 9 (decommission or offline force_remove) deleted this machine and the fleet archived its card: go back to the fleet view.
+    const runningRemoval = current.jobs.find(j=>(j.action==='decommission'||j.action==='force_remove')&&['running','queued'].includes(j.status))
+    if(runningRemoval && isMissingNodeError(err)){
+      archivedHandled = true
+      if (runningRemoval.action === 'force_remove') {
+        await handleArchivedOfflineRemoval({
+          jobId: runningRemoval.id,
+          nodeUuid: current.machine.id,
+          nodeName: current.machine.name,
+          receipt: runningRemoval.offlineRemovalReceipt ?? null,
+        })
+        return
+      }
       ++reconcileEpoch
-      const decommAlert = jobAlertTracker.completeDecommissionDeleted(runningDecommission.id, current.machine.id, current.machine.name)
+      const decommAlert = jobAlertTracker.completeDecommissionDeleted(runningRemoval.id, current.machine.id, current.machine.name)
       if (decommAlert) showJobAlert(decommAlert)
-      try{state.value=await demoApi.bootstrap();selectedAssetId.value=state.value.machine.id;actionError.value='';ElMessage.success(tr('機器已退出並刪除，歷史工作保留。'))}
-      catch(error){actionError.value=error instanceof Error?error.message:tr('請重新整理頁面')}
+      try{state.value=await demoApi.bootstrap();selectedAssetId.value=state.value.machine.id;actionError.value='';ElMessage.success(tr('機器已退出並刪除，歷史工作保留。'));schedulePoll()}
+      catch{
+        // Same as the offline path: drop the deleted node's state so polling cannot resume on it.
+        stopPolling(); stopAutoRefresh(); state.value=null; actionError.value=''; bootError.value=tr('請重新整理頁面')
+      }
       return
     }
     actionError.value = err instanceof Error ? err.message : String(err)
   } finally {
-    schedulePoll()
+    if (!archivedHandled) schedulePoll()
   }
 }
 
@@ -1614,7 +1904,7 @@ const unfinishedJob = computed<RetryJob | null>(() => {
 })
 const quarantineDescription = computed(() => {
   const job = unfinishedJob.value
-  const jobNote = job ? tr('（工作 {id}：{title}）',{id:job.id,title:job.title}) : ''
+  const jobNote = job ? tr('（工作 {id}：{title}）',{id:job.id,title:tr(job.title)}) : ''
   return tr('上次操作{jobNote}的結果為失敗或未知，系統不會自動重送。原紀錄與已發生的部分效果會保留；若伺服器允許，可在下方生命週期流程中該步驟按「重新嘗試」重新準備，產生新計畫並再次完成確認後才會執行。',{jobNote})
 })
 const connTag = computed(() => {
@@ -1657,7 +1947,41 @@ function fmtDiskSize(bytes: number): string {
     <!-- bootstrap failure: visible, retryable, no fake data -->
     <LoginPanel v-if="authRequired && !state" @logged-in="onLoggedIn" />
     <div v-else-if="!state && bootError" class="state-loading">
-      <el-alert type="error" :closable="false" show-icon :title="tr('無法取得平台資料')" :description="bootError" />
+      <el-alert
+        v-if="archivedOfflineReceipt"
+        :type="archivedOfflineReceipt.receipt ? 'success' : 'warning'"
+        show-icon
+        class="flow-note"
+        data-testid="offline-remove-archived-receipt"
+        :title="tr('{name} 已離線強制退出並刪除', { name: archivedOfflineReceipt.nodeName })"
+        @close="archivedOfflineReceipt = null"
+      >
+        <div v-if="archivedOfflineReceipt.receipt" class="archived-receipt-body">
+          <div>
+            <span>{{ archivedOfflineReceipt.receipt.deleted ? tr('已刪除節點') : tr('未確認刪除') }}</span>
+            <span> · </span>
+            <span>{{ tr('已刪除 port 數') }}：<strong class="mono">{{ archivedOfflineReceipt.receipt.deletedPorts.length }}</strong></span>
+            <template v-if="archivedOfflineReceipt.receipt.reservedPort">
+              <span> · </span>
+              <span>
+                {{ tr('保留的固定 IP port') }}：
+                <strong class="mono">{{ archivedOfflineReceipt.receipt.reservedPort.ip }} · {{ archivedOfflineReceipt.receipt.reservedPort.id }}</strong>
+              </span>
+            </template>
+          </div>
+          <div
+            v-if="archivedOfflineReceipt.receipt.leftoverPorts.length"
+            data-testid="offline-remove-archived-leftover"
+          >
+            <strong>{{ tr('以下 port 因權限未清除，請管理員處理') }}：</strong>
+            <span class="mono">{{ archivedOfflineReceipt.receipt.leftoverPorts.join(', ') }}</span>
+          </div>
+        </div>
+        <div v-else class="archived-receipt-body" data-testid="offline-remove-archived-receipt-missing">
+          {{ tr('機器已刪除，但無法取得 port 明細；請到 OpenStack 或工作紀錄確認是否有需管理員清除的 port。') }}
+        </div>
+      </el-alert>
+      <el-alert type="error" :closable="false" show-icon :title="tr('無法取得平台資料')" :description="bootError" data-testid="boot-error-alert" />
       <el-button style="margin-top: 12px" type="primary" :disabled="anyBusy" @click="onRefreshRetryBootstrap">
         {{ tr('重新嘗試載入') }}
       </el-button>
@@ -1830,7 +2154,8 @@ function fmtDiskSize(bytes: number): string {
             :assets="state.assets"
             :hardware-enabled="state.capabilities.hardwareEnabled"
             :busy="anyBusy"
-            @close="closeBatchDialog"
+            :initial-selection="autoApproveSelection"
+            @close="closeBatchDialog('batchApprove')"
           />
           <BatchIpDialog
             v-if="batchCaps.batchIp"
@@ -1878,12 +2203,34 @@ function fmtDiskSize(bytes: number): string {
             :default-template="defaultBatchTemplate"
             :hardware-enabled="state.capabilities.hardwareEnabled"
             :batch-ip-enabled="batchCaps.batchIp"
+            :batch-approve-enabled="batchCaps.batchApprove"
             :busy="anyBusy"
             :loading-images="loadingImages"
-            @close="closeBatchDialog"
+            @close="closeBatchDialog('batchAutoDeploy')"
             @submitted="onAutoChainSubmitted"
             @select-node="onBatchSelectNode"
             @refresh-images="loadImages"
+            @open-approve="onAutoDeployOpenApprove"
+          />
+          <OfflineRemovalDialog
+            :open="offlineRemoveOpen"
+            :retry-of="offlineRemoveRetryOf"
+            :hardware-enabled="state.capabilities.hardwareEnabled"
+            :busy="anyBusy"
+            @close="onCloseOfflineRemove"
+            @submitted="onOfflineRemoveSubmitted"
+          />
+          <OfflineRemovalResolveDialog
+            :open="Boolean(offlineResolveTarget)"
+            :job-id="offlineResolveTarget?.jobId ?? ''"
+            :partial-effects="offlineResolveTarget?.partialEffects ?? null"
+            :resolution-confirmation="offlineResolveTarget?.resolutionConfirmation ?? ''"
+            :resolution-expires-at="offlineResolveTarget?.resolutionExpiresAt ?? ''"
+            :hardware-enabled="state.capabilities.hardwareEnabled"
+            :busy="anyBusy || offlineReconcilingJobId !== null"
+            @close="offlineResolveTarget = null"
+            @resolved="onOfflineResolved"
+            @reconcile="onReconcileOfflineRemoval"
           />
           <NodeOnboarding v-if="onboardingOpen" :busy="busy" :insecure-lan="insecureLan" @cancel="onboardingOpen=false" @registered="onRegistered" />
           <RegistrationEditor v-if="registrationOpen" :pending="state.onboardingStatus?.editPendingNodeUuid===state.machine.id" @cancel="onRegistrationClosed" @saved="onRegistrationSaved" />
@@ -2033,7 +2380,9 @@ function fmtDiskSize(bytes: number): string {
         <p v-else-if="operationalView && storageApproval?.approved" class="op-note flow-note" data-testid="storage-approval-note">{{ tr('已於 {time} 核定 {count} 顆磁碟',{time:fmtTime(storageApproval.approvedAt),count:storageApproval.disks.length}) }}
           <el-button link type="warning" data-testid="storage-approval-revoke" :disabled="anyBusy || !!runningJob(state)" @click="onRevokeStorageApproval">{{ tr('撤銷核定（磁碟更換後重新核定）') }}</el-button></p>
         <el-alert v-if="operationalView && state.stages.some(s=>!s.enabled && s.reason.includes('盤點已過期'))" type="warning" :closable="false" show-icon data-testid="inventory-expired">
-          <template #title>{{ tr('磁碟盤點已過期，請在第 3 步按「重新盤點」。不需重做擦除或 RAID。') }}</template>
+          <template #title>{{ batchMode === 'auto'
+            ? tr('磁碟盤點已過期。按「自動部署」會在部署前重新盤點，不需重做擦除或 RAID；若要單獨重新盤點，請切換到逐步模式，在第 3 步按「重新盤點」。')
+            : tr('磁碟盤點已過期，請在第 3 步按「重新盤點」。不需重做擦除或 RAID。') }}</template>
         </el-alert>
         <section v-if="operationalView && state.cycle" class="panel-card" data-testid="cycle-panel">
           <strong>{{ tr('第 {number} 輪生命週期',{number:state.cycle.number}) }}</strong>
@@ -2053,6 +2402,40 @@ function fmtDiskSize(bytes: number): string {
         <p v-if="!operationalView" class="op-note flow-note">
           {{ tr('此機器尚未接入操作服務。') }}
         </p>
+        <el-alert
+          v-if="archivedOfflineReceipt"
+          :type="archivedOfflineReceipt.receipt ? 'success' : 'warning'"
+          show-icon
+          class="flow-note"
+          data-testid="offline-remove-archived-receipt"
+          :title="tr('{name} 已離線強制退出並刪除', { name: archivedOfflineReceipt.nodeName })"
+          @close="archivedOfflineReceipt = null"
+        >
+          <div v-if="archivedOfflineReceipt.receipt" class="archived-receipt-body">
+            <div>
+              <span>{{ archivedOfflineReceipt.receipt.deleted ? tr('已刪除節點') : tr('未確認刪除') }}</span>
+              <span> · </span>
+              <span>{{ tr('已刪除 port 數') }}：<strong class="mono">{{ archivedOfflineReceipt.receipt.deletedPorts.length }}</strong></span>
+              <template v-if="archivedOfflineReceipt.receipt.reservedPort">
+                <span> · </span>
+                <span>
+                  {{ tr('保留的固定 IP port') }}：
+                  <strong class="mono">{{ archivedOfflineReceipt.receipt.reservedPort.ip }} · {{ archivedOfflineReceipt.receipt.reservedPort.id }}</strong>
+                </span>
+              </template>
+            </div>
+            <div
+              v-if="archivedOfflineReceipt.receipt.leftoverPorts.length"
+              data-testid="offline-remove-archived-leftover"
+            >
+              <strong>{{ tr('以下 port 因權限未清除，請管理員處理') }}：</strong>
+              <span class="mono">{{ archivedOfflineReceipt.receipt.leftoverPorts.join(', ') }}</span>
+            </div>
+          </div>
+          <div v-else class="archived-receipt-body" data-testid="offline-remove-archived-receipt-missing">
+            {{ tr('機器已刪除，但無法取得 port 明細；請到 OpenStack 或工作紀錄確認是否有需管理員清除的 port。') }}
+          </div>
+        </el-alert>
         <div
           v-if="batchAutoDeployEnabled || (operationTargets.length >= 2 && (batchCaps.batchApprove || batchCaps.batchIp || batchCaps.batchCycle))"
           class="flow-batch-bar"
@@ -2078,10 +2461,10 @@ function fmtDiskSize(bytes: number): string {
             :title="tr('從盤點、擦除、設定部署 IP、網路準備到部署一次確認全自動完成')"
             @click="openBatchDialog('batchAutoDeploy', operationTargets)"
           >
-            {{ tr('一次跑完：盤點 → 部署（{count} 台）', { count: operationTargets.length }) }}
+            {{ tr('自動部署：盤點 → 部署（{count} 台）', { count: operationTargets.length }) }}
           </el-button>
           <el-button
-            v-if="operationTargets.length >= 2 && batchCaps.batchApprove"
+            v-if="operationTargets.length >= 2 && batchCaps.batchApprove && (batchMode === 'manual' || needsApprovalPrereq)"
             size="small"
             plain
             :class="{ 'is-highlighted': highlightedStep === 'approve' }"
@@ -2134,11 +2517,20 @@ function fmtDiskSize(bytes: number): string {
           {{ tr('操作服務尚未啟用（唯讀模式），批次操作已停用。') }}
         </p>
         <p
-          v-if="batchMode === 'auto'"
+          v-if="batchMode === 'auto' && needsApprovalPrereq"
+          class="op-note flow-note flow-prereq-note"
+          data-testid="flow-auto-prereq-note"
+        >
+          {{ operationTargets.length >= 2
+            ? tr('所選機器中有尚未盤點或未核定磁碟的目標，自動部署前請先完成盤點與 3b 核定。')
+            : tr('這台機器還沒有核定磁碟，自動部署前請先完成盤點與 3b 核定。') }}
+        </p>
+        <p
+          v-else-if="batchMode === 'auto'"
           class="op-note flow-note"
           data-testid="flow-auto-mode-note"
         >
-          {{ tr('全自動模式下第 4–6 步（擦除、網路準備、部署）由「一次跑完」執行。第一次使用的機器請先完成第 3 步盤點與 3b 磁碟核定。') }}
+          {{ tr('使用上方「自動部署」執行第 2–6 步；有需要處理的步驟會顯示在下方。') }}
         </p>
         <FlowPanel
           :stages="flowStages"
@@ -2154,8 +2546,28 @@ function fmtDiskSize(bytes: number): string {
           :batch-busy="anyBusy || !state.capabilities.hardwareEnabled"
           :highlighted-stage="highlightedFlowStage"
           :auto-mode="batchMode === 'auto'"
+          :needs-prereq="needsApprovalPrereq"
+          :needs-inspection-prereq="selectedDiskPrereqs.inspection"
+          :offline-removal-enabled="operationalView && state.capabilities.forceRemoveOffline === true"
+          :offline-removal="operationalView ? (state.offlineRemoval ?? null) : null"
+          :hardware-enabled="state.capabilities.hardwareEnabled"
           @act="onAct"
           @approve="onApproveStorage"
+          @offline-remove="() => onOpenOfflineRemove()"
+        />
+        <OfflineRemovalJobCard
+          v-for="job in offlineRemovalDisplayJobs"
+          :key="job.id"
+          :job="job"
+          :reconcile-result="offlineReconcileByJob[job.id] ?? null"
+          :reconcile-error-code="offlineReconcileErrorByJob[job.id] ?? null"
+          :reconciling="offlineReconcilingJobId === job.id"
+          :hardware-enabled="state.capabilities.hardwareEnabled"
+          :busy="anyBusy"
+          :suppress-followups-test-id="Boolean(offlineResolveTarget && offlineResolveTarget.jobId === job.id)"
+          @reconcile="onReconcileOfflineRemoval"
+          @retry="id => onOpenOfflineRemove(id)"
+          @resolve="onOpenOfflineResolve"
         />
         <div
           v-if="batchAnyEnabled && ((showAutoDeployProgress && activeAutoChain) || visibleBatches.length)"
@@ -2197,7 +2609,7 @@ function fmtDiskSize(bytes: number): string {
           <div class="job-history-list">
             <article v-for="job in state.jobs" :key="job.id" class="job-history-item machine-foot">
               <div class="job-history-head">
-                <strong class="job-title">{{ job.title }}</strong>
+                <strong class="job-title">{{ job.action === 'force_remove' ? tr(job.title) : job.title }}</strong>
                 <span class="job-cycle-tag">· {{ tr('第 {number} 輪',{number:job.cycleNumber ?? 1}) }} ·</span>
                 <el-tag size="small" :type="job.status === 'completed' ? 'success' : job.status === 'running' ? 'warning' : job.status === 'failed' ? 'danger' : 'info'">{{ job.status }}</el-tag>
                 <span class="job-time">· {{ fmtTime(job.createdAt) }}</span>

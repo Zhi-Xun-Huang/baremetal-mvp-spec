@@ -1,9 +1,11 @@
 import { test, expect, type Page, type Route } from '@playwright/test'
 import type {
   ActionId,
+  BatchAutoDeployRequest,
   BatchAutoDeployStatus,
   BatchDeployBatch,
   DemoState,
+  OsImage,
   Stage,
 } from '../../contracts/demo-api'
 
@@ -15,6 +17,20 @@ const AUTO_CHAIN_KEY = 'aidc_active_auto_deploy_chain'
 const noHan = /\p{Script=Han}/u
 const nodeId = (i: number) => '00000000-0000-4000-8000-' + String(i + 1).padStart(12, '0')
 const stamp = () => new Date().toISOString()
+
+const synthImage: OsImage = {
+  id: '00000000-0000-4000-8000-000000000099',
+  name: 'Synthetic Rocky',
+  distro: 'Rocky',
+  variant: 'OS',
+  architecture: 'x86_64',
+  sha512: 'a'.repeat(128),
+  virtualSizeBytes: 4 * 1024 ** 3,
+  minDiskGiB: 10,
+  approvalSource: 'Synthetic allowlist',
+  architectureSource: 'Synthetic catalog',
+  raidImageReady: true,
+}
 
 function makeStages(): Stage[] {
   const defs: Array<[ActionId, string, Stage['status'], boolean]> = [
@@ -40,13 +56,21 @@ function makeStages(): Stage[] {
   }))
 }
 
-function makeState(opts: {
+type ModeFixtureOptions = {
   batchAutoDeploy?: boolean
   storageApprovalRequired?: boolean
+  inventoryOnly?: boolean
   canStartNextCycle?: boolean
   eraseNext?: boolean
-} = {}): DemoState {
-  const assets = [0, 1].map(i => ({
+  forceRemoveOffline?: boolean
+  secondNodeUninspected?: boolean
+  nodeCount?: number
+  staleApprovedInventory?: boolean
+  recoveryStage?: Pick<Stage, 'id' | 'status' | 'enabled' | 'reason' | 'retryOf'>
+}
+
+function makeState(opts: ModeFixtureOptions): DemoState {
+  const assets = Array.from({ length: opts.nodeCount ?? 2 }, (_, i) => ({
     machine: {
       id: nodeId(i),
       name: `SYN-MODE-${i + 1}`,
@@ -61,7 +85,9 @@ function makeState(opts: {
       cpuThreads: 8,
       memoryGiB: 32,
       gpus: [],
-      disks: [{ model: 'Synthetic NVMe', serial: `DISK-${i}`, wwn: `wwn-mode-${i}`, sizeBytes: 1e12, role: '' }],
+      disks: i === 1 && opts.secondNodeUninspected
+        ? []
+        : [{ model: 'Synthetic NVMe', serial: `DISK-${i}`, wwn: `wwn-mode-${i}`, sizeBytes: 1e12, role: '' }],
       provisionState: 'manageable',
       powerState: 'power off',
       lastError: null,
@@ -73,6 +99,19 @@ function makeState(opts: {
     readOnly: false,
     note: '',
   }))
+  const stages = makeStages().map(stage => {
+    if (opts.recoveryStage?.id === stage.id) {
+      return { ...stage, ...opts.recoveryStage, buttonLabel: '重新嘗試' }
+    }
+    if (opts.staleApprovedInventory && stage.id === 'erase') {
+      return { ...stage, reason: '磁碟盤點已過期，請在第 3 步按「重新盤點」。不需重做擦除或 RAID。' }
+    }
+    if (opts.eraseNext) {
+      if (stage.id === 'prepare' || stage.id === 'inspect') return { ...stage, status: 'completed' as const, enabled: false }
+      if (stage.id === 'erase') return { ...stage, status: 'ready' as const, enabled: true }
+    }
+    return stage
+  })
   return {
     fleetEnabled: true,
     machine: assets[0]!.machine,
@@ -83,6 +122,7 @@ function makeState(opts: {
       storageMode: 'direct',
       raidEnabled: true,
       raidReason: '',
+      inventoryOnly: opts.inventoryOnly ?? false,
       batchPrepare: true,
       batchInspect: true,
       batchApprove: true,
@@ -95,20 +135,20 @@ function makeState(opts: {
       batchRecycle: true,
       batchCycle: true,
       batchAutoDeploy: opts.batchAutoDeploy ?? true,
+      forceRemoveOffline: opts.forceRemoveOffline ?? false,
     },
-    stages: opts.eraseNext
-      ? makeStages().map(s => s.id === 'prepare' || s.id === 'inspect'
-        ? { ...s, status: 'completed' as const, enabled: false }
-        : s.id === 'erase' ? { ...s, status: 'ready' as const, enabled: true } : s)
-      : makeStages(),
-    storageApproval: opts.storageApprovalRequired
+    offlineRemoval: opts.forceRemoveOffline
+      ? { available: false, reason: 'OFFLINE_EVIDENCE_MISSING', message: null, evidence: null }
+      : undefined,
+    stages,
+    storageApproval: opts.storageApprovalRequired || opts.staleApprovedInventory
       ? {
-          required: true,
-          approved: false,
-          eligible: true,
+          required: !!opts.storageApprovalRequired,
+          approved: !!opts.staleApprovedInventory,
+          eligible: !!opts.storageApprovalRequired,
           reason: '',
-          approvedAt: null,
-          inventoryCapturedAt: stamp(),
+          approvedAt: opts.staleApprovedInventory ? stamp() : null,
+          inventoryCapturedAt: opts.staleApprovedInventory ? new Date(Date.now() - 31 * 60_000).toISOString() : stamp(),
           disks: [{ model: 'Synthetic NVMe', serial: 'DISK-0', wwn: 'wwn-mode-0', transport: 'nvme', sizeBytes: 1e12 }],
         }
       : undefined,
@@ -119,29 +159,43 @@ function makeState(opts: {
     evidence: [],
     quarantine: false,
     updatedAt: stamp(),
-    catalog: { images: [], checkedAt: stamp(), error: null, notice: '' },
+    catalog: { images: [synthImage], checkedAt: stamp(), error: null, notice: '' },
   }
 }
 
-function makeBatch(batchId: string, action: BatchDeployBatch['action']): BatchDeployBatch {
+function makeBatch(batchId: string, action: BatchDeployBatch['action'], offsetMs = 0): BatchDeployBatch {
+  const at = new Date(Date.now() + offsetMs).toISOString()
   return {
     batchId,
     planId: `p-${batchId}`,
+    digest: 'd'.repeat(64),
+    operator: 'synthetic',
+    confirmedAt: at,
+    dispatchDeadlineAt: at,
+    stopReason: null,
+    cancelledAt: null,
+    unresolvedCount: 0,
+    reconciling: false,
+    ipaBaseline: {},
     action,
     status: 'completed',
-    createdAt: stamp(),
-    startedAt: stamp(),
-    finishedAt: stamp(),
     concurrency: 2,
-    counts: { total: 2, pending: 0, running: 0, succeeded: 2, failed: 0, unknown: 0, cancelled: 0 },
+    counts: { pending: 0, admitting: 0, running: 0, blocked: 0, succeeded: 2, failed: 0, unknown: 0, cancelled: 0 },
     members: [0, 1].map(i => ({
+      memberId: `m-${batchId}-${i}`,
       nodeUuid: nodeId(i),
       nodeName: `SYN-MODE-${i + 1}`,
+      cycleNumber: 1,
+      profileHash: 'p',
+      snapshotHash: 's',
+      warnings: [],
       status: 'succeeded',
+      childPlanId: null,
       jobId: `job-${batchId}-${i}`,
+      resultCode: null,
       startedAt: stamp(),
       finishedAt: stamp(),
-      error: null,
+      message: null,
     })),
   }
 }
@@ -172,14 +226,11 @@ function makeAutoChain(): BatchAutoDeployStatus {
 
 async function mountModeApp(
   page: Page,
-  opts: {
-    batchAutoDeploy?: boolean
-    storageApprovalRequired?: boolean
-    canStartNextCycle?: boolean
-    eraseNext?: boolean
+  opts: ModeFixtureOptions & {
     batches?: BatchDeployBatch[]
     chain?: BatchAutoDeployStatus
     throwLocalStorage?: boolean
+    rejectUnapprovedInAutoPreflight?: string
   } = {},
 ) {
   let current = makeState(opts)
@@ -209,8 +260,56 @@ async function mountModeApp(
     if (path === 'bootstrap') return route.fulfill({ json: { csrf: 'SYN-CSRF', state: current } })
     if (path === 'state' || path === 'refresh' || path === 'images') return route.fulfill({ json: current })
     if (path === 'batch-deploy/batches') return route.fulfill({ json: { batches: opts.batches ?? [], defaultTemplate: '#cloud-config\n' } })
+    if (path === 'batch/inspect/preflight' && opts.secondNodeUninspected) {
+      return route.fulfill({ json: {
+        eligible: true,
+        nodes: current.assets.map(({ machine }) => ({
+          nodeUuid: machine.id, eligible: true, reasons: [], warnings: [],
+          mode: machine.disks.length ? 'refresh' : 'first', restoreAvailable: false,
+          provisionState: machine.provisionState, powerState: machine.powerState,
+        })),
+      } })
+    }
     if (opts.chain && path === `batch/auto-deploy/${opts.chain.chainId}`) {
       return route.fulfill({ json: opts.chain })
+    }
+    if (path === 'batch/auto-deploy/preflight' && opts.rejectUnapprovedInAutoPreflight) {
+      const body = req.postDataJSON() as BatchAutoDeployRequest
+      const bad = opts.rejectUnapprovedInAutoPreflight
+      const nodes = body.members.map(m => ({
+        nodeUuid: m.nodeUuid,
+        eligible: m.nodeUuid !== bad,
+        mode: 'first',
+        restoreAvailable: false,
+        reasons: m.nodeUuid === bad
+          ? [{ code: 'AUTO_DISKS_NOT_APPROVED', message: '請先核定這台機器的磁碟' }]
+          : [],
+        warnings: [],
+        provisionState: 'manageable',
+        powerState: 'power off',
+        diskCount: 1,
+        prepareRequired: false,
+        startCycleRequired: false,
+        originalIp: m.nodeUuid === nodeId(0) ? '10.89.12.11' : '10.89.12.12',
+        expectedIp: m.ip ?? (m.nodeUuid === nodeId(0) ? '10.89.12.11' : '10.89.12.12'),
+        releaseNetwork: false,
+      }))
+      return route.fulfill({ json: { eligible: false, nodes } })
+    }
+    if (path === 'batch/approve/preflight') {
+      return route.fulfill({
+        json: {
+          eligible: true,
+          nodes: Array.from({ length: current.assets.length }, (_, i) => ({
+            nodeUuid: nodeId(i),
+            eligible: i === 1,
+            reasons: i === 0 ? [{ code: 'APPROVAL_ALREADY_APPROVED', message: '這台機器的磁碟已核定' }] : [],
+            disks: [{ model: 'Synthetic NVMe', serial: `DISK-${i}`, wwn: `wwn-mode-${i}`, transport: 'nvme', sizeBytes: 1e12 }],
+            reportSha256: 'b'.repeat(64),
+            capturedAt: stamp(),
+          })),
+        },
+      })
     }
     if (path === 'storage-approval/prepare') {
       approvalCalls.push({ path, body: req.postDataJSON() })
@@ -228,6 +327,7 @@ async function mountModeApp(
       approvalCalls.push({ path, body: req.postDataJSON() })
       current = {
         ...current,
+        capabilities: { ...current.capabilities, inventoryOnly: false },
         storageApproval: current.storageApproval
           ? { ...current.storageApproval, required: false, approved: true, approvedAt: stamp() }
           : undefined,
@@ -247,63 +347,55 @@ async function selectAllTargets(page: Page) {
   await page.getByTestId('machine-targets-toggle').click()
 }
 
-test('default Full Auto mode keeps steps 2-3 and 3b available, hides only steps 4-6 and IP, and keeps steps 7-9 actionable', async ({ page }) => {
-  await mountModeApp(page, { storageApprovalRequired: true, canStartNextCycle: true })
-  await selectAllTargets(page)
+test('Full Auto mode with approved disks shows only the 6 minimal entries (hides steps 2-6 and 3b, keeps 1/7/8/9, offline force remove, auto-deploy, and start-cycle)', async ({ page }) => {
+  await mountModeApp(page, { canStartNextCycle: true, forceRemoveOffline: true })
 
+  // Single target in Full Auto mode with disks approved.
   await expect(page.getByTestId('flow-mode-toggle')).toBeVisible()
   await expect(page.getByTestId('flow-mode-auto').locator('input[type="radio"]')).toBeChecked()
   await expect(page.getByTestId('flow-run-all')).toBeVisible()
-  await expect(page.getByTestId('flow-batch-approve')).toBeVisible()
-  await expect(page.getByTestId('flow-batch-cycle')).toBeVisible()
-  await expect(page.getByTestId('flow-batch-ip')).toHaveCount(0)
-  await expect(page.getByTestId('flow-auto-mode-note')).toContainText(
-    '全自動模式下第 4–6 步（擦除、網路準備、部署）由「一次跑完」執行。第一次使用的機器請先完成第 3 步盤點與 3b 磁碟核定。',
-  )
+  await expect(page.getByTestId('flow-run-all')).toContainText('自動部署：盤點 → 部署（1 台）')
+  await expect(page.getByTestId('flow-auto-prereq-note')).toHaveCount(0)
+  await expect(page.getByTestId('flow-auto-mode-note')).toContainText('第 2–6 步')
 
-  // Prerequisite steps 2 and 3 remain visible & actionable in Full Auto mode.
+  // Steps 2–6 cards are completely hidden in Full Auto mode when disks are approved.
+  for (const id of ['prepare', 'inspect', 'erase', 'ready', 'deploy']) {
+    await expect(page.getByTestId(`phase-${id}`)).toHaveCount(0)
+  }
+
+  // Steps 1, 7, 8, 9 (including T206 offline force remove) and start-cycle remain visible.
+  for (const id of ['enroll', 'accept', 'recycle', 'decommission']) {
+    await expect(page.getByTestId(`phase-${id}`)).toBeVisible()
+  }
+  await expect(page.getByTestId('offline-remove-open')).toBeVisible()
+  await expect(page.getByTestId('start-cycle')).toBeVisible()
+
+  // Ticking 2 approved machines updates Auto-deploy count, keeps flow-batch-cycle, and still hides 3b & IP.
+  await selectAllTargets(page)
+  await expect(page.getByTestId('flow-run-all')).toContainText('自動部署：盤點 → 部署（2 台）')
+  await expect(page.getByTestId('flow-batch-cycle')).toBeVisible()
+  await expect(page.getByTestId('flow-batch-approve')).toHaveCount(0)
+  await expect(page.getByTestId('flow-batch-ip')).toHaveCount(0)
+})
+
+test('Full Auto mode shows on-demand prereqs (steps 2-3 + 3b) when single machine needs disk approval and hides them automatically once approved', async ({ page }) => {
+  const { approvalCalls } = await mountModeApp(page, { storageApprovalRequired: true, inventoryOnly: true })
+
+  // Unapproved single machine in Full Auto mode: shows steps 2-3, 3b approval controls, and prereq note; steps 4-6 stay hidden.
+  await expect(page.getByTestId('flow-mode-auto').locator('input[type="radio"]')).toBeChecked()
+  await expect(page.getByTestId('flow-auto-prereq-note')).toContainText('這台機器還沒有核定磁碟，自動部署前請先完成盤點與 3b 核定。')
   for (const id of ['prepare', 'inspect']) {
+    await expect(page.getByTestId(`phase-${id}`)).toBeVisible()
     await expect(page.getByTestId(`phase-${id}`).getByRole('button')).toBeVisible()
   }
-  // Single-node 3b approval card & next-action 3b button remain visible in Full Auto mode.
+  for (const id of ['erase', 'ready', 'deploy']) {
+    await expect(page.getByTestId(`phase-${id}`)).toHaveCount(0)
+  }
   await expect(page.getByTestId('storage-approval')).toBeVisible()
   await expect(page.getByTestId('storage-approval-open')).toBeVisible()
   await expect(page.getByTestId('next-action-approve')).toBeVisible()
 
-  // Steps 4-6 cards still show status & description, but action buttons are hidden.
-  for (const id of ['erase', 'ready', 'deploy']) {
-    const card = page.getByTestId(`phase-${id}`)
-    await expect(card).toBeVisible()
-    await expect(card.getByRole('button')).toHaveCount(0)
-  }
-
-  // Steps 7-9 and single-node start-cycle remain visible & actionable.
-  for (const id of ['accept', 'recycle', 'decommission']) {
-    await expect(page.getByTestId(`phase-${id}`).getByRole('button')).toBeVisible()
-  }
-  await expect(page.getByTestId('start-cycle')).toBeVisible()
-})
-
-test('Full Auto mode points the next-action box at Run all when the next step is 4-6, and Step-by-step restores its button', async ({ page }) => {
-  await mountModeApp(page, { eraseNext: true })
-  const box = page.getByTestId('next-action')
-  await expect(box).toContainText('完整磁碟擦除')
-  await expect(box).toContainText('全自動模式下此步驟由上方「一次跑完」執行；要單獨執行請切換到「逐步」。')
-  await expect(box.getByRole('button')).toHaveCount(0)
-  await page.getByTestId('flow-mode-manual').click()
-  await expect(box.getByRole('button', { name: '完整磁碟擦除' })).toBeVisible()
-  await expect(box).not.toContainText('一次跑完')
-})
-
-test('single unapproved machine in Full Auto mode can complete single-node 3b disk approval without switching mode', async ({ page }) => {
-  const { approvalCalls } = await mountModeApp(page, { storageApprovalRequired: true })
-
-  // Default 1 target in Full Auto mode.
-  await expect(page.getByTestId('flow-mode-auto').locator('input[type="radio"]')).toBeChecked()
-  await expect(page.getByTestId('machine-targets-count')).toContainText('1 / 2')
-  await expect(page.getByTestId('storage-approval-open')).toBeVisible()
-  await expect(page.getByTestId('next-action-approve')).toBeVisible()
-
+  // Complete single-node 3b approval without switching mode.
   await page.getByTestId('storage-approval-open').click()
   await expect(page.getByTestId('storage-approval-prompt')).toBeVisible()
   await page.getByRole('button', { name: '核定磁碟', exact: true }).click()
@@ -313,12 +405,132 @@ test('single unapproved machine in Full Auto mode can complete single-node 3b di
     { path: 'storage-approval/prepare', body: {} },
     { path: 'storage-approval/execute', body: { planId: 'appr-plan-1', confirmation: 'APPROVE SYN-MODE-1' } },
   ])
-  // Still in Full Auto mode after single-node 3b approval.
+  // Condition cleared: steps 2-3, 3b panel, and prereq note disappear automatically while staying in Full Auto mode.
   await expect(page.getByTestId('flow-mode-auto').locator('input[type="radio"]')).toBeChecked()
+  await expect(page.getByTestId('flow-auto-prereq-note')).toHaveCount(0)
+  await expect(page.getByTestId('storage-approval')).toHaveCount(0)
+  for (const id of ['prepare', 'inspect', 'erase', 'ready', 'deploy']) {
+    await expect(page.getByTestId(`phase-${id}`)).toHaveCount(0)
+  }
 })
 
-test('switching to Step-by-step hides Run All, reveals steps 4-6, and shows 3b/IP/cycle when 2+ machines are ticked', async ({ page }) => {
-  await mountModeApp(page, { storageApprovalRequired: true })
+test('Full Auto multi-target offers batch preparation and inventory when a selected machine has no disks', async ({ page }) => {
+  await mountModeApp(page, { secondNodeUninspected: true })
+  await expect(page.getByTestId('flow-batch-approve')).toHaveCount(0)
+  await selectAllTargets(page)
+  await expect(page.getByTestId('flow-batch-approve')).toBeVisible()
+  await expect(page.getByTestId('flow-auto-prereq-note')).toHaveText('所選機器中有尚未盤點或未核定磁碟的目標，自動部署前請先完成盤點與 3b 核定。')
+  for (const id of ['prepare', 'inspect']) {
+    const button = page.getByTestId(`phase-${id}`).getByRole('button')
+    await expect(button).toHaveText(/（2 台）/)
+    await expect(button).toBeEnabled()
+  }
+  await page.getByTestId('phase-inspect').getByRole('button').click()
+  await expect(page.getByTestId('batch-inspect-dialog')).toBeVisible()
+})
+
+test('Auto-deploy preflight opens 3b for the rejected member and closing preserves all three deployment targets', async ({ page }) => {
+  await mountModeApp(page, { nodeCount: 3, rejectUnapprovedInAutoPreflight: nodeId(1) })
+  await selectAllTargets(page)
+  await expect(page.getByTestId('flow-batch-approve')).toHaveCount(0)
+  await expect(page.getByTestId('flow-run-all')).toContainText('（3 台）')
+
+  await page.getByTestId('flow-run-all').click()
+  const autoDlg = page.getByTestId('batch-auto-deploy-dialog')
+  await expect(autoDlg).toBeVisible()
+  await page.getByTestId('batch-auto-deploy-image-select').click()
+  await page.locator('.el-popper[aria-hidden="false"]').getByRole('option', { name: /Synthetic Rocky/ }).click()
+  await page.getByTestId('batch-auto-deploy-apply-mode-direct').click()
+  await page.getByTestId('batch-auto-deploy-preflight-btn').click()
+  await expect(page.getByTestId(`batch-auto-deploy-preflight-reasons-${nodeId(1)}`)).toContainText('AUTO_DISKS_NOT_APPROVED')
+
+  const gotoApprove = page.getByTestId(`batch-auto-deploy-goto-approve-${nodeId(1)}`)
+  await expect(gotoApprove).toBeVisible()
+  await gotoApprove.click()
+
+  await expect(autoDlg).not.toBeVisible()
+  await expect(page.getByTestId('batch-approve-dialog')).toBeVisible()
+  await expect(page.getByTestId(`batch-approve-node-${nodeId(1)}`).getByRole('checkbox')).toBeChecked()
+  await expect(page.getByTestId(`batch-approve-node-${nodeId(0)}`).getByRole('checkbox')).not.toBeChecked()
+  await expect(page.getByTestId(`batch-approve-node-${nodeId(2)}`).getByRole('checkbox')).not.toBeChecked()
+  await page.getByTestId('batch-approve-dialog').getByRole('button', { name: '取消', exact: true }).click()
+  await expect(page.getByTestId('batch-approve-dialog')).not.toBeVisible()
+  await expect(page.getByTestId('flow-run-all')).toContainText('（3 台）')
+  expect(await page.evaluate(() => JSON.parse(sessionStorage.getItem('aidc_batch_workset') ?? '[]')))
+    .toEqual([nodeId(0), nodeId(1), nodeId(2)])
+})
+
+test('Full Auto shows failed inventory recovery ahead of a healthy earlier stage', async ({ page }) => {
+  await mountModeApp(page, {
+    recoveryStage: { id: 'inspect', status: 'failed', retryOf: 'synthetic-inspect', enabled: true, reason: '' },
+  })
+  const card = page.getByTestId('phase-inspect')
+  await expect(card).toContainText('失敗')
+  await expect(card.getByRole('button', { name: '重新嘗試' })).toBeEnabled()
+  await expect(page.getByTestId('next-action')).toContainText('下一步：硬體盤點')
+  await expect(page.getByTestId('next-action').getByRole('button', { name: '重新嘗試' })).toBeEnabled()
+  await expect(page.getByTestId('phase-prepare')).toHaveCount(0)
+})
+
+test('Full Auto shows unknown erase and its recovery reason while the server disables retry', async ({ page }) => {
+  const reason = '需先取得最新閒置狀態；機器仍在執行或狀態無法確認。'
+  await mountModeApp(page, {
+    recoveryStage: { id: 'erase', status: 'unknown', enabled: false, reason },
+  })
+  const card = page.getByTestId('phase-erase')
+  await expect(card).toContainText('未知')
+  await expect(card.getByRole('button', { name: '重新嘗試' })).toBeDisabled()
+  await expect(page.getByTestId('next-action')).toContainText(reason)
+  await expect(page.getByTestId('next-action').getByRole('button', { name: '重新嘗試' })).toBeDisabled()
+})
+
+test('Full Auto does not reclassify approved disks after inventory expires for single or multiple targets', async ({ page }) => {
+  await mountModeApp(page, { staleApprovedInventory: true })
+  const expectNoPrereqs = async () => {
+    for (const id of ['flow-auto-prereq-note', 'flow-batch-approve', 'phase-prepare', 'phase-inspect']) {
+      await expect(page.getByTestId(id)).toHaveCount(0)
+    }
+  }
+  const expired = page.getByTestId('inventory-expired')
+  const expectAutoExpiredWording = async () => {
+    // Step 3 is hidden in Full Auto, so the alert must not send the operator to it as the only path.
+    await expect(expired).toContainText('按「自動部署」會在部署前重新盤點')
+    await expect(expired).toContainText('切換到逐步模式')
+  }
+  await expectNoPrereqs()
+  await expectAutoExpiredWording()
+  await selectAllTargets(page)
+  await expect(page.getByTestId('flow-run-all')).toContainText('（2 台）')
+  await expectNoPrereqs()
+  await expectAutoExpiredWording()
+
+  // Step-by-step shows step 3 again and keeps the original wording.
+  await page.getByTestId('flow-mode-manual').click()
+  await expect(page.getByTestId('phase-inspect')).toBeVisible()
+  await expect(expired).toContainText('磁碟盤點已過期，請在第 3 步按「重新盤點」。')
+  await expect(expired).not.toContainText('自動部署')
+})
+
+test('Full Auto mode points the next-action box at Auto-deploy when the next step is 2-6 (approved), and Step-by-step restores its button', async ({ page }) => {
+  // Case A: next step is step 2 (prepare) on an approved machine -> points to Auto-deploy.
+  await mountModeApp(page)
+  const box = page.getByTestId('next-action')
+  await expect(box).toContainText('準備機器')
+  await expect(box).toContainText('全自動模式下此步驟由上方「自動部署」執行；要單獨執行請切換到「逐步」。')
+  await expect(box.getByRole('button')).toHaveCount(0)
+
+  // Case B: next step is step 4 (erase) on an approved machine -> points to Auto-deploy, and Step-by-step restores its button.
+  await mountModeApp(page, { eraseNext: true })
+  await expect(box).toContainText('完整磁碟擦除')
+  await expect(box).toContainText('全自動模式下此步驟由上方「自動部署」執行；要單獨執行請切換到「逐步」。')
+  await expect(box.getByRole('button')).toHaveCount(0)
+  await page.getByTestId('flow-mode-manual').click()
+  await expect(box.getByRole('button', { name: '完整磁碟擦除' })).toBeVisible()
+  await expect(box).not.toContainText('自動部署')
+})
+
+test('switching to Step-by-step hides Auto-deploy, reveals all 9 steps, and shows 3b/IP/cycle when 2+ machines are ticked', async ({ page }) => {
+  await mountModeApp(page)
 
   // Switch to manual while only 1 machine is selected.
   await page.getByTestId('flow-mode-manual').click()
@@ -328,9 +540,9 @@ test('switching to Step-by-step hides Run All, reveals steps 4-6, and shows 3b/I
   await expect(page.getByTestId('flow-batch-approve')).toHaveCount(0)
   await expect(page.getByTestId('flow-batch-ip')).toHaveCount(0)
   await expect(page.getByTestId('flow-batch-cycle')).toHaveCount(0)
-  await expect(page.getByTestId('storage-approval-open')).toBeVisible()
 
-  for (const id of ['prepare', 'inspect', 'erase', 'ready', 'deploy']) {
+  for (const id of ['enroll', 'prepare', 'inspect', 'erase', 'ready', 'deploy', 'accept', 'recycle', 'decommission']) {
+    await expect(page.getByTestId(`phase-${id}`)).toBeVisible()
     await expect(page.getByTestId(`phase-${id}`).getByRole('button')).toBeVisible()
   }
 
@@ -357,13 +569,14 @@ test('selected mode persists in localStorage across reload', async ({ page }) =>
   await page.reload()
   await expect(page.getByTestId('flow-mode-auto').locator('input[type="radio"]')).toBeChecked()
   await expect(page.getByTestId('flow-run-all')).toBeVisible()
+  await expect(page.getByTestId('phase-erase')).toHaveCount(0)
 })
 
 test('throwing localStorage still renders Full Auto mode without crashing', async ({ page }) => {
   await mountModeApp(page, { throwLocalStorage: true })
   await expect(page.getByTestId('flow-mode-auto').locator('input[type="radio"]')).toBeChecked()
   await expect(page.getByTestId('flow-run-all')).toBeVisible()
-  await expect(page.getByTestId('phase-erase').getByRole('button')).toHaveCount(0)
+  await expect(page.getByTestId('phase-erase')).toHaveCount(0)
 
   // Clicking manual still works in-memory even when localStorage.setItem throws.
   await page.getByTestId('flow-mode-manual').click()
@@ -371,9 +584,9 @@ test('throwing localStorage still renders Full Auto mode without crashing', asyn
   await expect(page.getByTestId('phase-erase').getByRole('button')).toBeVisible()
 })
 
-test('board next-step targeting step 3 stays in Full Auto, while step 4 switches to Step-by-step and highlights step 4', async ({ page }) => {
+test('board next-step targeting step 3 or step 4 switches approved machines to Step-by-step so there is no dead-end', async ({ page }) => {
   await mountModeApp(page, {
-    batches: [makeBatch('b-prep-1', 'batch_prepare'), makeBatch('b-insp-1', 'batch_inspect')],
+    batches: [makeBatch('b-prep-1', 'batch_prepare', 2000), makeBatch('b-insp-1', 'batch_inspect', 0)],
     chain: makeAutoChain(),
   })
 
@@ -395,14 +608,16 @@ test('board next-step targeting step 3 stays in Full Auto, while step 4 switches
     await expect(stepCard).not.toContainText(/第 \d+ 步：/)
   }
 
-  // 1) Prepare batch (selected first) -> "next step" targets step 3 (inspect): stays in Full Auto mode!
+  // 1) Prepare batch -> "next step" targets step 3 (inspect): switches to Step-by-step and highlights phase-inspect!
   await expect(page.getByTestId('batch-next-step')).toContainText('第 3 步：批次盤點')
   await page.getByTestId('batch-next-step').click()
-  await expect(page.getByTestId('flow-mode-auto').locator('input[type="radio"]')).toBeChecked()
-  await expect(page.getByTestId('flow-run-all')).toBeVisible()
+  await expect(page.getByTestId('flow-mode-manual').locator('input[type="radio"]')).toBeChecked()
   await expect(page.getByTestId('phase-inspect')).toHaveAttribute('data-highlighted', 'true')
+  await expect(page.getByTestId('phase-inspect').getByRole('button')).toBeVisible()
 
-  // 2) Switch board to inspect batch -> "next step" targets step 4 (erase): switches to Step-by-step!
+  // Switch back to Full Auto and test inspect batch -> "next step" targets step 4 (erase).
+  await page.getByTestId('flow-mode-auto').click()
+  await expect(page.getByTestId('phase-erase')).toHaveCount(0)
   await page.getByTestId('batch-history-select').click()
   await page.getByRole('option', { name: /b-insp-1/ }).click()
   await expect(page.getByTestId('batch-next-step')).toContainText('第 4 步：批次擦除')
@@ -431,10 +646,9 @@ test('batchAutoDeployEnabled=false hides the mode toggle and renders Step-by-ste
   await expect(page.getByTestId('flow-batch-cycle')).toBeVisible()
 })
 
-test('English dark mode at 390px renders both modes and progress card with zero Chinese characters and zero horizontal overflow', async ({ page }) => {
+test('English dark mode at 390px renders both modes, prereq note, and timeline with zero Chinese characters and zero horizontal overflow', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
-  await mountModeApp(page, { chain: makeAutoChain() })
-  await selectAllTargets(page)
+  await mountModeApp(page, { storageApprovalRequired: true, chain: makeAutoChain() })
 
   await page.getByTestId('language-toggle').click()
   await page.getByTestId('theme-toggle').click()
@@ -452,16 +666,28 @@ test('English dark mode at 390px renders both modes and progress card with zero 
     expect(overflow).toBeLessThanOrEqual(0)
   }
 
-  // Full Auto mode: note & progress card have zero Chinese and omit step numbers.
-  await expect(page.getByTestId('flow-auto-mode-note')).toContainText('steps 4–6')
-  await expect(page.getByTestId('flow-auto-mode-note')).not.toContainText(noHan)
-  await expect(page.getByTestId('batch-auto-deploy-chain')).not.toContainText(noHan)
-  await expect(page.getByTestId('batch-auto-deploy-step-prepare')).toContainText('Return to Manageable')
-  await expect(page.getByTestId('batch-auto-deploy-step-prepare')).not.toContainText(/Step \d+:/)
+  // Full Auto mode with prereq note visible.
+  await expect(page.getByTestId('flow-run-all')).toContainText('Auto-deploy: inspect → deploy')
+  await expect(page.getByTestId('flow-auto-prereq-note')).toContainText('3b disk approval')
+  const chain = page.getByTestId('batch-auto-deploy-chain')
+  await expect(chain).toBeVisible()
+  await expect(chain).not.toContainText(noHan)
+  await expect(page.getByTestId('batch-auto-deploy-steps')).toBeVisible()
+  const prepare = page.getByTestId('batch-auto-deploy-step-prepare')
+  await expect(prepare).toContainText('Return to Manageable')
+  await expect(prepare).not.toContainText(/Step \d+:/)
   await checkNoHanAndOverflow()
 
-  // Switch to Step-by-step mode
+  // Full Auto with every machine ticked: multi-target label and prereq note in English, no overflow.
+  await selectAllTargets(page)
+  await expect(page.getByTestId('flow-run-all')).toContainText('(2 machines)')
+  await expect(page.getByTestId('flow-auto-prereq-note')).toContainText('Some selected machines')
+  await expect(chain).not.toContainText(noHan)
+  await checkNoHanAndOverflow()
+
+  // Switch to Step-by-step mode and verify zero Chinese & zero overflow.
   await page.getByTestId('flow-mode-manual').click()
+  await expect(page.getByTestId('phase-erase')).toBeVisible()
   await expect(page.getByTestId('flow-batch-ip')).toBeVisible()
   await checkNoHanAndOverflow()
 })

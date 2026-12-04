@@ -2,14 +2,16 @@
 // Presentational flow panel owned by UBI-A. Receives API-derived state only;
 // every button is disabled while a mutating request is in flight.
 import { computed, ref } from 'vue'
-import type { ActionId, Stage, Job, Evidence } from '../../contracts/demo-api'
+import type { ActionId, Stage, Job, Evidence, OfflineRemovalView } from '../../contracts/demo-api'
 import { tr, locale } from '../i18n'
+import { offlineRemovalReasonText } from '../api/offline-removal'
 import JobLogPanel from './JobLogPanel.vue'
 
 // Stages without a batch counterpart stay single-node only (T200 §3.2 / Q-B).
 const SINGLE_ONLY_STAGES = new Set<ActionId>(['enroll', 'decommission'])
-// T207b: steps 4–6 are run via "Run all" in auto mode; steps 2–3 and 3b stay available as prerequisites.
-const AUTO_MANAGED_STAGES = new Set<ActionId>(['erase', 'ready', 'deploy'])
+// Auto-deploy owns steps 2–6 after the disk prerequisites are met.
+const AUTO_MANAGED_STAGES = new Set<ActionId>(['prepare', 'inspect', 'erase', 'ready', 'deploy'])
+const PREREQ_STAGES = new Set<ActionId>(['prepare', 'inspect'])
 
 const props = withDefaults(
   defineProps<{
@@ -29,8 +31,13 @@ const props = withDefaults(
     batchBusy?: boolean
     // D3: briefly highlighted lifecycle stage after clicking a board "next step" button.
     highlightedStage?: ActionId | null
-    // T207b: full-auto mode hides step 4–6 action buttons while keeping prerequisites (steps 2–3, 3b) and status/evidence visible.
     autoMode?: boolean
+    needsPrereq?: boolean
+    needsInspectionPrereq?: boolean
+    // T206: offline force-remove entry on step 9 (shown only when flag enabled & offlineRemoval present).
+    offlineRemovalEnabled?: boolean
+    offlineRemoval?: OfflineRemovalView | null
+    hardwareEnabled?: boolean
   }>(),
   {
     approval: null,
@@ -40,10 +47,19 @@ const props = withDefaults(
     batchBusy: false,
     highlightedStage: null,
     autoMode: false,
+    needsPrereq: false,
+    needsInspectionPrereq: false,
+    offlineRemovalEnabled: false,
+    offlineRemoval: null,
+    hardwareEnabled: true,
   },
 )
 
-const emit = defineEmits<{ (e: 'act', id: Stage['id']): void; (e: 'approve'): void }>()
+const emit = defineEmits<{
+  (e: 'act', id: Stage['id']): void
+  (e: 'approve'): void
+  (e: 'offline-remove'): void
+}>()
 
 const STATUS_TAG: Record<Stage['status'], { type: 'info' | 'success' | 'warning' | 'danger' | 'primary', label: string }> = {
   pending: { type: 'info', label: '待執行' },
@@ -88,9 +104,21 @@ function stageTag(stage: Stage) {
 
 const isMultiTarget = computed(() => props.targetCount >= 2)
 
-function isAutoManagedStage(id: ActionId): boolean {
-  return props.autoMode && AUTO_MANAGED_STAGES.has(id)
+function needsRecovery(stage: Stage): boolean {
+  return Boolean(stage.retryOf || stage.networkOnly || stage.status === 'failed' || stage.status === 'unknown')
 }
+
+function isAutoManagedStage(stage: Stage): boolean {
+  const needsPrereq = isMultiTarget.value ? props.needsInspectionPrereq : props.needsPrereq
+  return props.autoMode && AUTO_MANAGED_STAGES.has(stage.id) && !needsRecovery(stage)
+    && !(needsPrereq && PREREQ_STAGES.has(stage.id))
+}
+
+const visibleStages = computed(() =>
+  props.stages
+    .map((stage, index) => ({ stage, order: index + 1 }))
+    .filter(({ stage }) => !isAutoManagedStage(stage)),
+)
 
 function hasBatchVersion(id: ActionId): boolean {
   return !SINGLE_ONLY_STAGES.has(id)
@@ -114,14 +142,18 @@ function stageButtonDisabled(stage: Stage): boolean {
   if (isMultiTarget.value) {
     if (!hasBatchVersion(stage.id)) return true
     if (!isBatchCapEnabled(stage.id)) return true
+    if (requiresSingleRecovery(stage)) return true
     return props.batchBusy
   }
   return !stage.enabled || props.busy || stage.status === 'running'
 }
 
 function stageMuted(stage: Stage): boolean {
+  if (stage.id === 'decommission' && showOfflineRemovalEntry.value && !offlineRemoveDisabled.value) {
+    return false
+  }
   if (isMultiTarget.value) {
-    return !isBatchCapEnabled(stage.id)
+    return !isBatchCapEnabled(stage.id) || requiresSingleRecovery(stage)
   }
   return !stage.enabled && stage.status !== 'running'
 }
@@ -131,10 +163,17 @@ function stageBatchNote(stage: Stage): string {
   if (!hasBatchVersion(stage.id)) {
     return tr('此步驟一次只能操作一台，請只勾選一台')
   }
+  if (requiresSingleRecovery(stage)) {
+    return tr('此步驟一次只能操作一台，請只勾選一台')
+  }
   if (!isBatchCapEnabled(stage.id)) {
     return tr('此步驟的批次功能未開啟')
   }
   return ''
+}
+
+function requiresSingleRecovery(stage: Stage): boolean {
+  return props.autoMode && AUTO_MANAGED_STAGES.has(stage.id) && needsRecovery(stage)
 }
 
 const approveButtonLabel = computed(() => {
@@ -151,18 +190,45 @@ const approveButtonDisabled = computed(() => {
   return props.busy
 })
 
+const showOfflineRemovalEntry = computed(() =>
+  props.offlineRemovalEnabled && Boolean(props.offlineRemoval),
+)
+
+const offlineRemoveDisabled = computed(() =>
+  !props.hardwareEnabled
+  || isMultiTarget.value
+  || !props.offlineRemoval?.available
+  || props.busy,
+)
+
+const offlineRemoveReason = computed(() => {
+  if (!showOfflineRemovalEntry.value) return ''
+  if (isMultiTarget.value) return tr('離線強制退出一次只能處理一台')
+  if (!props.hardwareEnabled) return tr('操作服務尚未啟用')
+  if (props.offlineRemoval && !props.offlineRemoval.available) {
+    return offlineRemovalReasonText(props.offlineRemoval.reason, tr)
+  }
+  return ''
+})
+
 // The one honest "next step": first stage that can actually be acted on, or an
 // explicit blocked/failed explanation. No fake progress claims.
 const isRunning = computed(() => props.activeJob?.status === 'running' || props.activeJob?.status === 'queued')
-const approvalNext = computed(() =>
+const autoRecoveryStage = computed(() => {
+  if (!props.autoMode || isRunning.value) return null
+  const stages = props.stages.filter(s => AUTO_MANAGED_STAGES.has(s.id) && needsRecovery(s))
+  return stages.find(s => s.enabled) ?? stages[0] ?? null
+})
+const approvalNext = computed(() => !autoRecoveryStage.value && (
   isMultiTarget.value
     ? !!props.approval?.required
-    : (!isRunning.value && !!props.approval?.required && !!props.approval.eligible),
-)
+    : (!isRunning.value && !!props.approval?.required && !!props.approval.eligible)
+))
 // Leaving (stage 9) and early cycle-abort recycle (stage 8 with earlyRecycle) are the
 // operator's own decision, never the suggested next step, except when retrying an unresolved job.
 const nextStage = computed(() => {
   if (isRunning.value || approvalNext.value) return null
+  if (autoRecoveryStage.value) return autoRecoveryStage.value
   return props.stages.find((s) =>
     s.enabled
     && (s.id !== 'decommission' || !!s.retryOf)
@@ -171,11 +237,20 @@ const nextStage = computed(() => {
   ) ?? null
 })
 const nextHint = computed(() => {
-  if (isRunning.value) return tr('工作進行中：{title}。完成後會自動更新狀態，請勿重複送出。', { title: props.activeJob?.title ?? '' })
+  if (isRunning.value) return tr('工作進行中：{title}。完成後會自動更新狀態，請勿重複送出。', { title: tr(props.activeJob?.title ?? '') })
+  if (autoRecoveryStage.value) {
+    const stage = autoRecoveryStage.value
+    return stageBatchNote(stage) || tr(stage.reason || stage.description)
+  }
   const blocked = props.stages.find((s) => s.status === 'blocked' || s.status === 'failed')
   if (blocked) return tr('目前受阻：{title} — {reason}', { title: tr(blocked.title), reason: tr(blocked.reason) })
   if (approvalNext.value) return tr('本次盤點已完成；請核對磁碟清單並核定，才會開放第 4 步擦除與 OS 儲存配置。')
-  if (nextStage.value && isAutoManagedStage(nextStage.value.id)) return tr('全自動模式下此步驟由上方「一次跑完」執行；要單獨執行請切換到「逐步」。')
+  if (nextStage.value && isAutoManagedStage(nextStage.value)) return tr('全自動模式下此步驟由上方「自動部署」執行；要單獨執行請切換到「逐步」。')
+  if (props.autoMode && props.needsPrereq && nextStage.value && PREREQ_STAGES.has(nextStage.value.id)) {
+    return isMultiTarget.value
+      ? tr('所選機器中有尚未盤點或未核定磁碟的目標，自動部署前請先完成盤點與 3b 核定。')
+      : tr('這台機器還沒有核定磁碟，自動部署前請先完成盤點與 3b 核定。')
+  }
   return tr('依序完成入庫 → 準備 → 檢測 → 抹除 → 就緒 → 部署 → 驗收；每個步驟都需人工確認後才送出。')
 })
 const nextLabel = computed(() =>
@@ -186,13 +261,7 @@ const nextLabel = computed(() =>
 const nextDestructive = computed(() =>
   Boolean(nextStage.value && (nextStage.value.destructive || isEarlyRecycle(nextStage.value))),
 )
-const nextStageDisabled = computed(() => {
-  if (!nextStage.value) return true
-  if (isMultiTarget.value) {
-    return !isBatchCapEnabled(nextStage.value.id) || props.batchBusy
-  }
-  return props.busy
-})
+const nextStageDisabled = computed(() => !nextStage.value || stageButtonDisabled(nextStage.value))
 </script>
 
 <template>
@@ -201,7 +270,7 @@ const nextStageDisabled = computed(() => {
     <section v-if="isRunning" class="running-banner">
       <el-alert type="warning" :closable="false" show-icon>
         <template #title>
-          {{ tr('工作進行中（{title}）。狀態每 5 秒自動查詢；請勿重複送出或重新整理重放操作。', { title: activeJob?.title ?? '' }) }}
+          {{ tr('工作進行中（{title}）。狀態每 5 秒自動查詢；請勿重複送出或重新整理重放操作。', { title: tr(activeJob?.title ?? '') }) }}
         </template>
       </el-alert>
     </section>
@@ -210,7 +279,7 @@ const nextStageDisabled = computed(() => {
       <div>
         <div class="next-action-eyebrow">{{ tr('目前建議') }}</div>
         <div class="next-action-title">
-          {{ isRunning ? tr('進行中：{title}', { title: activeJob?.title ?? '' }) : approvalNext ? tr('下一步：核定此機器的磁碟') : nextStage ? tr('下一步：{title}', { title: tr(nextStage.title) }) : tr('暫無建議動作') }}
+          {{ isRunning ? tr('進行中：{title}', { title: tr(activeJob?.title ?? '') }) : approvalNext ? tr('下一步：核定此機器的磁碟') : nextStage ? tr('下一步：{title}', { title: tr(nextStage.title) }) : tr('暫無建議動作') }}
         </div>
         <div class="next-action-desc">{{ nextHint }}</div>
       </div>
@@ -223,7 +292,7 @@ const nextStageDisabled = computed(() => {
         </span>
       </div>
       <el-button
-        v-else-if="nextStage && !isAutoManagedStage(nextStage.id)"
+        v-else-if="nextStage && !isAutoManagedStage(nextStage)"
         size="large"
         :type="nextDestructive ? 'danger' : 'primary'"
         :disabled="nextStageDisabled"
@@ -236,7 +305,7 @@ const nextStageDisabled = computed(() => {
     <!-- Lifecycle stage cards -->
     <div class="stage-grid">
       <div
-        v-for="(stage, index) in stages"
+        v-for="{ stage, order } in visibleStages"
         :key="stage.id"
         class="stage-card"
         :class="{
@@ -249,7 +318,7 @@ const nextStageDisabled = computed(() => {
         :data-testid="`phase-${stage.id}`"
       >
         <div class="stage-head">
-          <span class="stage-order">{{ index + 1 }}</span>
+          <span class="stage-order">{{ order }}</span>
           <span class="stage-title">{{ tr(stage.title) }}</span>
           <el-tag
             v-if="isEarlyRecycle(stage)"
@@ -267,7 +336,7 @@ const nextStageDisabled = computed(() => {
         </div>
         <p class="stage-desc">{{ tr(stage.description) }}</p>
         <p class="stage-reason">{{ tr(stage.reason) }}</p>
-        <div v-if="!isAutoManagedStage(stage.id)" class="stage-actions">
+        <div class="stage-actions">
           <span
             v-if="stageBatchNote(stage)"
             class="stage-batch-note"
@@ -284,6 +353,29 @@ const nextStageDisabled = computed(() => {
           >
             {{ stageButtonLabel(stage) }}
           </el-button>
+        </div>
+        <div
+          v-if="stage.id === 'decommission' && showOfflineRemovalEntry"
+          class="offline-removal-entry"
+          data-testid="offline-remove-entry"
+        >
+          <el-button
+            size="small"
+            type="danger"
+            plain
+            data-testid="offline-remove-open"
+            :disabled="offlineRemoveDisabled"
+            @click="emit('offline-remove')"
+          >
+            {{ tr('離線強制退出') }}
+          </el-button>
+          <span
+            v-if="offlineRemoveReason"
+            class="stage-batch-note offline-remove-reason"
+            data-testid="offline-remove-reason"
+          >
+            {{ offlineRemoveReason }}
+          </span>
         </div>
       </div>
     </div>
@@ -364,5 +456,23 @@ const nextStageDisabled = computed(() => {
   border-color: var(--el-color-primary, #465fff);
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--el-color-primary, #465fff) 28%, transparent);
   transition: box-shadow 0.2s ease, border-color 0.2s ease;
+}
+.offline-removal-entry {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--line);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.offline-removal-entry .el-button {
+  margin-left: 0;
+  max-width: 100%;
+  white-space: normal;
+  height: auto;
+}
+.offline-remove-reason {
+  flex: 1 1 180px;
 }
 </style>

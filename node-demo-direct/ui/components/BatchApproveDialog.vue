@@ -258,7 +258,7 @@ async function onSubmit() {
     if (!props.open) return
     executionResults.value = res.results
     const okUuids = res.results.filter(r => r.status === 'approved').map(r => r.nodeUuid)
-    if (okUuids.length) writeBatchWorkset(okUuids)
+    if (okUuids.length && props.initialSelection === undefined) writeBatchWorkset(okUuids)
     stopCountdown()
   } catch (err) {
     dialogError.value = err instanceof Error ? tr(err.message) : String(err)
