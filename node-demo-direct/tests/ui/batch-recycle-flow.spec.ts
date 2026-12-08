@@ -121,12 +121,15 @@ for (const [flag, targetId, kind, route] of gatedSteps) {
     initial.capabilities[flag] = false
     const api = await open(page, initial)
     for (const [otherFlag, otherTargetId, otherKind] of gatedSteps) {
+      const action = otherKind === 'stage'
+        ? page.getByTestId(otherTargetId).getByRole('button',
+          otherTargetId === 'phase-ready' ? { name: '部署準備（2 台）', exact: true } : undefined)
+        : page.getByTestId(otherTargetId === 'flow-batch-ip' ? 'phase-ready' : 'phase-cycle').getByTestId(otherTargetId)
       if (otherFlag === flag) {
-        if (otherKind === 'stage') await expect(page.getByTestId(otherTargetId).getByRole('button')).toBeDisabled()
-        else await expect(page.getByTestId(otherTargetId)).toHaveCount(0)
+        if (otherKind === 'stage') await expect(action).toBeDisabled()
+        else await expect(action).toHaveCount(0)
       } else {
-        if (otherKind === 'stage') await expect(page.getByTestId(otherTargetId).getByRole('button')).toBeEnabled()
-        else await expect(page.getByTestId(otherTargetId)).toBeEnabled()
+        await expect(action).toBeEnabled()
       }
     }
     expect(api.calls.filter(call => call.path.startsWith(route) && call.path !== 'batch-deploy/batches')).toEqual([])

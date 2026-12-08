@@ -118,7 +118,10 @@ test('unconfigured and disabled burnin states show explicit reasons and disable 
 
   // Burnin tool is in the machine card, NOT in lifecycle stage cards, and does not change next-action
   await expect(page.getByTestId('burnin-panel')).toBeVisible()
-  await expect(page.locator('.stage-card')).toHaveCount(8)
+  const cards = page.locator('.stage-card')
+  await expect(cards).toHaveCount(9)
+  await expect(cards.filter({ has: page.getByTestId('burnin-panel') })).toHaveCount(0)
+  await expect(cards.and(page.getByTestId('phase-cycle'))).toHaveCount(1)
   await expect(page.getByTestId('next-action')).toContainText('下一步：部署作業系統')
   await expect(page.getByTestId('next-action')).not.toContainText('GPU 跑測')
 

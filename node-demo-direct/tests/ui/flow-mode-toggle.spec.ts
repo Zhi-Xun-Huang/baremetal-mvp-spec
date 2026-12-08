@@ -1,4 +1,5 @@
 import { test, expect, type Page, type Route } from '@playwright/test'
+import { join } from 'node:path'
 import type {
   ActionId,
   BatchAutoDeployRequest,
@@ -64,9 +65,11 @@ type ModeFixtureOptions = {
   eraseNext?: boolean
   forceRemoveOffline?: boolean
   secondNodeUninspected?: boolean
+  secondNodeInvalidDiskIdentity?: boolean
   nodeCount?: number
   staleApprovedInventory?: boolean
   recoveryStage?: Pick<Stage, 'id' | 'status' | 'enabled' | 'reason' | 'retryOf'>
+  autoStagesStatus?: 'running' | 'completed'
 }
 
 function makeState(opts: ModeFixtureOptions): DemoState {
@@ -87,7 +90,11 @@ function makeState(opts: ModeFixtureOptions): DemoState {
       gpus: [],
       disks: i === 1 && opts.secondNodeUninspected
         ? []
-        : [{ model: 'Synthetic NVMe', serial: `DISK-${i}`, wwn: `wwn-mode-${i}`, sizeBytes: 1e12, role: '' }],
+        : [{
+          model: 'Synthetic NVMe',
+          serial: i === 1 && opts.secondNodeInvalidDiskIdentity ? '' : `DISK-${i}`,
+          wwn: `wwn-mode-${i}`, sizeBytes: 1e12, role: '',
+        }],
       provisionState: 'manageable',
       powerState: 'power off',
       lastError: null,
@@ -100,6 +107,9 @@ function makeState(opts: ModeFixtureOptions): DemoState {
     note: '',
   }))
   const stages = makeStages().map(stage => {
+    if (opts.autoStagesStatus && ['prepare', 'inspect', 'erase', 'ready', 'deploy'].includes(stage.id)) {
+      return { ...stage, status: opts.autoStagesStatus === 'running' && stage.id !== 'inspect' ? stage.status : opts.autoStagesStatus }
+    }
     if (opts.recoveryStage?.id === stage.id) {
       return { ...stage, ...opts.recoveryStage, buttonLabel: '重新嘗試' }
     }
@@ -347,14 +357,38 @@ async function selectAllTargets(page: Page) {
   await page.getByTestId('machine-targets-toggle').click()
 }
 
+async function expectStageOrder(page: Page, ids: string[]) {
+  const grid = page.getByTestId('phase-cycle').locator('..')
+  await expect(grid.locator(':scope > .stage-card')).toHaveCount(ids.length)
+  expect(await grid.locator(':scope > .stage-card').evaluateAll(cards => cards.map(card => card.getAttribute('data-testid'))))
+    .toEqual(ids.map(id => `phase-${id}`))
+}
+
+async function captureCards(page: Page, filename: string, theme: 'dark' | 'light' = 'dark') {
+  const folder = process.env.AIDC_T208_SHOTS
+  if (!folder) return
+  const current = await page.locator('html').getAttribute('data-theme')
+  if ((current === 'dark') !== (theme === 'dark')) {
+    await page.getByTestId('theme-toggle').click()
+    await expect(page.locator('html')).toHaveAttribute('data-theme', theme)
+  }
+  await page.getByTestId('phase-enroll').evaluate(card => card.scrollIntoView({ block: 'start' }))
+  await page.screenshot({ path: join(folder, `${filename}.png`), animations: 'disabled' })
+}
+
 test('Full Auto mode with approved disks shows only the 6 minimal entries (hides steps 2-6 and 3b, keeps 1/7/8/9, offline force remove, auto-deploy, and start-cycle)', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 1100 })
   await mountModeApp(page, { canStartNextCycle: true, forceRemoveOffline: true })
 
   // Single target in Full Auto mode with disks approved.
   await expect(page.getByTestId('flow-mode-toggle')).toBeVisible()
   await expect(page.getByTestId('flow-mode-auto').locator('input[type="radio"]')).toBeChecked()
-  await expect(page.getByTestId('flow-run-all')).toBeVisible()
-  await expect(page.getByTestId('flow-run-all')).toContainText('自動部署：盤點 → 部署（1 台）')
+  const autoCard = page.getByTestId('phase-auto-deploy')
+  const cycleCard = page.getByTestId('phase-cycle')
+  await expect(autoCard.getByTestId('flow-run-all')).toHaveText('自動部署（1 台）')
+  await expect(page.getByTestId('flow-batch-bar').getByTestId('flow-run-all')).toHaveCount(0)
+  await expect(autoCard).toContainText('可執行')
+  await expectStageOrder(page, ['enroll', 'auto-deploy', 'accept', 'recycle', 'decommission', 'cycle'])
   await expect(page.getByTestId('flow-auto-prereq-note')).toHaveCount(0)
   await expect(page.getByTestId('flow-auto-mode-note')).toContainText('第 2–6 步')
 
@@ -368,14 +402,27 @@ test('Full Auto mode with approved disks shows only the 6 minimal entries (hides
     await expect(page.getByTestId(`phase-${id}`)).toBeVisible()
   }
   await expect(page.getByTestId('offline-remove-open')).toBeVisible()
-  await expect(page.getByTestId('start-cycle')).toBeVisible()
+  await expect(cycleCard.getByTestId('start-cycle')).toBeVisible()
+  await expect(cycleCard.getByTestId('start-cycle')).toBeEnabled()
+  await expect(page.getByTestId('start-cycle')).toHaveCount(1)
+  await expect(page.getByTestId('cycle-panel').getByTestId('start-cycle')).toHaveCount(0)
+  // Both additional cards occupy one grid column, just like their neighbours.
+  const autoBox = (await autoCard.boundingBox())!
+  const enrollBox = (await page.getByTestId('phase-enroll').boundingBox())!
+  const cycleBox = (await cycleCard.boundingBox())!
+  const recycleBox = (await page.getByTestId('phase-recycle').boundingBox())!
+  expect(Math.abs(autoBox.y - enrollBox.y)).toBeLessThanOrEqual(2)
+  expect(Math.abs(autoBox.width - enrollBox.width)).toBeLessThanOrEqual(2)
+  expect(Math.abs(cycleBox.y - recycleBox.y)).toBeLessThanOrEqual(2)
+  expect(Math.abs(cycleBox.width - recycleBox.width)).toBeLessThanOrEqual(2)
 
   // Ticking 2 approved machines updates Auto-deploy count, keeps flow-batch-cycle, and still hides 3b & IP.
   await selectAllTargets(page)
-  await expect(page.getByTestId('flow-run-all')).toContainText('自動部署：盤點 → 部署（2 台）')
-  await expect(page.getByTestId('flow-batch-cycle')).toBeVisible()
+  await expect(autoCard.getByTestId('flow-run-all')).toHaveText('自動部署（2 台）')
+  await expect(cycleCard.getByTestId('flow-batch-cycle')).toBeVisible()
   await expect(page.getByTestId('flow-batch-approve')).toHaveCount(0)
   await expect(page.getByTestId('flow-batch-ip')).toHaveCount(0)
+  await captureCards(page, '1440-auto-multi')
 })
 
 test('Full Auto mode shows on-demand prereqs (steps 2-3 + 3b) when single machine needs disk approval and hides them automatically once approved', async ({ page }) => {
@@ -415,18 +462,32 @@ test('Full Auto mode shows on-demand prereqs (steps 2-3 + 3b) when single machin
 })
 
 test('Full Auto multi-target offers batch preparation and inventory when a selected machine has no disks', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 1100 })
   await mountModeApp(page, { secondNodeUninspected: true })
   await expect(page.getByTestId('flow-batch-approve')).toHaveCount(0)
   await selectAllTargets(page)
-  await expect(page.getByTestId('flow-batch-approve')).toBeVisible()
-  await expect(page.getByTestId('flow-auto-prereq-note')).toHaveText('所選機器中有尚未盤點或未核定磁碟的目標，自動部署前請先完成盤點與 3b 核定。')
+  const inspectCard = page.getByTestId('phase-inspect')
+  await expect(inspectCard.getByTestId('flow-batch-approve')).toBeVisible()
+  await expect(page.getByTestId('phase-auto-deploy').getByTestId('flow-auto-prereq-note'))
+    .toHaveText('所選機器中有尚未盤點或未核定磁碟的目標，自動部署前請先完成盤點與 3b 核定。')
+  await expectStageOrder(page, ['enroll', 'prepare', 'inspect', 'auto-deploy', 'accept', 'recycle', 'decommission', 'cycle'])
   for (const id of ['prepare', 'inspect']) {
-    const button = page.getByTestId(`phase-${id}`).getByRole('button')
+    const name = id === 'prepare' ? '準備機器（2 台）' : '硬體盤點（2 台）'
+    const button = page.getByTestId(`phase-${id}`).getByRole('button', { name, exact: true })
     await expect(button).toHaveText(/（2 台）/)
     await expect(button).toBeEnabled()
   }
-  await page.getByTestId('phase-inspect').getByRole('button').click()
+  await captureCards(page, '1440-auto-prereqs-multi')
+  await inspectCard.getByRole('button', { name: '硬體盤點（2 台）', exact: true }).click()
   await expect(page.getByTestId('batch-inspect-dialog')).toBeVisible()
+})
+
+test('Full Auto reveals the inspect card for 3b even when every selected machine has an inventory', async ({ page }) => {
+  await mountModeApp(page, { secondNodeInvalidDiskIdentity: true })
+  await selectAllTargets(page)
+  await expect(page.getByTestId('phase-prepare')).toHaveCount(0)
+  await expect(page.getByTestId('phase-inspect').getByTestId('flow-batch-approve')).toBeEnabled()
+  await expectStageOrder(page, ['enroll', 'inspect', 'auto-deploy', 'accept', 'recycle', 'decommission', 'cycle'])
 })
 
 test('Auto-deploy preflight opens 3b for the rejected member and closing preserves all three deployment targets', async ({ page }) => {
@@ -516,13 +577,13 @@ test('Full Auto mode points the next-action box at Auto-deploy when the next ste
   await mountModeApp(page)
   const box = page.getByTestId('next-action')
   await expect(box).toContainText('準備機器')
-  await expect(box).toContainText('全自動模式下此步驟由上方「自動部署」執行；要單獨執行請切換到「逐步」。')
+  await expect(box).toContainText('全自動模式下此步驟由「自動部署」卡片執行。要單獨執行請切換到「逐步」。')
   await expect(box.getByRole('button')).toHaveCount(0)
 
   // Case B: next step is step 4 (erase) on an approved machine -> points to Auto-deploy, and Step-by-step restores its button.
   await mountModeApp(page, { eraseNext: true })
   await expect(box).toContainText('完整磁碟擦除')
-  await expect(box).toContainText('全自動模式下此步驟由上方「自動部署」執行；要單獨執行請切換到「逐步」。')
+  await expect(box).toContainText('全自動模式下此步驟由「自動部署」卡片執行。要單獨執行請切換到「逐步」。')
   await expect(box.getByRole('button')).toHaveCount(0)
   await page.getByTestId('flow-mode-manual').click()
   await expect(box.getByRole('button', { name: '完整磁碟擦除' })).toBeVisible()
@@ -530,6 +591,7 @@ test('Full Auto mode points the next-action box at Auto-deploy when the next ste
 })
 
 test('switching to Step-by-step hides Auto-deploy, reveals all 9 steps, and shows 3b/IP/cycle when 2+ machines are ticked', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 1100 })
   await mountModeApp(page)
 
   // Switch to manual while only 1 machine is selected.
@@ -541,17 +603,33 @@ test('switching to Step-by-step hides Auto-deploy, reveals all 9 steps, and show
   await expect(page.getByTestId('flow-batch-ip')).toHaveCount(0)
   await expect(page.getByTestId('flow-batch-cycle')).toHaveCount(0)
 
-  for (const id of ['enroll', 'prepare', 'inspect', 'erase', 'ready', 'deploy', 'accept', 'recycle', 'decommission']) {
+  const steps = ['enroll', 'prepare', 'inspect', 'erase', 'ready', 'deploy', 'accept', 'recycle', 'decommission']
+  for (const id of steps) {
     await expect(page.getByTestId(`phase-${id}`)).toBeVisible()
     await expect(page.getByTestId(`phase-${id}`).getByRole('button')).toBeVisible()
   }
+  await expectStageOrder(page, [...steps, 'cycle'])
+  await expect(page.getByTestId('phase-auto-deploy')).toHaveCount(0)
+  const cycleCard = page.getByTestId('phase-cycle')
+  await expect(cycleCard.getByRole('button')).toBeDisabled()
+  await expect(cycleCard).toContainText('需先完成第 8 步退役與回收入池')
+  await captureCards(page, '1440-manual-single')
 
   // Tick 2 machines: 3b, IP, and start-cycle all appear.
   await selectAllTargets(page)
-  await expect(page.getByTestId('flow-batch-approve')).toBeVisible()
-  await expect(page.getByTestId('flow-batch-ip')).toBeVisible()
-  await expect(page.getByTestId('flow-batch-cycle')).toBeVisible()
+  await expect(page.getByTestId('phase-inspect').getByTestId('flow-batch-approve')).toBeEnabled()
+  await expect(page.getByTestId('phase-ready').getByTestId('flow-batch-ip')).toBeEnabled()
+  await expect(cycleCard.getByTestId('flow-batch-cycle')).toBeEnabled()
+  await captureCards(page, '1440-manual-multi')
+  await captureCards(page, '1440-manual-light', 'light')
 })
+
+for (const [status, label] of [['completed', '已完成'], ['running', '進行中']] as const) {
+  test(`Auto-deploy card reflects ${status} stage state`, async ({ page }) => {
+    await mountModeApp(page, { autoStagesStatus: status })
+    await expect(page.getByTestId('phase-auto-deploy')).toContainText(label)
+  })
+}
 
 test('selected mode persists in localStorage across reload', async ({ page }) => {
   await mountModeApp(page)
@@ -613,7 +691,7 @@ test('board next-step targeting step 3 or step 4 switches approved machines to S
   await page.getByTestId('batch-next-step').click()
   await expect(page.getByTestId('flow-mode-manual').locator('input[type="radio"]')).toBeChecked()
   await expect(page.getByTestId('phase-inspect')).toHaveAttribute('data-highlighted', 'true')
-  await expect(page.getByTestId('phase-inspect').getByRole('button')).toBeVisible()
+  await expect(page.getByTestId('phase-inspect').getByRole('button', { name: '硬體盤點（2 台）', exact: true })).toBeVisible()
 
   // Switch back to Full Auto and test inspect batch -> "next step" targets step 4 (erase).
   await page.getByTestId('flow-mode-auto').click()
@@ -641,6 +719,7 @@ test('batchAutoDeployEnabled=false hides the mode toggle and renders Step-by-ste
   }
 
   await selectAllTargets(page)
+  await expect(page.getByTestId('flow-batch-bar')).toHaveCount(0)
   await expect(page.getByTestId('flow-batch-approve')).toBeVisible()
   await expect(page.getByTestId('flow-batch-ip')).toBeVisible()
   await expect(page.getByTestId('flow-batch-cycle')).toBeVisible()
@@ -667,7 +746,7 @@ test('English dark mode at 390px renders both modes, prereq note, and timeline w
   }
 
   // Full Auto mode with prereq note visible.
-  await expect(page.getByTestId('flow-run-all')).toContainText('Auto-deploy: inspect → deploy')
+  await expect(page.getByTestId('flow-run-all')).toHaveText('Auto-deploy (1 machines)')
   await expect(page.getByTestId('flow-auto-prereq-note')).toContainText('3b disk approval')
   const chain = page.getByTestId('batch-auto-deploy-chain')
   await expect(chain).toBeVisible()
@@ -684,6 +763,7 @@ test('English dark mode at 390px renders both modes, prereq note, and timeline w
   await expect(page.getByTestId('flow-auto-prereq-note')).toContainText('Some selected machines')
   await expect(chain).not.toContainText(noHan)
   await checkNoHanAndOverflow()
+  await captureCards(page, '390-auto-multi')
 
   // Switch to Step-by-step mode and verify zero Chinese & zero overflow.
   await page.getByTestId('flow-mode-manual').click()

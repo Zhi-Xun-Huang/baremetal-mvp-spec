@@ -146,10 +146,10 @@ async function openApprove(page: Page) {
   }
 }
 
-test('A1: multi-target 3b approve entry appears in flow bar and fits 390px without overflow', async ({ page }) => {
+test('A1: multi-target 3b approve entry appears in the inventory card and fits 390px without overflow', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await open(page, state(2))
-  const approve = page.getByTestId('flow-batch-approve')
+  const approve = page.getByTestId('phase-inspect').getByTestId('flow-batch-approve')
   await expect(approve).toBeEnabled()
   await expect(approve).toContainText('3b 磁碟核定（2 台）')
   await noOverflow(page)
@@ -160,10 +160,12 @@ test('A1: capability off hides only the 3b approve entry and makes no approve ca
   initial.capabilities.batchApprove = false
   const api = await open(page, initial)
   await expect(page.getByTestId('flow-batch-approve')).toHaveCount(0)
-  for (const id of ['phase-prepare', 'phase-inspect', 'phase-erase', 'phase-ready', 'phase-deploy', 'phase-accept', 'phase-recycle']) {
+  for (const id of ['phase-prepare', 'phase-inspect', 'phase-erase', 'phase-deploy', 'phase-accept', 'phase-recycle']) {
     await expect(page.getByTestId(id).getByRole('button')).toBeEnabled()
   }
-  await expect(page.getByTestId('flow-batch-ip')).toBeEnabled()
+  const ready = page.getByTestId('phase-ready')
+  await expect(ready.getByRole('button', { name: '部署準備（2 台）', exact: true })).toBeEnabled()
+  await expect(ready.getByTestId('flow-batch-ip')).toBeEnabled()
   await expect(page.getByTestId('flow-batch-cycle')).toBeEnabled()
   expect(api.calls.filter(call => call.path.startsWith('batch/approve'))).toEqual([])
 })

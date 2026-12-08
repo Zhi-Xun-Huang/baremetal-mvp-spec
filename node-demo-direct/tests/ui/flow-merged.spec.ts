@@ -208,9 +208,10 @@ async function mountMergedApp(
     chain?: BatchAutoDeployStatus | null
     chainSequence?: BatchAutoDeployStatus[]
     storedTab?: string
+    cycle?: DemoState['cycle']
   } = {},
 ) {
-  const baseState = makeState({ capabilities: opts.capabilities, nodeCount: opts.nodeCount })
+  const baseState = { ...makeState({ capabilities: opts.capabilities, nodeCount: opts.nodeCount }), ...(opts.cycle ? { cycle: opts.cycle } : {}) }
   const initialIndex = opts.initialNodeIndex ?? 0
   let currentNodeId = baseState.assets[initialIndex]?.machine.id ?? baseState.machine.id
   const stateFor = (targetId: string): DemoState => {
@@ -317,9 +318,9 @@ test('flow-run-all respects batchAutoDeploy capability and opens auto-deploy dia
   await expect(page.getByTestId('flow-run-all')).toHaveCount(0)
 
   await mountMergedApp(page, { capabilities: { batchAutoDeploy: true } })
-  const runAll = page.getByTestId('flow-run-all')
+  const runAll = page.getByTestId('phase-auto-deploy').getByTestId('flow-run-all')
   await expect(runAll).toBeVisible()
-  await expect(runAll).toContainText('自動部署：盤點 → 部署（1 台）')
+  await expect(runAll).toHaveText('自動部署（1 台）')
 
   await runAll.click()
   await expect(page.getByTestId('batch-auto-deploy-dialog')).toBeVisible()
@@ -328,7 +329,7 @@ test('flow-run-all respects batchAutoDeploy capability and opens auto-deploy dia
 
   // Selecting all 3 machines updates the Auto-deploy target count and still opens the dialog.
   await selectAllTargets(page)
-  await expect(runAll).toContainText('自動部署：盤點 → 部署（3 台）')
+  await expect(runAll).toHaveText('自動部署（3 台）')
   await runAll.click()
   await expect(page.getByTestId('batch-auto-deploy-dialog')).toBeVisible()
 })
@@ -376,7 +377,7 @@ test('board and auto-deploy next-step buttons carry succeeded machines into Mach
   // 2) Board "next step approve" (3b disk approval): highlights flow-batch-approve and opens NO dialog.
   await page.getByTestId('batch-next-step-approve').click()
   await expect(page.getByTestId('batch-approve-dialog')).not.toBeVisible()
-  await expect(page.getByTestId('flow-batch-approve')).toHaveAttribute('data-highlighted', 'true')
+  await expect(page.getByTestId('phase-inspect').getByTestId('flow-batch-approve')).toHaveAttribute('data-highlighted', 'true')
 
   // 3) Auto-deploy "next accept": selects deployed machines (0, 1), highlights phase-accept, opens NO dialog.
   await page.getByTestId('batch-auto-deploy-next-accept').click()
@@ -388,6 +389,34 @@ test('board and auto-deploy next-step buttons carry succeeded machines into Mach
   await expect(page.getByTestId(`machine-target-${nodeId(2)}`).locator('input[type="checkbox"]')).not.toBeChecked()
   await closeTargets(page)
   await expect(page.getByTestId('phase-accept')).toHaveAttribute('data-highlighted', 'true')
+})
+
+test('network and cycle board links scroll to and highlight the associated cards', async ({ page }) => {
+  const members = [{ index: 0, status: 'succeeded' }, { index: 1, status: 'succeeded' }] as const
+  await mountMergedApp(page, {
+    batches: [
+      makeBatch('b-ip-1', 'batch_ip', 'completed', [...members]),
+      makeBatch('b-cyc-1', 'batch_recycle', 'completed', [...members]),
+    ],
+  })
+  await page.getByTestId('batch-history-select').click()
+  await page.getByRole('option', { name: /b-ip-1/ }).click()
+  const next = page.getByTestId('batch-next-step')
+  await expect(next).toContainText('第 5 步：批次網路準備')
+  await next.click()
+  const ready = page.getByTestId('phase-ready')
+  await expect(ready.getByTestId('flow-batch-ip')).toBeEnabled()
+  await expect(ready).toHaveAttribute('data-highlighted', 'true')
+  await expect(ready).toBeInViewport()
+
+  await page.getByTestId('batch-history-select').click()
+  await page.getByRole('option', { name: /b-cyc-1/ }).click()
+  await expect(next).toContainText('批次開始新一輪')
+  await next.click()
+  const cycle = page.getByTestId('phase-cycle')
+  await expect(cycle.getByTestId('flow-batch-cycle')).toBeEnabled()
+  await expect(cycle).toHaveAttribute('data-highlighted', 'true')
+  await expect(cycle).toBeInViewport()
 })
 
 test('job alert deep link switches back to flow tab and focuses the completed batch', async ({ page }) => {
@@ -435,7 +464,7 @@ test('English dark mode at 390px has zero Chinese text and zero horizontal overf
   await page.getByTestId('theme-toggle').click()
   await selectAllTargets(page)
 
-  await expect(page.getByTestId('flow-run-all')).toContainText('Auto-deploy: inspect → deploy (3 machines)')
+  await expect(page.getByTestId('phase-auto-deploy').getByTestId('flow-run-all')).toHaveText('Auto-deploy (3 machines)')
   await expect(page.getByTestId('flow-progress-section')).toBeVisible()
 
   const text = await page.evaluate(() => {
@@ -505,6 +534,27 @@ test('single target mismatch shows flow-target-mismatch and blocks single-node s
   await expect(page.locator('.el-message--warning')).toContainText('勾選的那台不是目前檢視的機器')
   await expect(page.getByTestId('confirm-dialog')).toHaveCount(0)
   await expect(page.getByTestId('batch-inspect-dialog')).not.toBeVisible()
+  expect(apiCalls.slice(countBefore)).toEqual([])
+})
+
+test('single target mismatch also blocks start-cycle on phase-cycle without opening confirm box or calling API', async ({ page }) => {
+  const { apiCalls } = await mountMergedApp(page, {
+    initialNodeIndex: 1,
+    cycle: { number: 1, canStartNext: true, decommissioned: false, history: [] },
+  })
+  await openTargets(page)
+  await page.getByTestId(`machine-target-${nodeId(0)}`).click()
+  await page.getByTestId(`machine-target-${nodeId(1)}`).click()
+  await closeTargets(page)
+
+  await expect(page.getByTestId('flow-target-mismatch')).toBeVisible()
+  const startCycleBtn = page.getByTestId('phase-cycle').getByTestId('start-cycle')
+  await expect(startCycleBtn).toBeVisible()
+  const countBefore = apiCalls.length
+
+  await startCycleBtn.click()
+  await expect(page.locator('.el-message--warning')).toContainText('勾選的那台不是目前檢視的機器')
+  await expect(page.locator('.el-message-box')).toHaveCount(0)
   expect(apiCalls.slice(countBefore)).toEqual([])
 })
 

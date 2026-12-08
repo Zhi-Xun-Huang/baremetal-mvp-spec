@@ -433,8 +433,10 @@ test('confirmation shows startCycleRequired badge when true and omits when absen
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
 
   // Verify Auto-deploy button in English dark 390px
-  await expect(page.getByTestId('flow-run-all')).toContainText('Auto-deploy: inspect → deploy')
+  await expect(page.getByTestId('phase-auto-deploy').getByTestId('flow-run-all')).toHaveText('Auto-deploy (1 machines)')
   await expect(page.getByTestId('flow-batch-bar')).not.toContainText(noHan)
+  await expect(page.getByTestId('phase-auto-deploy')).not.toContainText(noHan)
+  await expect(page.getByTestId('phase-cycle')).not.toContainText(noHan)
   await expect.poll(() =>
     page.evaluate(() => document.documentElement.scrollWidth - innerWidth),
   ).toBeLessThanOrEqual(1)

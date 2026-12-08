@@ -130,6 +130,8 @@ const messages: Record<string, string> = {
   '第 {number} 輪生命週期': 'Lifecycle cycle {number}',
   '開始新一輪生命週期': 'Start a new lifecycle cycle',
   '開始新一輪': 'Start new cycle',
+  '本輪已完成退役回收入池後，可以開始下一輪生命週期。': 'Start a new lifecycle cycle after retiring the machine and returning it to the pool.',
+  '需先完成第 8 步退役與回收入池': 'Complete step 8 to retire the machine and return it to the pool first.',
   '保留本輪工作與驗收紀錄，建立新的生命週期。這個動作不會擦除磁碟、部署或開關機。':
     "Keep this cycle's job and acceptance records and create a new lifecycle. This does not erase disks, deploy, or change power.",
   '已開始第 {number} 輪，請從準備機器開始。': 'Cycle {number} started; begin with Prepare machine.',
@@ -393,7 +395,6 @@ const messages: Record<string, string> = {
   // T207 lifecycle auto/manual mode & mandatory IP in Run All dialog
   '生命週期操作模式': 'Lifecycle operation mode',
   '逐步': 'Step-by-step',
-  '從盤點、擦除、設定部署 IP、網路準備到部署一次確認全自動完成': 'Run inspect, erase, deployment IP setup, network prep, and deploy automatically with one confirmation',
   '全自動模式下第 4–6 步（擦除、網路準備、部署）由「一次跑完」執行。第一次使用的機器請先完成第 3 步盤點與 3b 磁碟核定。': 'In Full Auto mode, steps 4–6 (erase, network prep, deploy) run via "Run all". For first-time machines, complete step 3 inventory and 3b disk approval first.',
   '2. 設定部署 IP（必做）': '2. Configure Deployment IP (Required)',
   '請先在第 4 段勾選機器': 'Select machines in section 4 first.',
@@ -516,11 +517,12 @@ const messages: Record<string, string> = {
   '機器已離線強制退出並刪除，歷史工作保留。': 'Machine force-removed offline and deleted; job history is kept.',
   '{name} 已離線強制退出並刪除': '{name} force-removed offline and deleted',
   // T207c minimal full-auto mode & on-demand 3b prerequisites
-  '自動部署：盤點 → 部署（{count} 台）': 'Auto-deploy: inspect → deploy ({count} machines)',
+  '自動部署': 'Auto-deploy',
+  '回收至可管理、盤點、擦除、設定部署 IP、網路準備到部署，一次確認後全自動完成。': 'Return to manageable, inventory, erase, set deployment IP, prepare networking, and deploy after a single confirmation.',
   '這台機器還沒有核定磁碟，自動部署前請先完成盤點與 3b 核定。': 'This machine does not have approved disks yet; complete inspection and 3b disk approval before auto-deploy.',
   '所選機器中有尚未盤點或未核定磁碟的目標，自動部署前請先完成盤點與 3b 核定。': 'Some selected machines still need disk inventory or approval. Complete inventory and 3b disk approval before auto-deploy.',
-  '使用上方「自動部署」執行第 2–6 步；有需要處理的步驟會顯示在下方。': 'Use Auto-deploy above to run steps 2–6. Steps that need attention appear below.',
-  '全自動模式下此步驟由上方「自動部署」執行；要單獨執行請切換到「逐步」。': 'In Full Auto mode, this step is run via "Auto-deploy" above; switch to Step-by-step to run it individually.',
+  '自動部署涵蓋第 2–6 步。需要個別處理的步驟會另外顯示。': 'Auto-deploy covers steps 2–6. Steps that need attention still appear separately.',
+  '全自動模式下此步驟由「自動部署」卡片執行。要單獨執行請切換到「逐步」。': 'The Auto-deploy card handles this step in Full Auto. Switch to Step-by-step to run it individually.',
   // T206c archived offline removal receipt readback & bootstrap failure
   '無法取得此封存工作的離線退出收據。': 'Unable to read the offline removal receipt for this archived job.',
   '機器已刪除，但無法取得 port 明細；請到 OpenStack 或工作紀錄確認是否有需管理員清除的 port。': 'The machine has been deleted, but port details could not be retrieved; check OpenStack or job records for any ports that require administrator cleanup.',

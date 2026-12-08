@@ -255,7 +255,8 @@ test('single target keeps original step labels and opens single-node confirmatio
 
   const eraseBtn = page.getByTestId('phase-erase').getByRole('button')
   await expect(eraseBtn).toHaveText('完整磁碟擦除')
-  await expect(page.getByTestId('flow-multi-secondary')).toHaveCount(0)
+  await expect(page.getByTestId('flow-batch-ip')).toHaveCount(0)
+  await expect(page.getByTestId('flow-batch-cycle')).toHaveCount(0)
   await expect(page.getByTestId('phase-batch-note-enroll')).toHaveCount(0)
   await expect(page.getByTestId('phase-batch-note-decommission')).toHaveCount(0)
 
@@ -354,10 +355,12 @@ test('multi-target shows secondary IP and start-cycle buttons only when enabled 
   await setupFlowApp(page, { capabilities: { batchIp: true, batchCycle: true } })
 
   await selectThreeMachines(page)
-  const secondary = page.getByTestId('flow-multi-secondary')
-  await expect(secondary).toBeVisible()
+  const ip = page.getByTestId('phase-ready').getByTestId('flow-batch-ip')
+  const cycle = page.getByTestId('phase-cycle').getByTestId('flow-batch-cycle')
+  await expect(ip).toBeVisible()
+  await expect(cycle).toBeVisible()
 
-  await page.getByTestId('flow-batch-ip').click()
+  await ip.click()
   await expect(page.getByTestId('batch-ip-dialog')).toBeVisible()
   await expect(page.getByTestId(`batch-ip-node-${nodeId(0)}`).getByRole('checkbox')).toBeChecked()
   await expect(page.getByTestId(`batch-ip-node-${nodeId(1)}`).getByRole('checkbox')).toBeChecked()
@@ -366,7 +369,7 @@ test('multi-target shows secondary IP and start-cycle buttons only when enabled 
   await page.getByTestId('batch-ip-dialog').getByRole('button', { name: '取消', exact: true }).click()
   await expect(page.getByTestId('batch-ip-dialog')).toBeHidden()
 
-  await page.getByTestId('flow-batch-cycle').click()
+  await cycle.click()
   await expect(page.getByTestId('batch-cycle-dialog')).toBeVisible()
   await expect(page.getByTestId(`batch-cycle-check-${nodeId(0)}`).getByRole('checkbox')).toBeChecked()
   await expect(page.getByTestId(`batch-cycle-check-${nodeId(1)}`).getByRole('checkbox')).toBeChecked()
@@ -377,7 +380,11 @@ test('multi-target shows secondary IP and start-cycle buttons only when enabled 
 test('secondary IP and start-cycle buttons stay hidden when their capabilities are disabled', async ({ page }) => {
   await setupFlowApp(page, { capabilities: { batchIp: false, batchCycle: false } })
   await selectThreeMachines(page)
-  await expect(page.getByTestId('flow-multi-secondary')).toHaveCount(0)
+  await expect(page.getByTestId('flow-batch-ip')).toHaveCount(0)
+  await expect(page.getByTestId('flow-batch-cycle')).toHaveCount(0)
+  const cycle = page.getByTestId('phase-cycle')
+  await expect(cycle.getByRole('button')).toBeDisabled()
+  await expect(cycle).toContainText('此步驟的批次功能未開啟')
 })
 
 test('English dark mode at 390px has no residual Chinese or horizontal overflow on multi-target flow', async ({ page }) => {

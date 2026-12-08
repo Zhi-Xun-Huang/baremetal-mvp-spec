@@ -51,7 +51,10 @@ function fixture(count = 3): DemoState {
       hardwareEnabled: true, batchDeploy: true, batchInspect: true, batchErase: true, batchReady: true,
       batchPrepare: true, batchDispatch: true, batchIp: true, storageMode: 'direct', raidEnabled: true, raidReason: '',
     },
-    stages: [], jobs: [], evidence: [], quarantine: false, updatedAt: checkedAt,
+    stages: [{
+      id: 'ready', title: '網路與部署準備', description: '部署準備', status: 'ready',
+      reason: '', destructive: false, enabled: true, buttonLabel: '部署準備',
+    }], jobs: [], evidence: [], quarantine: false, updatedAt: checkedAt,
     catalog: { images: [], checkedAt, error: null, notice: '' },
   }
 }
@@ -218,7 +221,7 @@ const board = (page: Page) => page.getByTestId('batch-board')
 const member = (page: Page, index: number) => page.getByTestId('batch-member-' + id(index))
 
 async function openErase(page: Page) {
-  await page.getByTestId('flow-batch-ip').click()
+  await page.getByTestId('phase-ready').getByTestId('flow-batch-ip').click()
   await expect(control(page, 'dialog')).toBeVisible()
   const selectAll = control(page, 'select-all')
   await expect(selectAll.getByRole('checkbox')).toBeEnabled()

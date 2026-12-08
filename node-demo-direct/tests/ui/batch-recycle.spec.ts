@@ -504,9 +504,10 @@ test('10 1440x900 dark theme multi-target lifecycle flow enables all 6 batch ste
   await page.getByTestId('theme-toggle').click()
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
 
-  for (const id of ['phase-prepare', 'phase-inspect', 'phase-erase', 'phase-ready', 'phase-deploy', 'phase-recycle']) {
+  for (const id of ['phase-prepare', 'phase-inspect', 'phase-erase', 'phase-deploy', 'phase-recycle']) {
     await expect(page.getByTestId(id).getByRole('button')).toBeEnabled()
   }
+  await expect(page.getByTestId('phase-ready').getByRole('button', { name: /^部署準備（\d+ 台）$/ })).toBeEnabled()
 })
 
 test('11 expired recycle plan cannot submit even after both consents are checked', async ({ page }) => {

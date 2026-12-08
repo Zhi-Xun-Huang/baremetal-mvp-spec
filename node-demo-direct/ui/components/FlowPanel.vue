@@ -28,10 +28,16 @@ const props = withDefaults(
     // D2: per-stage batch capability flags when targetCount >= 2.
     batchCapabilities?: Partial<Record<ActionId, boolean>>
     approveBatchEnabled?: boolean
+    ipBatchEnabled?: boolean
+    cycleBatchEnabled?: boolean
+    canStartCycle?: boolean
+    cycleDecommissioned?: boolean
+    cycleApplicable?: boolean
     batchBusy?: boolean
     // D3: briefly highlighted lifecycle stage after clicking a board "next step" button.
-    highlightedStage?: ActionId | null
+    highlightedStage?: ActionId | 'approve' | 'cycle' | null
     autoMode?: boolean
+    autoDeployEnabled?: boolean
     needsPrereq?: boolean
     needsInspectionPrereq?: boolean
     // T206: offline force-remove entry on step 9 (shown only when flag enabled & offlineRemoval present).
@@ -44,9 +50,15 @@ const props = withDefaults(
     targetCount: 1,
     batchCapabilities: () => ({}),
     approveBatchEnabled: false,
+    ipBatchEnabled: false,
+    cycleBatchEnabled: false,
+    canStartCycle: false,
+    cycleDecommissioned: false,
+    cycleApplicable: true,
     batchBusy: false,
     highlightedStage: null,
     autoMode: false,
+    autoDeployEnabled: false,
     needsPrereq: false,
     needsInspectionPrereq: false,
     offlineRemovalEnabled: false,
@@ -59,6 +71,8 @@ const emit = defineEmits<{
   (e: 'act', id: Stage['id']): void
   (e: 'approve'): void
   (e: 'offline-remove'): void
+  (e: 'batch-action', id: 'batchAutoDeploy' | 'batchApprove' | 'batchIp' | 'batchCycle'): void
+  (e: 'start-cycle'): void
 }>()
 
 const STATUS_TAG: Record<Stage['status'], { type: 'info' | 'success' | 'warning' | 'danger' | 'primary', label: string }> = {
@@ -103,6 +117,23 @@ function stageTag(stage: Stage) {
 }
 
 const isMultiTarget = computed(() => props.targetCount >= 2)
+const effectiveAutoMode = computed(() => props.autoMode && props.autoDeployEnabled)
+const showBatchApprove = computed(() => isMultiTarget.value && props.approveBatchEnabled
+  && (!effectiveAutoMode.value || props.needsPrereq))
+const showBatchIp = computed(() => isMultiTarget.value && props.ipBatchEnabled && !effectiveAutoMode.value)
+const showBatchCycle = computed(() => isMultiTarget.value && props.cycleBatchEnabled)
+const showSingleCycle = computed(() => !isMultiTarget.value && props.cycleApplicable && props.canStartCycle)
+const cycleReason = computed(() => {
+  if (isMultiTarget.value && !showBatchCycle.value) return tr('此步驟的批次功能未開啟')
+  if (!isMultiTarget.value && !props.cycleApplicable) return ''
+  if (showBatchCycle.value || showSingleCycle.value) return ''
+  if (props.cycleDecommissioned) return tr('這台機器已退出或正在退出，不能開始新一輪')
+  return tr('需先完成第 8 步退役與回收入池')
+})
+
+function targetLabel(label: string) {
+  return tr('{label}（{count} 台）', { label: tr(label), count: props.targetCount })
+}
 
 function needsRecovery(stage: Stage): boolean {
   return Boolean(stage.retryOf || stage.networkOnly || stage.status === 'failed' || stage.status === 'unknown')
@@ -110,8 +141,14 @@ function needsRecovery(stage: Stage): boolean {
 
 function isAutoManagedStage(stage: Stage): boolean {
   const needsPrereq = isMultiTarget.value ? props.needsInspectionPrereq : props.needsPrereq
-  return props.autoMode && AUTO_MANAGED_STAGES.has(stage.id) && !needsRecovery(stage)
+  return effectiveAutoMode.value && AUTO_MANAGED_STAGES.has(stage.id) && !needsRecovery(stage)
     && !(needsPrereq && PREREQ_STAGES.has(stage.id))
+    && !(stage.id === 'inspect' && showBatchApprove.value)
+}
+
+function stageHighlighted(stage: Stage): boolean {
+  return props.highlightedStage === stage.id
+    || (stage.id === 'inspect' && props.highlightedStage === 'approve' && !showBatchApprove.value && !props.approval?.required)
 }
 
 const visibleStages = computed(() =>
@@ -119,6 +156,23 @@ const visibleStages = computed(() =>
     .map((stage, index) => ({ stage, order: index + 1 }))
     .filter(({ stage }) => !isAutoManagedStage(stage)),
 )
+const gridEntries = computed(() => {
+  const entries: Array<{ key: ActionId | 'auto-deploy'; stage: Stage | null; order: number }> =
+    visibleStages.value.map(entry => ({ ...entry, key: entry.stage.id }))
+  if (effectiveAutoMode.value) {
+    const firstLaterStage = visibleStages.value.findIndex(({ stage }) =>
+      stage.id !== 'enroll' && !AUTO_MANAGED_STAGES.has(stage.id))
+    entries.splice(firstLaterStage < 0 ? entries.length : firstLaterStage, 0,
+      { key: 'auto-deploy', stage: null, order: 0 })
+  }
+  return entries
+})
+const autoStatus = computed(() => {
+  const stages = props.stages.filter(({ id }) => AUTO_MANAGED_STAGES.has(id))
+  if (stages.some(({ status }) => status === 'running')) return 'running'
+  if (stages.length === AUTO_MANAGED_STAGES.size && stages.every(({ status }) => status === 'completed')) return 'completed'
+  return 'ready'
+})
 
 function hasBatchVersion(id: ActionId): boolean {
   return !SINGLE_ONLY_STAGES.has(id)
@@ -173,7 +227,7 @@ function stageBatchNote(stage: Stage): string {
 }
 
 function requiresSingleRecovery(stage: Stage): boolean {
-  return props.autoMode && AUTO_MANAGED_STAGES.has(stage.id) && needsRecovery(stage)
+  return effectiveAutoMode.value && AUTO_MANAGED_STAGES.has(stage.id) && needsRecovery(stage)
 }
 
 const approveButtonLabel = computed(() => {
@@ -215,7 +269,7 @@ const offlineRemoveReason = computed(() => {
 // explicit blocked/failed explanation. No fake progress claims.
 const isRunning = computed(() => props.activeJob?.status === 'running' || props.activeJob?.status === 'queued')
 const autoRecoveryStage = computed(() => {
-  if (!props.autoMode || isRunning.value) return null
+  if (!effectiveAutoMode.value || isRunning.value) return null
   const stages = props.stages.filter(s => AUTO_MANAGED_STAGES.has(s.id) && needsRecovery(s))
   return stages.find(s => s.enabled) ?? stages[0] ?? null
 })
@@ -245,8 +299,8 @@ const nextHint = computed(() => {
   const blocked = props.stages.find((s) => s.status === 'blocked' || s.status === 'failed')
   if (blocked) return tr('目前受阻：{title} — {reason}', { title: tr(blocked.title), reason: tr(blocked.reason) })
   if (approvalNext.value) return tr('本次盤點已完成；請核對磁碟清單並核定，才會開放第 4 步擦除與 OS 儲存配置。')
-  if (nextStage.value && isAutoManagedStage(nextStage.value)) return tr('全自動模式下此步驟由上方「自動部署」執行；要單獨執行請切換到「逐步」。')
-  if (props.autoMode && props.needsPrereq && nextStage.value && PREREQ_STAGES.has(nextStage.value.id)) {
+  if (nextStage.value && isAutoManagedStage(nextStage.value)) return tr('全自動模式下此步驟由「自動部署」卡片執行。要單獨執行請切換到「逐步」。')
+  if (effectiveAutoMode.value && props.needsPrereq && nextStage.value && PREREQ_STAGES.has(nextStage.value.id)) {
     return isMultiTarget.value
       ? tr('所選機器中有尚未盤點或未核定磁碟的目標，自動部署前請先完成盤點與 3b 核定。')
       : tr('這台機器還沒有核定磁碟，自動部署前請先完成盤點與 3b 核定。')
@@ -304,17 +358,17 @@ const nextStageDisabled = computed(() => !nextStage.value || stageButtonDisabled
 
     <!-- Lifecycle stage cards -->
     <div class="stage-grid">
+      <template v-for="{ stage, order, key } in gridEntries" :key="key">
       <div
-        v-for="{ stage, order } in visibleStages"
-        :key="stage.id"
+        v-if="stage"
         class="stage-card"
         :class="{
           'is-active': stage.status === 'running' || (stage.enabled && stage.status === 'ready'),
           'is-done': stage.status === 'completed',
           'is-muted': stageMuted(stage),
-          'is-highlighted': highlightedStage === stage.id,
+          'is-highlighted': stageHighlighted(stage),
         }"
-        :data-highlighted="highlightedStage === stage.id ? 'true' : undefined"
+        :data-highlighted="stageHighlighted(stage) ? 'true' : undefined"
         :data-testid="`phase-${stage.id}`"
       >
         <div class="stage-head">
@@ -353,6 +407,28 @@ const nextStageDisabled = computed(() => !nextStage.value || stageButtonDisabled
           >
             {{ stageButtonLabel(stage) }}
           </el-button>
+          <el-button
+            v-if="stage.id === 'inspect' && showBatchApprove"
+            size="small"
+            plain
+            :class="{ 'is-highlighted': highlightedStage === 'approve' }"
+            :data-highlighted="highlightedStage === 'approve' ? 'true' : undefined"
+            data-testid="flow-batch-approve"
+            :disabled="batchBusy"
+            @click="emit('batch-action', 'batchApprove')"
+          >
+            {{ targetLabel('3b 磁碟核定') }}
+          </el-button>
+          <el-button
+            v-if="stage.id === 'ready' && showBatchIp"
+            size="small"
+            plain
+            data-testid="flow-batch-ip"
+            :disabled="batchBusy"
+            @click="emit('batch-action', 'batchIp')"
+          >
+            {{ targetLabel('設定部署 IP') }}
+          </el-button>
         </div>
         <div
           v-if="stage.id === 'decommission' && showOfflineRemovalEntry"
@@ -376,6 +452,57 @@ const nextStageDisabled = computed(() => !nextStage.value || stageButtonDisabled
           >
             {{ offlineRemoveReason }}
           </span>
+        </div>
+      </div>
+      <div
+        v-else
+        class="stage-card"
+        :class="{ 'is-active': autoStatus === 'running', 'is-done': autoStatus === 'completed' }"
+        data-testid="phase-auto-deploy"
+      >
+        <div class="stage-head">
+          <span class="stage-order stage-order-range">2–6</span>
+          <span class="stage-title">{{ tr('自動部署') }}</span>
+          <el-tag :type="STATUS_TAG[autoStatus].type" size="small" effect="light" round>
+            {{ tr(STATUS_TAG[autoStatus].label) }}
+          </el-tag>
+        </div>
+        <p class="stage-desc">{{ tr('回收至可管理、盤點、擦除、設定部署 IP、網路準備到部署，一次確認後全自動完成。') }}</p>
+        <p v-if="needsPrereq" class="stage-reason" data-testid="flow-auto-prereq-note">
+          {{ isMultiTarget
+            ? tr('所選機器中有尚未盤點或未核定磁碟的目標，自動部署前請先完成盤點與 3b 核定。')
+            : tr('這台機器還沒有核定磁碟，自動部署前請先完成盤點與 3b 核定。') }}
+        </p>
+        <p v-else class="stage-batch-note" data-testid="flow-auto-mode-note">
+          {{ tr('自動部署涵蓋第 2–6 步。需要個別處理的步驟會另外顯示。') }}
+        </p>
+        <div class="stage-actions">
+          <el-button size="small" type="primary" data-testid="flow-run-all" :disabled="batchBusy" @click="emit('batch-action', 'batchAutoDeploy')">
+            {{ targetLabel('自動部署') }}
+          </el-button>
+        </div>
+      </div>
+      </template>
+      <div
+        class="stage-card"
+        :class="{ 'is-muted': !showBatchCycle && !showSingleCycle, 'is-highlighted': highlightedStage === 'cycle' }"
+        :data-highlighted="highlightedStage === 'cycle' ? 'true' : undefined"
+        data-testid="phase-cycle"
+      >
+        <div class="stage-head">
+          <span class="stage-order" aria-hidden="true">↻</span>
+          <span class="stage-title">{{ tr('開始新一輪') }}</span>
+        </div>
+        <p class="stage-desc">{{ tr('本輪已完成退役回收入池後，可以開始下一輪生命週期。') }}</p>
+        <p v-if="cycleReason" class="stage-reason">{{ cycleReason }}</p>
+        <div class="stage-actions">
+          <el-button v-if="showBatchCycle" size="small" type="primary" data-testid="flow-batch-cycle" :disabled="batchBusy" @click="emit('batch-action', 'batchCycle')">
+            {{ targetLabel('開始新一輪') }}
+          </el-button>
+          <el-button v-else-if="showSingleCycle" size="small" type="primary" data-testid="start-cycle" :disabled="busy" @click="emit('start-cycle')">
+            {{ tr('開始新一輪生命週期') }}
+          </el-button>
+          <el-button v-else size="small" type="primary" disabled>{{ tr('開始新一輪') }}</el-button>
         </div>
       </div>
     </div>
@@ -438,11 +565,17 @@ const nextStageDisabled = computed(() => !nextStage.value || stageButtonDisabled
   max-width: 100%;
 }
 .stage-batch-note {
+  margin: 0;
   font-size: 12px;
   color: var(--muted);
   line-height: 1.4;
   overflow-wrap: anywhere;
   max-width: 100%;
+}
+.stage-order-range {
+  width: auto;
+  min-width: 26px;
+  padding-inline: 5px;
 }
 .stage-actions {
   align-items: center;
@@ -452,7 +585,8 @@ const nextStageDisabled = computed(() => !nextStage.value || stageButtonDisabled
   white-space: normal;
   height: auto;
 }
-.stage-card.is-highlighted {
+.stage-card.is-highlighted,
+.stage-actions .el-button.is-highlighted {
   border-color: var(--el-color-primary, #465fff);
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--el-color-primary, #465fff) 28%, transparent);
   transition: box-shadow 0.2s ease, border-color 0.2s ease;

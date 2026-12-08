@@ -483,7 +483,8 @@ async function onPower(target:PowerTarget) {
   finally { busy.value=false;schedulePoll() }
 }
 async function onStartCycle() {
-  if(!operationalView.value || anyBusy.value || !state.value?.cycle?.canStartNext) return
+  if(warnTargetMismatch()) return
+  if(!operationalView.value || state.value?.noNodes || anyBusy.value || !state.value?.cycle?.canStartNext) return
   const number=state.value.cycle.number
   busy.value=true
   try {
@@ -972,13 +973,13 @@ const showAutoDeployProgress = computed(() =>
 )
 
 /* ---------- D3: board next-step focus & deep-link scroll ---------- */
-type HighlightTarget = ActionId | 'approve' | 'ip' | 'cycle'
+type HighlightTarget = ActionId | 'approve' | 'cycle'
 const DIALOG_TO_HIGHLIGHT: Partial<Record<BatchDialogId, HighlightTarget>> = {
   batchPrepare: 'prepare',
   batchInspect: 'inspect',
   batchApprove: 'approve',
   batchErase: 'erase',
-  batchIp: 'ip',
+  batchIp: 'ready',
   batchReady: 'ready',
   batchDeploy: 'deploy',
   batchAccept: 'accept',
@@ -986,11 +987,6 @@ const DIALOG_TO_HIGHLIGHT: Partial<Record<BatchDialogId, HighlightTarget>> = {
   batchCycle: 'cycle',
 }
 const highlightedStep = ref<HighlightTarget | null>(null)
-const highlightedFlowStage = computed<ActionId | null>(() => {
-  const target = highlightedStep.value
-  if (!target || target === 'approve' || target === 'ip' || target === 'cycle') return null
-  return target
-})
 let highlightTimer: number | null = null
 const batchProgressEl = ref<HTMLElement | null>(null)
 
@@ -1030,12 +1026,8 @@ async function onBatchNextStep(dialog: BatchDialogId, nodeUuids: string[]) {
   void nextTick(() => {
     if (typeof document === 'undefined' || !target) return
     const selector = target === 'approve'
-      ? '[data-testid="flow-batch-approve"], [data-testid="storage-approval"], [data-testid="next-action-approve"]'
-      : target === 'ip'
-        ? '[data-testid="flow-batch-ip"]'
-        : target === 'cycle'
-          ? '[data-testid="flow-batch-cycle"], [data-testid="start-cycle"]'
-          : `[data-testid="phase-${target}"]`
+      ? nodeUuids.length >= 2 ? '[data-testid="phase-inspect"]' : '[data-testid="storage-approval"], [data-testid="next-action-approve"], [data-testid="phase-inspect"]'
+      : `[data-testid="phase-${target}"]`
     document.querySelector(selector)?.scrollIntoView?.({ behavior: 'smooth', block: 'center' })
   })
 }
@@ -2388,7 +2380,6 @@ function fmtDiskSize(bytes: number): string {
           <strong>{{ tr('第 {number} 輪生命週期',{number:state.cycle.number}) }}</strong>
           <p v-if="state.cycle.decommissioned" data-testid="cycle-decommissioned">{{ tr('已完成退出前整理；這台機器不再開始新一輪。請到機器資訊按「刪除機器」移除，要再使用須重新入庫。') }}</p>
           <p v-else-if="state.cycle.canStartNext">{{ tr('本輪已完成退役回收入池，可以開始下一輪；若機器要退出，改做第 9 步「退出並刪除機器」。') }}</p>
-          <el-button v-if="state.cycle.canStartNext" type="primary" data-testid="start-cycle" :class="{ 'is-highlighted': highlightedStep === 'cycle' }" :data-highlighted="highlightedStep === 'cycle' ? 'true' : undefined" :disabled="anyBusy || !!runningJob(state)" @click="onStartCycle">{{ tr('開始新一輪生命週期') }}</el-button>
           <div v-else-if="!state.capabilities.inventoryOnly&&hasCurrentDeployment">
             <p>{{ tr('系統已部署；開始下一輪前，需先完成第 8 步「退役與回收入池」，不能直接清空本輪紀錄。') }}</p>
             <el-button data-testid="prepare-next-cycle" :disabled="anyBusy||!state.stages.find(s=>s.id==='recycle')?.enabled" @click="onAct('recycle')">{{ tr('準備下一輪：先退役回收') }}</el-button>
@@ -2437,12 +2428,11 @@ function fmtDiskSize(bytes: number): string {
           </div>
         </el-alert>
         <div
-          v-if="batchAutoDeployEnabled || (operationTargets.length >= 2 && (batchCaps.batchApprove || batchCaps.batchIp || batchCaps.batchCycle))"
+          v-if="batchAutoDeployEnabled"
           class="flow-batch-bar"
           data-testid="flow-batch-bar"
         >
           <el-radio-group
-            v-if="batchAutoDeployEnabled"
             v-model="batchMode"
             size="small"
             class="flow-mode-toggle"
@@ -2452,59 +2442,6 @@ function fmtDiskSize(bytes: number): string {
             <el-radio-button value="auto" data-testid="flow-mode-auto">{{ tr('全自動') }}</el-radio-button>
             <el-radio-button value="manual" data-testid="flow-mode-manual">{{ tr('逐步') }}</el-radio-button>
           </el-radio-group>
-          <el-button
-            v-if="batchMode === 'auto' && batchAutoDeployEnabled && state.assets.length >= 1"
-            type="primary"
-            class="flow-run-all-btn"
-            data-testid="flow-run-all"
-            :disabled="anyBusy || !state.capabilities.hardwareEnabled"
-            :title="tr('從盤點、擦除、設定部署 IP、網路準備到部署一次確認全自動完成')"
-            @click="openBatchDialog('batchAutoDeploy', operationTargets)"
-          >
-            {{ tr('自動部署：盤點 → 部署（{count} 台）', { count: operationTargets.length }) }}
-          </el-button>
-          <el-button
-            v-if="operationTargets.length >= 2 && batchCaps.batchApprove && (batchMode === 'manual' || needsApprovalPrereq)"
-            size="small"
-            plain
-            :class="{ 'is-highlighted': highlightedStep === 'approve' }"
-            :data-highlighted="highlightedStep === 'approve' ? 'true' : undefined"
-            data-testid="flow-batch-approve"
-            :disabled="anyBusy || !state.capabilities.hardwareEnabled"
-            @click="openBatchDialog('batchApprove', operationTargets)"
-          >
-            {{ tr('{label}（{count} 台）', { label: tr('3b 磁碟核定'), count: operationTargets.length }) }}
-          </el-button>
-          <div
-            v-if="operationTargets.length >= 2 && ((batchMode === 'manual' && batchCaps.batchIp) || batchCaps.batchCycle)"
-            class="flow-multi-secondary"
-            data-testid="flow-multi-secondary"
-          >
-            <el-button
-              v-if="batchMode === 'manual' && batchCaps.batchIp"
-              size="small"
-              plain
-              :class="{ 'is-highlighted': highlightedStep === 'ip' }"
-              :data-highlighted="highlightedStep === 'ip' ? 'true' : undefined"
-              data-testid="flow-batch-ip"
-              :disabled="anyBusy || !state.capabilities.hardwareEnabled"
-              @click="openBatchDialog('batchIp', operationTargets)"
-            >
-              {{ tr('{label}（{count} 台）', { label: tr('設定部署 IP'), count: operationTargets.length }) }}
-            </el-button>
-            <el-button
-              v-if="batchCaps.batchCycle"
-              size="small"
-              plain
-              :class="{ 'is-highlighted': highlightedStep === 'cycle' }"
-              :data-highlighted="highlightedStep === 'cycle' ? 'true' : undefined"
-              data-testid="flow-batch-cycle"
-              :disabled="anyBusy || !state.capabilities.hardwareEnabled"
-              @click="openBatchDialog('batchCycle', operationTargets)"
-            >
-              {{ tr('{label}（{count} 台）', { label: tr('開始新一輪'), count: operationTargets.length }) }}
-            </el-button>
-          </div>
         </div>
         <p v-if="singleTargetMismatch" class="op-note flow-note" data-testid="flow-target-mismatch">
           {{ tr('勾選的那台不是目前檢視的機器；請先切換檢視到該機器，或勾選兩台以上改走批次。') }}
@@ -2515,22 +2452,6 @@ function fmtDiskSize(bytes: number): string {
           data-testid="batch-open-disabled-reason"
         >
           {{ tr('操作服務尚未啟用（唯讀模式），批次操作已停用。') }}
-        </p>
-        <p
-          v-if="batchMode === 'auto' && needsApprovalPrereq"
-          class="op-note flow-note flow-prereq-note"
-          data-testid="flow-auto-prereq-note"
-        >
-          {{ operationTargets.length >= 2
-            ? tr('所選機器中有尚未盤點或未核定磁碟的目標，自動部署前請先完成盤點與 3b 核定。')
-            : tr('這台機器還沒有核定磁碟，自動部署前請先完成盤點與 3b 核定。') }}
-        </p>
-        <p
-          v-else-if="batchMode === 'auto'"
-          class="op-note flow-note"
-          data-testid="flow-auto-mode-note"
-        >
-          {{ tr('使用上方「自動部署」執行第 2–6 步；有需要處理的步驟會顯示在下方。') }}
         </p>
         <FlowPanel
           :stages="flowStages"
@@ -2543,9 +2464,15 @@ function fmtDiskSize(bytes: number): string {
           :target-count="operationTargets.length"
           :batch-capabilities="stageBatchCaps"
           :approve-batch-enabled="batchCaps.batchApprove"
+          :ip-batch-enabled="batchCaps.batchIp"
+          :cycle-batch-enabled="batchCaps.batchCycle"
+          :can-start-cycle="operationalView && !state.noNodes && state.cycle?.canStartNext === true"
+          :cycle-decommissioned="operationalView && !state.noNodes && state.cycle?.decommissioned === true"
+          :cycle-applicable="operationalView && !state.noNodes"
           :batch-busy="anyBusy || !state.capabilities.hardwareEnabled"
-          :highlighted-stage="highlightedFlowStage"
-          :auto-mode="batchMode === 'auto'"
+          :highlighted-stage="highlightedStep"
+          :auto-mode="batchMode === 'auto' && batchAutoDeployEnabled && state.assets.length >= 1"
+          :auto-deploy-enabled="batchAutoDeployEnabled && state.assets.length >= 1"
           :needs-prereq="needsApprovalPrereq"
           :needs-inspection-prereq="selectedDiskPrereqs.inspection"
           :offline-removal-enabled="operationalView && state.capabilities.forceRemoveOffline === true"
@@ -2553,6 +2480,8 @@ function fmtDiskSize(bytes: number): string {
           :hardware-enabled="state.capabilities.hardwareEnabled"
           @act="onAct"
           @approve="onApproveStorage"
+          @batch-action="id => openBatchDialog(id, operationTargets)"
+          @start-cycle="onStartCycle"
           @offline-remove="() => onOpenOfflineRemove()"
         />
         <OfflineRemovalJobCard
@@ -3034,21 +2963,6 @@ function fmtDiskSize(bytes: number): string {
 .flow-mode-toggle {
   flex-shrink: 0;
   max-width: 100%;
-}
-.flow-batch-bar .el-button {
-  margin-left: 0;
-  max-width: 100%;
-  white-space: normal;
-  height: auto;
-}
-.flow-run-all-btn {
-  font-weight: 600;
-}
-.flow-multi-secondary {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
 }
 .flow-progress-section {
   margin-top: 14px;
